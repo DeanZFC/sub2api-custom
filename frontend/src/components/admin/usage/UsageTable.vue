@@ -45,6 +45,11 @@
           </div>
         </template>
 
+        <template #cell-username="{ row }">
+          <span v-if="row.user?.username?.trim()" class="text-sm text-gray-900 dark:text-white">{{ row.user.username.trim() }}</span>
+          <span v-else class="text-sm text-gray-400 dark:text-gray-500">-</span>
+        </template>
+
         <template #cell-api_key="{ row }">
           <span class="text-sm text-gray-900 dark:text-white">{{ row.api_key?.name || '-' }}</span>
         </template>
@@ -585,7 +590,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, type CSSProperties } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, type CSSProperties } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { formatDateTime, formatReasoningEffort, reasoningEffortValuesEqual } from '@/utils/format'
@@ -594,7 +599,7 @@ import { calculateCacheHitRate, formatCacheRate, isCacheEligibleRequest } from '
 import { formatTokenPricePerMillion } from '@/utils/usagePricing'
 import { getUsageServiceTierLabel, normalizeUsageServiceTier } from '@/utils/usageServiceTier'
 import { resolveUsageRequestType } from '@/utils/usageRequestType'
-import { getFloatingPanelPosition } from '@/utils/floatingPanel'
+import { getFloatingPanelPosition, getTooltipPosition } from '@/utils/floatingPanel'
 import {
   LATENCY_BAR_CLASSES,
   LATENCY_BAR_FROM_CLASSES,
@@ -807,20 +812,32 @@ const formatDuration = (ms: number | null | undefined): string => {
   return `${Math.floor(totalSec / 3600)}h ${Math.floor((totalSec % 3600) / 60)}m`
 }
 
-const showDetailsTooltip = (event: MouseEvent, row: AdminUsageLog, kind: DetailsTooltipKind, pinned = false) => {
+const showDetailsTooltip = async (event: MouseEvent, row: AdminUsageLog, kind: DetailsTooltipKind, pinned = false) => {
   const target = event.currentTarget as HTMLElement
   if (!pinned && activeTooltip.value?.pinned) return
-  const position = getFloatingPanelPosition(target.getBoundingClientRect(), window.innerWidth, window.innerHeight, {
-    viewportPadding: 8,
-  })
-  tooltipStyle.value = {
-    left: `${position.left}px`,
-    top: position.top == null ? undefined : `${position.top}px`,
-    bottom: position.bottom == null ? undefined : `${position.bottom}px`,
-    width: `${position.width}px`,
-    maxHeight: `${position.maxHeight}px`,
+  const details = { kind, row, target, pinned }
+  activeTooltip.value = details
+  const rect = target.getBoundingClientRect()
+  const viewportWidth = document.documentElement.clientWidth || window.innerWidth
+
+  if (pinned) {
+    const position = getFloatingPanelPosition(rect, viewportWidth, window.innerHeight, { viewportPadding: 8 })
+    tooltipStyle.value = {
+      left: `${position.left}px`,
+      top: position.top == null ? undefined : `${position.top}px`,
+      bottom: position.bottom == null ? undefined : `${position.bottom}px`,
+      width: `${position.width}px`,
+      maxHeight: `${position.maxHeight}px`,
+    }
+    return
   }
-  activeTooltip.value = { kind, row, target, pinned }
+
+  tooltipStyle.value = { left: '0px', top: '0px', maxWidth: 'min(320px, calc(100vw - 16px))', maxHeight: '70vh' }
+  await nextTick()
+  const panel = currentTooltipElement()
+  if (!panel || activeTooltip.value !== details) return
+  const { left, top } = getTooltipPosition(rect, panel.getBoundingClientRect(), viewportWidth, window.innerHeight, 'right')
+  tooltipStyle.value = { ...tooltipStyle.value, left: `${left}px`, top: `${top}px` }
 }
 
 const closeDetailsTooltip = () => {
