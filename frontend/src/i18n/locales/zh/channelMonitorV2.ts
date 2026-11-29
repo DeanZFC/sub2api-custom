@@ -74,7 +74,6 @@ export default {
       reviewRule: "生成此作品时，该轮自动检测均已通过。人工否决后，本次结果记为确认降智。",
       monitor: '智商监测', title: '智商监测 · 近 20 轮分组检测', summary: '近 20 轮汇总', round: '分组巡检', group: '分组', account: '账号', artwork: '鹈鹕作品', viewArtwork: '查看作品', review: '作品审批', verdict: '最终判定', completed: '检测完成',
       legend: { pass: '全部模型达标', partial: '部分模型达标', degraded: '全部模型未达标', unknown: '暂无法判定' },
-      modelThreshold: '本轮至少有一个账号通过，该模型即达标。',
       modelNormalRate: '已判定账号中 {pass}/{total} 正常',
       noDecidedAccounts: '暂无已判定账号',
       states: { pass: '通过', suspect: '疑似降智', degraded: '确认降智', unknown: '未能判定' },
@@ -86,6 +85,7 @@ export default {
     },
     probes: {
       title: '分组主动探测',
+      create: '新增分组探测',
       hint: '选择支持 Chat Completions 的文本模型。观察窗口内，只统计同组、同模型的流式和 WebSocket 用户请求，成功和失败均计入。低于阈值时立即探测，并按设定间隔持续到本轮结束。之后再观察一个完整窗口，仍低于阈值就启动下一轮。',
       windowMinutes: '观察窗口（分钟）',
       minRequests: '请求少于（笔）',

@@ -1,44 +1,14 @@
 <template>
   <section class="card space-y-5 p-5">
-    <div>
+    <header class="flex flex-wrap items-center justify-between gap-3">
       <h2 class="text-lg font-semibold">{{ t('channelMonitorV2.probes.title') }}</h2>
-      <p class="mt-1 text-sm text-gray-500">{{ t('channelMonitorV2.probes.hint') }}</p>
-    </div>
-    <form class="flex flex-wrap items-end gap-3" @submit.prevent="save">
-      <label class="space-y-1 text-sm">
-        <span>{{ t('channelMonitorV2.probes.group') }}</span>
-        <select v-model="groupID" class="input" :disabled="loading || !!loadError" required @change="selectGroup">
-          <option :value="null" disabled>{{ t('channelMonitorV2.probes.select') }}</option>
-          <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option>
-        </select>
-      </label>
-      <label class="space-y-1 text-sm">
-        <span>{{ t('channelMonitorV2.probes.model') }}</span>
-        <input v-model.trim="model" class="input" list="group-probe-models" required maxlength="200" />
-        <datalist id="group-probe-models">
-          <option v-for="name in suggestions" :key="name" :value="name" />
-        </datalist>
-      </label>
-      <label class="space-y-1 text-sm">
-        <span>{{ t('channelMonitorV2.probes.windowMinutes') }}</span>
-        <input v-model.number="rule.idle_window_minutes" name="idle_window_minutes" type="number" class="input w-28" min="1" max="1440" step="1" required />
-      </label>
-      <label class="space-y-1 text-sm">
-        <span>{{ t('channelMonitorV2.probes.minRequests') }}</span>
-        <input v-model.number="rule.min_requests" name="min_requests" type="number" class="input w-28" min="1" max="2147483647" step="1" required />
-      </label>
-      <label class="space-y-1 text-sm">
-        <span>{{ t('channelMonitorV2.probes.duration') }}</span>
-        <input v-model.number="rule.duration_minutes" name="duration_minutes" type="number" class="input w-28" min="1" max="1440" step="1" required />
-      </label>
-      <label class="space-y-1 text-sm">
-        <span>{{ t('channelMonitorV2.probes.interval') }}</span>
-        <input v-model.number="rule.interval_seconds" name="interval_seconds" type="number" class="input w-28" min="1" max="86400" step="1" required />
-      </label>
-      <button class="btn btn-primary" :disabled="busy || loading || !!loadError || !groupID || !model || !validRule || selectedPending">{{ t('channelMonitorV2.probes.save') }}</button>
-    </form>
+      <button type="button" class="btn btn-primary" :disabled="busy || loading || !!loadError || !groups.length" @click="openCreate">
+        <Icon name="plus" size="md" class="mr-2" />
+        {{ t('channelMonitorV2.probes.create') }}
+      </button>
+    </header>
 
-    <p v-if="errorText || loadError" role="alert" class="text-sm text-red-600">{{ errorText || loadError }}</p>
+    <p v-if="!showCreate && (errorText || loadError)" role="alert" class="text-sm text-red-600">{{ errorText || loadError }}</p>
     <p v-if="!rows.length" class="text-sm text-gray-500">{{ loading ? t('common.loading') : t('channelMonitorV2.probes.empty') }}</p>
     <div v-else class="overflow-x-auto">
       <table class="min-w-full text-left text-sm">
@@ -73,6 +43,57 @@
         </tbody>
       </table>
     </div>
+
+    <BaseDialog
+      :show="showCreate"
+      :title="t('channelMonitorV2.probes.create')"
+      :show-close-button="!busy"
+      :close-on-escape="!busy"
+      @close="showCreate = false"
+    >
+      <form id="group-probe-form" class="space-y-4" @submit.prevent="save">
+        <p class="text-sm text-gray-500 dark:text-dark-400">{{ t('channelMonitorV2.probes.hint') }}</p>
+        <fieldset class="grid gap-4 sm:grid-cols-2" :disabled="busy">
+          <label class="sm:col-span-2">
+            <span class="input-label">{{ t('channelMonitorV2.probes.group') }}</span>
+            <select v-model="groupID" class="input" :disabled="!!loadError" required @change="selectGroup">
+              <option :value="null" disabled>{{ t('channelMonitorV2.probes.select') }}</option>
+              <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option>
+            </select>
+          </label>
+          <label class="sm:col-span-2">
+            <span class="input-label">{{ t('channelMonitorV2.probes.model') }}</span>
+            <input v-model.trim="model" class="input" list="group-probe-models" required maxlength="200" />
+            <datalist id="group-probe-models">
+              <option v-for="name in suggestions" :key="name" :value="name" />
+            </datalist>
+          </label>
+          <label>
+            <span class="input-label">{{ t('channelMonitorV2.probes.windowMinutes') }}</span>
+            <input v-model.number="rule.idle_window_minutes" name="idle_window_minutes" type="number" class="input" min="1" max="1440" step="1" required />
+          </label>
+          <label>
+            <span class="input-label">{{ t('channelMonitorV2.probes.minRequests') }}</span>
+            <input v-model.number="rule.min_requests" name="min_requests" type="number" class="input" min="1" max="2147483647" step="1" required />
+          </label>
+          <label>
+            <span class="input-label">{{ t('channelMonitorV2.probes.duration') }}</span>
+            <input v-model.number="rule.duration_minutes" name="duration_minutes" type="number" class="input" min="1" max="1440" step="1" required />
+          </label>
+          <label>
+            <span class="input-label">{{ t('channelMonitorV2.probes.interval') }}</span>
+            <input v-model.number="rule.interval_seconds" name="interval_seconds" type="number" class="input" min="1" max="86400" step="1" required />
+          </label>
+        </fieldset>
+        <p v-if="formError || loadError" role="alert" class="text-sm text-red-600 dark:text-red-400">{{ formError || loadError }}</p>
+      </form>
+      <template #footer>
+        <button type="button" class="btn btn-secondary" :disabled="busy" @click="showCreate = false">{{ t('common.cancel') }}</button>
+        <button type="submit" form="group-probe-form" class="btn btn-primary" :disabled="!canSave">
+          {{ t(busy ? 'common.saving' : 'channelMonitorV2.probes.save') }}
+        </button>
+      </template>
+    </BaseDialog>
   </section>
 </template>
 
@@ -81,6 +102,8 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getAll, getModelAllowlistCandidates } from '@/api/admin/groups'
 import { listGroupProbes, runGroupProbe, saveGroupProbe, type GroupProbe, type GroupProbeRule } from '@/api/admin/groupProbes'
+import BaseDialog from '@/components/common/BaseDialog.vue'
+import Icon from '@/components/icons/Icon.vue'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import type { AdminGroup } from '@/types'
 
@@ -97,6 +120,8 @@ const validRule = computed(() => positiveInt(rule.idle_window_minutes, 1440) && 
   && positiveInt(rule.duration_minutes, 1440) && positiveInt(rule.interval_seconds, 86400))
 const busy = ref(false)
 const loading = ref(true)
+const showCreate = ref(false)
+const formError = ref('')
 const errorText = ref('')
 const loadError = ref('')
 const catalog = ref<string[]>([])
@@ -105,11 +130,22 @@ const suggestions = computed(() => {
   return [...new Set([...allowed, ...catalog.value])].filter(name => !name.includes('*'))
 })
 const selectedPending = computed(() => rows.value.find(p => p.group_id === groupID.value)?.pending)
+const canSave = computed(() => !busy.value && !loading.value && !loadError.value && !!groupID.value && !!model.value && validRule.value && !selectedPending.value)
 const stop = new AbortController()
 let timer: ReturnType<typeof setInterval>
 let generation = 0
+let catalogRequest = 0
+
+function openCreate() {
+  errorText.value = ''
+  groupID.value = null
+  void selectGroup()
+  showCreate.value = true
+}
 
 async function selectGroup() {
+  const request = ++catalogRequest
+  formError.value = ''
   const group = groups.value.find(g => g.id === groupID.value)
   catalog.value = []
   const saved = rows.value.find(p => p.group_id === groupID.value)
@@ -121,9 +157,9 @@ async function selectGroup() {
   if (!group) return
   try {
     const models = await getModelAllowlistCandidates(group.id, group.platform)
-    if (!stop.signal.aborted && group.id === groupID.value) catalog.value = models
+    if (!stop.signal.aborted && request === catalogRequest) catalog.value = models
   } catch (err) {
-    if (!stop.signal.aborted && group.id === groupID.value) errorText.value = extractApiErrorMessage(err, t('common.error'))
+    if (!stop.signal.aborted && request === catalogRequest) formError.value = extractApiErrorMessage(err, t('common.error'))
   }
 }
 function date(value: string | null) {
@@ -153,24 +189,26 @@ async function refresh() {
     loading.value = false
   }
 }
-async function act(mutate: () => Promise<void>) {
-  if (busy.value) return
+async function act(mutate: () => Promise<void>, error = errorText) {
+  if (busy.value) return false
   busy.value = true
-  errorText.value = ''
+  error.value = ''
   try {
     await mutate()
     await refresh()
+    return true
   } catch (err) {
-    errorText.value = extractApiErrorMessage(err, t('common.error'))
+    error.value = extractApiErrorMessage(err, t('common.error'))
+    return false
   } finally {
     busy.value = false
   }
 }
-function save() {
+async function save() {
   const id = groupID.value
-  if (id && model.value && validRule.value && !selectedPending.value && !loading.value && !loadError.value) {
-    void act(() => saveGroupProbe(id, model.value, true, { ...rule }))
-  }
+  if (!id || !canSave.value) return
+  const saved = await act(() => saveGroupProbe(id, model.value, true, { ...rule }), formError)
+  if (saved) showCreate.value = false
 }
 onMounted(async () => {
   timer = setInterval(() => { if (!document.hidden && !busy.value) void refresh() }, 5000)

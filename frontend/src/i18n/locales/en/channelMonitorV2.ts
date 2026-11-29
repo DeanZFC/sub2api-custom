@@ -74,7 +74,6 @@ export default {
       reviewRule: "All automated checks for this round passed when the artwork was generated. Rejecting the artwork marks this result as confirmed degradation.",
       monitor: 'Intelligence monitoring', title: 'Intelligence · Last 20 group checks', summary: '20-round summary', round: 'Group check', group: 'Group', account: 'Account', artwork: 'Pelican artwork', viewArtwork: 'View artwork', review: 'Artwork review', verdict: 'Final verdict', completed: 'Last checked',
       legend: { pass: 'All models met the threshold', partial: 'Some models met the threshold', degraded: 'No models met the threshold', unknown: 'Undetermined' },
-      modelThreshold: 'A model meets the threshold when at least one account passes in this round.',
       modelNormalRate: '{pass}/{total} accounts with a conclusive result passed',
       noDecidedAccounts: 'No accounts with a conclusive result',
       states: { pass: 'Passed', suspect: 'Suspected', degraded: 'Degraded', unknown: 'Undetermined' },
@@ -86,6 +85,7 @@ export default {
     },
     probes: {
       title: 'Group probes',
+      create: 'Add group probe',
       hint: 'Choose a Chat Completions text model. Only streaming and WebSocket user requests for this group and model count, including failures. Below the threshold, probes start immediately and repeat at the chosen interval for the full duration. After another observation window, a new round starts if traffic is still low.',
       windowMinutes: 'Observation window (minutes)',
       minRequests: 'Probe below (requests)',

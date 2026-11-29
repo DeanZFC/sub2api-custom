@@ -54,12 +54,6 @@
       {{ tr('loadError') }} <button type="button" class="underline" @click="reload++">{{ t('common.retry') }}</button>
     </p>
     <p v-else-if="!rounds.length" class="mt-1 text-xs text-gray-400">{{ emptyMessage }}</p>
-    <div v-else class="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-gray-500 dark:text-gray-400">
-      <span v-for="(color, s) in colors" :key="s" class="inline-flex items-center gap-1">
-        <i class="h-2 w-2 rounded-sm" :class="color" />{{ tr('legend.' + s) }}
-      </span>
-      <span>{{ tr('modelThreshold') }}</span>
-    </div>
     <div
       v-if="active && group"
       role="dialog"
