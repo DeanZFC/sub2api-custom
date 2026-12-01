@@ -45,11 +45,14 @@ func TestScheduledTestUsageIntegration(t *testing.T) {
 	model := fmt.Sprintf("quality-model-%d", suffix)
 	now := time.Now().UTC().Truncate(time.Second)
 	input, output, cached := int64(100), int64(10), int64(40)
+	accountCost := 0.37
 	for _, status := range []int{200, 502} {
 		reservation, err := repo.ReserveQualityProbe(ctx, account.ID, 100, false, "")
 		require.NoError(t, err)
 		usage := service.ScheduledTestUsage{ReservationID: reservation.ID, AccountID: account.ID, Platform: service.PlatformOpenAI,
-			GroupIDs: []int64{first.ID, second.ID}, Model: model, Stream: true, InputTokens: 60,
+			GroupIDs: []int64{first.ID, second.ID}, Model: model, Stream: true, Tokens: service.UsageTokens{InputTokens: 60, OutputTokens: 10, CacheReadTokens: 40},
+			Cost:             service.CostBreakdown{InputCost: 0.1, OutputCost: 0.2, CacheReadCost: 0.04, TotalCost: 0.34, ActualCost: 0.34, BillingMode: "token"},
+			AccountStatsCost: &accountCost, AccountRateMultiplier: 0.25,
 			Attempt: service.ScheduledTestRequestAttempt{StartedAt: now, HTTPStatus: status, ScheduledTestTokenUsage: service.ScheduledTestTokenUsage{InputTokens: &input, OutputTokens: &output, CacheReadTokens: &cached}}}
 		require.NoError(t, repo.RecordScheduledTestUsage(ctx, usage))
 		require.NoError(t, repo.RecordScheduledTestUsage(ctx, usage))
@@ -63,6 +66,11 @@ func TestScheduledTestUsageIntegration(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT id FROM usage_logs WHERE account_id=$1 AND model=$2 ORDER BY id LIMIT 1`, account.ID, model).Scan(&id))
 	log, err := newUsageLogRepositoryWithSQL(client, db).GetByID(ctx, id)
 	require.NoError(t, err)
+	require.Equal(t, 0.34, log.TotalCost)
+	require.Zero(t, log.ActualCost)
+	require.Equal(t, &accountCost, log.AccountStatsCost)
+	require.NotNil(t, log.AccountRateMultiplier)
+	require.Equal(t, 0.25, *log.AccountRateMultiplier)
 	require.NotNil(t, log.QualityUsage)
 	require.Equal(t, input, *log.QualityUsage.InputTokens)
 	require.Nil(t, log.QualityUsage.CacheCreationTokens)

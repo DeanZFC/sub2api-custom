@@ -13,6 +13,7 @@ type ScheduledTestTokenUsage struct {
 }
 type ScheduledTestRequestAttempt struct {
 	reservationID         int64
+	billingEffort         string
 	qualityCacheExclusive bool
 	qualityUsageFinal     bool
 	qualityStream         bool

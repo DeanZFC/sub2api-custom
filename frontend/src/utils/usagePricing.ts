@@ -1,3 +1,15 @@
+import type { AdminUsageLog } from '@/types'
+
+export function isUnpricedQualityUsage(row?: AdminUsageLog | null): boolean {
+  return !!row?.quality_usage && !row.billing_mode
+}
+
+export function accountBilledCost(row: AdminUsageLog): number | null {
+  if (isUnpricedQualityUsage(row) && row.account_stats_cost == null) return null
+  const base = row.account_stats_cost ?? row.total_cost ?? 0
+  return base * (row.account_rate_multiplier ?? 1)
+}
+
 export const TOKENS_PER_MILLION = 1_000_000
 
 interface TokenPriceFormatOptions {

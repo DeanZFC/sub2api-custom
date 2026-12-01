@@ -235,7 +235,10 @@
         <template #cell-cost="{ row }">
           <div class="text-sm">
             <div class="flex items-center gap-1.5">
-              <span class="font-medium text-green-600 dark:text-green-400">${{ row.actual_cost?.toFixed(6) || '0.000000' }}</span>
+              <span v-if="showAccountBilling && row.quality_usage" class="font-medium text-orange-600 dark:text-orange-400" :title="t('usage.accountBilled')">
+                {{ formatAccountCost(row, 6) }}
+              </span>
+              <span v-else class="font-medium text-green-600 dark:text-green-400">${{ row.actual_cost?.toFixed(6) || '0.000000' }}</span>
               <span
                 v-if="row.service_tier_surcharge_waived"
                 :title="t('usage.freeFastBillingHint')"
@@ -262,8 +265,8 @@
                 </div>
               </button>
             </div>
-            <div v-if="showAccountBilling && row.account_rate_multiplier != null" class="mt-0.5 text-[11px] text-orange-500 dark:text-orange-400">
-              A ${{ accountBilled(row).toFixed(6) }}
+            <div v-if="showAccountBilling && !row.quality_usage && row.account_rate_multiplier != null" class="mt-0.5 text-[11px] text-orange-500 dark:text-orange-400">
+              A {{ formatAccountCost(row, 6) }}
             </div>
           </div>
         </template>
@@ -465,7 +468,7 @@
       <div class="break-words px-3 py-2.5 [overflow-wrap:anywhere]">
         <div class="space-y-1.5">
           <!-- Cost Breakdown -->
-          <div class="mb-2 border-b border-gray-700 pb-1.5">
+          <div v-if="!isUnpricedQualityUsage(tooltipData)" class="mb-2 border-b border-gray-700 pb-1.5">
             <div class="text-xs font-semibold text-gray-300 mb-1">{{ t('usage.costDetails') }}</div>
             <div v-if="tooltipData && tooltipData.input_cost > 0" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('admin.usage.inputCost') }}</span>
@@ -560,7 +563,8 @@
           </div>
           <div class="flex items-center justify-between gap-6">
             <span class="text-gray-400">{{ t('usage.original') }}</span>
-            <span class="font-medium text-white">${{ tooltipData?.total_cost?.toFixed(8) || '0.00000000' }}</span>
+            <span v-if="isUnpricedQualityUsage(tooltipData)" class="font-medium text-gray-400">{{ t('usage.notPriced') }}</span>
+            <span v-else class="font-medium text-white">${{ tooltipData?.total_cost?.toFixed(8) || '0.00000000' }}</span>
           </div>
           <div class="flex items-center justify-between gap-6">
             <span class="text-gray-400">{{ t('usage.userBilled') }}</span>
@@ -570,17 +574,12 @@
           <template v-if="showAccountBilling">
             <div class="flex items-center justify-between gap-6 border-t border-gray-700 pt-1.5">
               <span class="text-gray-400">{{ t('usage.accountMultiplier') }}</span>
-              <span class="font-semibold text-blue-400">{{ formatMultiplier(tooltipData?.account_rate_multiplier ?? 1) }}x</span>
+              <span v-if="tooltipData?.quality_usage && tooltipData.account_rate_multiplier == null" class="font-medium text-gray-400">—</span>
+              <span v-else class="font-semibold text-blue-400">{{ formatMultiplier(tooltipData?.account_rate_multiplier ?? 1) }}x</span>
             </div>
             <div class="flex items-center justify-between gap-6">
               <span class="text-gray-400">{{ t('usage.accountBilled') }}</span>
-              <span class="font-semibold text-green-400">
-                ${{ accountBilled({
-                  total_cost: tooltipData?.total_cost,
-                  account_stats_cost: tooltipData?.account_stats_cost,
-                  account_rate_multiplier: tooltipData?.account_rate_multiplier,
-                }).toFixed(8) }}
-              </span>
+              <span v-if="tooltipData" class="font-semibold text-green-400">{{ formatAccountCost(tooltipData, 8) }}</span>
             </div>
           </template>
         </div>
@@ -596,7 +595,7 @@ import { useAppStore } from '@/stores/app'
 import { formatDateTime, formatReasoningEffort, reasoningEffortValuesEqual } from '@/utils/format'
 import { formatCacheTokens, formatMultiplier } from '@/utils/formatters'
 import { calculateCacheHitRate, formatCacheRate, isCacheEligibleRequest } from '@/utils/cacheHitRate'
-import { formatTokenPricePerMillion } from '@/utils/usagePricing'
+import { accountBilledCost, formatTokenPricePerMillion, isUnpricedQualityUsage } from '@/utils/usagePricing'
 import { getUsageServiceTierLabel, normalizeUsageServiceTier } from '@/utils/usageServiceTier'
 import { resolveUsageRequestType } from '@/utils/usageRequestType'
 import { getFloatingPanelPosition, getTooltipPosition } from '@/utils/floatingPanel'
@@ -630,14 +629,6 @@ import {
   textInputTokens,
   hasImageInputCost,
 } from '@/utils/imageUsage'
-
-/** Compute the account-billed cost for display: (account_stats_cost ?? total_cost) * rate_multiplier */
-function accountBilled(row: { total_cost?: number | null; account_stats_cost?: number | null; account_rate_multiplier?: number | null }): number {
-  const base = row.account_stats_cost != null ? row.account_stats_cost : (row.total_cost ?? 0)
-  const result = base * (row.account_rate_multiplier ?? 1)
-  return Number.isNaN(result) ? 0 : result
-}
-
 
 import DataTable from '@/components/common/DataTable.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -760,6 +751,11 @@ const tooltipStyle = ref<CSSProperties>({})
 const costTooltipElement = ref<HTMLElement | null>(null)
 const tokenTooltipElement = ref<HTMLElement | null>(null)
 const tooltipVisible = computed(() => activeTooltip.value?.kind === 'cost')
+function formatAccountCost(row: AdminUsageLog, digits: number): string {
+  const cost = accountBilledCost(row)
+  return cost == null ? t('usage.notPriced') : `$${cost.toFixed(digits)}`
+}
+
 const tooltipData = computed(() => tooltipVisible.value ? activeTooltip.value!.row : null)
 const tokenTooltipVisible = computed(() => activeTooltip.value?.kind === 'token')
 const tokenTooltipData = computed(() => tokenTooltipVisible.value ? activeTooltip.value!.row : null)

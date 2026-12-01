@@ -91,6 +91,7 @@ func TestQualityOperationsSettlementProtocolCacheAndUnknown(t *testing.T) {
 		{"openai", `{"usage":{"input_tokens":20,"output_tokens":7,"input_tokens_details":{"cached_tokens":10},"output_tokens_details":{"reasoning_tokens":3}}}`, usageInt(27)},
 		{"anthropic", `{"usage":{"input_tokens":20,"output_tokens":7,"cache_read_input_tokens":10,"cache_creation_input_tokens":5}}`, usageInt(42)},
 		{"stream_incomplete", "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":20,\"output_tokens\":0}}}\n\n", nil},
+		{"response_done", "data: {\"type\":\"response.done\",\"response\":{\"usage\":{\"input_tokens\":20,\"output_tokens\":7}}}\n\n", usageInt(27)},
 		{"partial", `{"usage":{"input_tokens":20}}`, nil},
 		{"unknown", `{"content":"ok"}`, nil},
 	} {
@@ -215,6 +216,18 @@ func TestQualityOperationsMaintenanceRetainsHourlyCleanupWithoutPassiveService(t
 
 func TestScheduledTestUsageRecordsCompatibilityRequests(t *testing.T) {
 	account := &Account{ID: 42, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, GroupIDs: []int64{3, 7}, Credentials: map[string]any{"api_key": "test", "base_url": "https://upstream.example.com"}, Extra: map[string]any{openai_compat.ExtraKeyResponsesSupported: true}}
+	rate, inputPrice, outputPrice, cachedPrice := 0.25, 0.00001, 0.00002, 0.000001
+	account.RateMultiplier = &rate
+	account.Groups = []*Group{{ID: 7, ModelPricing: []ChannelModelPricing{{Models: []string{"test-model"}, InputPrice: &inputPrice, OutputPrice: &outputPrice, CacheReadPrice: &cachedPrice, ReasoningEffortMultipliers: map[string]float64{"high": 2}}}}}
+	custom := ChannelModelPricing{Models: []string{"test-model"}, InputPrice: &outputPrice, ReasoningEffortMultipliers: map[string]float64{"high": 3}}
+	channel := &Channel{Status: StatusActive, AccountStatsPricingRules: []AccountStatsPricingRule{{AccountIDs: []int64{account.ID}, Pricing: []ChannelModelPricing{custom}}}}
+	cache := newEmptyChannelCache()
+	cache.channelByGroupID[7] = channel
+	cache.groupPlatform[7] = PlatformOpenAI
+	cache.loadedAt = time.Now()
+	channels := &ChannelService{}
+	channels.cache.Store(cache)
+	pricing := NewModelPricingResolver(channels, NewBillingService(&config.Config{}, nil))
 	upstream := &modelIdentityHTTPUpstream{responses: []*http.Response{
 		costJSONResponse(400, `{"error":{"message":"Unsupported parameter: max_output_tokens"}}`),
 		{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("data: {\"type\":\"response.output_text.delta\",\"delta\":\"OK\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":100,\"output_tokens\":10,\"input_tokens_details\":{\"cached_tokens\":40}}}}\n\n"))},
@@ -224,9 +237,9 @@ func TestScheduledTestUsageRecordsCompatibilityRequests(t *testing.T) {
 		reservations++
 		return &QualityProbeReservation{ID: reservations, AccountID: account}, nil
 	}}
-	svc := &AccountTestService{accountRepo: &modelIdentityAccountRepo{account: account}, httpUpstream: upstream, cfg: &config.Config{}, qualityOperations: repo}
+	svc := &AccountTestService{accountRepo: &modelIdentityAccountRepo{account: account}, httpUpstream: upstream, cfg: &config.Config{}, qualityOperations: repo, qualityPricing: pricing}
 	ctx := context.WithValue(context.Background(), scheduledTestPlanContextKey{}, &ScheduledTestPlan{GroupIDs: []int64{7}})
-	result, err := svc.RunTestBackgroundWithPromptAndReasoning(ctx, account.ID, "test-model", "Reply OK", "")
+	result, err := svc.RunTestBackgroundWithPromptAndReasoning(ctx, account.ID, "test-model", "Reply OK", "high")
 	require.NoError(t, err)
 	require.Equal(t, "success", result.Status)
 	require.Len(t, repo.usage, 2)
@@ -236,7 +249,19 @@ func TestScheduledTestUsageRecordsCompatibilityRequests(t *testing.T) {
 	require.Equal(t, 200, repo.usage[1].Attempt.HTTPStatus)
 	require.Empty(t, repo.usage[1].Attempt.FailureKind)
 	require.Equal(t, []int64{7}, repo.usage[1].GroupIDs)
-	require.EqualValues(t, 60, repo.usage[1].InputTokens)
+	require.Empty(t, repo.usage[0].Cost.BillingMode)
+	usage := repo.usage[1]
+	require.Equal(t, "high", usage.ReasoningEffort)
+	require.EqualValues(t, 60, usage.Tokens.InputTokens)
+	require.Equal(t, "token", usage.Cost.BillingMode)
+	require.InDelta(t, 2*60*inputPrice, usage.Cost.InputCost, 1e-12)
+	require.InDelta(t, 2*10*outputPrice, usage.Cost.OutputCost, 1e-12)
+	require.InDelta(t, 2*40*cachedPrice, usage.Cost.CacheReadCost, 1e-12)
+	require.InDelta(t, 2*(60*inputPrice+10*outputPrice+40*cachedPrice), usage.Cost.TotalCost, 1e-12)
+	require.NotNil(t, usage.AccountStatsCost)
+	require.InDelta(t, 3*60*outputPrice, *usage.AccountStatsCost, 1e-12)
+	require.Equal(t, rate, usage.AccountRateMultiplier)
+	require.Zero(t, usage.Cost.ActualCost)
 }
 
 func TestScheduledTestUsageRecordsStreamFailures(t *testing.T) {

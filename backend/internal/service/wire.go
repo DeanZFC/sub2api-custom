@@ -273,6 +273,7 @@ func ProvideAccountUsageService(
 func ProvideAccountTestService(
 	accountRepo AccountRepository,
 	qualityOperations QualityOperationsRepository,
+	qualityPricing *ModelPricingResolver,
 	geminiTokenProvider *GeminiTokenProvider,
 	claudeTokenProvider *ClaudeTokenProvider,
 	grokTokenProvider *GrokTokenProvider,
@@ -295,6 +296,7 @@ func ProvideAccountTestService(
 		tlsFPProfileService,
 	)
 	service.qualityOperations = qualityOperations
+	service.qualityPricing = qualityPricing
 	service.agentIdentityWS = openAIGatewayService
 	service.SetOpenAIGatewayService(openAIGatewayService)
 	service.SetSettingService(settingService)

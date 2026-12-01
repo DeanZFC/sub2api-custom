@@ -2,6 +2,11 @@
 export default {
   channelMonitorV2: {
     intelligence: {
+      viewDetails: '查看详情',
+      detailsTitle: '检测详情 · {group}',
+      testTime: '测试时间',
+      started: '开始',
+      finished: '结束',
       publicVisibility: '在渠道状态向用户展示近 20 轮智力检测',
       editPolicy: '编辑策略 · {name}',
       policyResults: '检测结果 · {name}',

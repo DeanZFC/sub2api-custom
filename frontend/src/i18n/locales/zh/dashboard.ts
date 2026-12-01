@@ -402,6 +402,7 @@ export default {
     actualCost: '实际',
     accountCost: '成本',
     userBilled: '用户扣费',
+    notPriced: '未计价',
     accountBilled: '账号计费',
     resetNow: '现在',
     resetPending: '待刷新',

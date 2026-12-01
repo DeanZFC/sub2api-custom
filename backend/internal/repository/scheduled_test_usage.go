@@ -46,14 +46,6 @@ func (r *qualityOperationsRepository) RecordScheduledTestUsage(ctx context.Conte
 	requestID := fmt.Sprintf("channel-quality:%d", u.ReservationID)
 	status, detail := scheduledTestTransportStatus(a)
 	typ := service.RequestTypeFromLegacy(u.Stream, false)
-	// usage_logs has integer counters. Preserve the nullable, original provider
-	// counters alongside normalized columns, including unrepresentable counts.
-	counter := func(n *int64) int64 {
-		if n == nil || *n < 0 || *n > math.MaxInt32 {
-			return 0
-		}
-		return *n
-	}
 	ms := func(v *float64) *int64 {
 		if v == nil || *v < 0 || *v > math.MaxInt32 {
 			return nil
@@ -64,11 +56,14 @@ func (r *qualityOperationsRepository) RecordScheduledTestUsage(ctx context.Conte
 	_, err = tx.ExecContext(ctx, `INSERT INTO usage_logs
  (account_id,group_id,quality_group_set_id,request_id,model,requested_model,upstream_model,reasoning_effort,
   inbound_endpoint,http_status,request_type,stream,input_tokens,output_tokens,cache_creation_tokens,cache_read_tokens,
-  quality_usage,first_token_ms,duration_ms,created_at)
+  quality_usage,first_token_ms,duration_ms,created_at,
+  input_cost,output_cost,cache_creation_cost,cache_read_cost,total_cost,actual_cost,account_stats_cost,account_rate_multiplier,billing_mode,long_context_billing_applied,requested_reasoning_effort)
  VALUES ($1,$2,$3,$4,left($5,100),left($5,100),nullif(left($6,100),''),nullif($7,''),
- '/internal/channel-quality',$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
-		u.AccountID, group, setID, requestID, u.Model, a.UpstreamModel, u.ReasoningEffort, status, typ, u.Stream, counter(&u.InputTokens),
-		counter(a.OutputTokens), counter(a.CacheCreationTokens), counter(a.CacheReadTokens), string(raw), ms(a.FirstTokenMS), ms(a.DurationMS), a.StartedAt)
+ '/internal/channel-quality',$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,0,$24,$25,nullif($26,''),$27,nullif($28,''))`,
+		u.AccountID, group, setID, requestID, u.Model, a.UpstreamModel, u.ReasoningEffort, status, typ, u.Stream, u.Tokens.InputTokens,
+		u.Tokens.OutputTokens, u.Tokens.CacheCreationTokens, u.Tokens.CacheReadTokens, string(raw), ms(a.FirstTokenMS), ms(a.DurationMS), a.StartedAt,
+		u.Cost.InputCost, u.Cost.OutputCost, u.Cost.CacheCreationCost, u.Cost.CacheReadCost, u.Cost.TotalCost, u.AccountStatsCost,
+		u.AccountRateMultiplier, u.Cost.BillingMode, u.Cost.LongContextBillingApplied, u.RequestedReasoningEffort)
 	if err != nil {
 		return err
 	}

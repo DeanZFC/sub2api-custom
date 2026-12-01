@@ -211,6 +211,7 @@ type AccountTestService struct {
 	astraSetupStatus          AstraSetupStatus
 	astraGatewayLastTest      *AstraGatewayTestResult
 	qualityOperations         QualityOperationsRepository
+	qualityPricing            *ModelPricingResolver
 	accountRepo               AccountRepository
 	geminiTokenProvider       *GeminiTokenProvider
 	claudeTokenProvider       *ClaudeTokenProvider
@@ -1051,6 +1052,7 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	}
 	beginAccountTestModelAttempt(c, upstreamTestModelID)
 
+	ctx = withAccountTestBillingEffort(ctx, payloadBytes, upstreamTestModelID)
 	req, err := http.NewRequestWithContext(ctx, "POST", apiURL, bytes.NewReader(payloadBytes))
 	if err != nil {
 		return s.sendErrorAndEnd(c, "Failed to create request")
@@ -1465,6 +1467,7 @@ func (s *AccountTestService) testGrokResponsesConnection(c *gin.Context, ctx con
 	}
 	beginAccountTestModelAttempt(c, testModelID)
 
+	ctx = withAccountTestBillingEffort(ctx, payloadBytes, testModelID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL, bytes.NewReader(payloadBytes))
 	if err != nil {
 		return s.sendErrorAndEnd(c, "Failed to create Grok request")
@@ -2356,6 +2359,7 @@ func (s *AccountTestService) testOpenAIChatCompletionsConnection(
 	s.sendEvent(c, TestEvent{Type: "status", Text: "正在通过 /v1/chat/completions 测试连接"})
 	beginAccountTestModelAttempt(c, testModelID)
 
+	ctx = withAccountTestBillingEffort(ctx, payloadBytes, testModelID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL, bytes.NewReader(payloadBytes))
 	if err != nil {
 		return s.sendErrorAndEnd(c, "Failed to create Chat Completions request")
@@ -3821,7 +3825,7 @@ func (s *AccountTestService) RunTestBackgroundWithPromptAndReasoning(ctx context
 	}
 	if usage.deferred != nil {
 		usage.finishQualitySettlements("")
-		usage.recordScheduledTestUsage(ctx, s.qualityOperations, result.ExecutionInfo.Attempts, modelID, reasoningEffort)
+		s.recordScheduledTestUsage(ctx, usage.account, result.ExecutionInfo.Attempts, modelID, reasoningEffort)
 		result.ExecutionInfo.FailureKind = "quality_deferred"
 		result.ExecutionInfo.NextCheckAt = &usage.deferred.Until
 		result.ErrorMessage = usage.deferred.Error()
@@ -3832,7 +3836,7 @@ func (s *AccountTestService) RunTestBackgroundWithPromptAndReasoning(ctx context
 		result.ExecutionInfo.Attempts[n-1].FailureKind = result.ExecutionInfo.FailureKind
 	}
 	usage.finishQualitySettlements(result.ExecutionInfo.FailureKind)
-	usage.recordScheduledTestUsage(ctx, s.qualityOperations, result.ExecutionInfo.Attempts, modelID, reasoningEffort)
+	s.recordScheduledTestUsage(ctx, usage.account, result.ExecutionInfo.Attempts, modelID, reasoningEffort)
 	return result, nil
 }
 

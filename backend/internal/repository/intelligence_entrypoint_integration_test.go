@@ -103,10 +103,11 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 	})
 	exec(`INSERT INTO account_groups(account_id,group_id) VALUES($1,$4),($1,$5),($2,$5),($3,$4),($3,$5)`, both, private, imageOnly, g1, g2)
 	// Shared API-key accounts must pass the same two checks as direct OAuth accounts.
-	exec(`UPDATE accounts SET type='apikey', credentials='{"api_key":"fixture-only"}' WHERE id=$1`, both)
+	exec(`UPDATE accounts SET type='apikey', rate_multiplier=0.25, credentials='{"api_key":"fixture-only"}' WHERE id=$1`, both)
 	exec(`UPDATE accounts SET credentials = credentials || '{"model_mapping":{"gpt-image-1":"gpt-image-1"}}'::jsonb WHERE id=$1`, imageOnly)
 	exec(`UPDATE groups SET model_allowlist='{"enabled":true,"models":["gpt-6.2-astra","gpt-6.2-sol"]}' WHERE id=$1`, g1)
 	exec(`UPDATE groups SET model_allowlist='{"enabled":true,"models":["gpt-6.2-astra"]}' WHERE id=$1`, g2)
+	exec(`UPDATE groups SET model_pricing='[{"models":["gpt-6.2-astra"],"input_price":0.00001,"output_price":0.00002}]' WHERE id=$1`, g1)
 	plans := repository.NewScheduledTestPlanRepository(db)
 	results := repository.NewScheduledTestResultRepository(db)
 	svc := service.ProvideScheduledTestService(plans, results, repository.NewScheduledTestDefinitionRepository(db))
@@ -120,7 +121,8 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 		both:    {correct, art, limited, limited, limited},
 		private: {wrong, correct, art, correct, art},
 	}}
-	at := service.ProvideAccountTestService(accounts, repository.NewQualityOperationsRepository(db), nil, nil, nil, nil, up, cfg, nil, nil, service.NewSettingService(repository.NewSettingRepository(client), cfg), nil)
+	pricing := service.NewModelPricingResolver(nil, service.NewBillingService(cfg, nil))
+	at := service.ProvideAccountTestService(accounts, repository.NewQualityOperationsRepository(db), pricing, nil, nil, nil, nil, up, cfg, nil, nil, service.NewSettingService(repository.NewSettingRepository(client), cfg), nil)
 	t.Cleanup(at.StopAstraScheduling)
 	runner := service.NewScheduledTestRunnerService(plans, svc, at, accounts, nil, cfg)
 	t.Cleanup(runner.Stop)
@@ -187,6 +189,10 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 	counts := map[int64]int{both: up.calls[both], private: up.calls[private], imageOnly: up.calls[imageOnly]}
 	up.mu.Unlock()
 	require.Equal(t, map[int64]int{both: 2, private: 1, imageOnly: 0}, counts, "%+v", overview)
+	require.EqualValues(t, 2, id(`SELECT count(*) FROM usage_logs WHERE account_id=$1 AND group_id=$2 AND inbound_endpoint='/internal/channel-quality'
+ AND billing_mode='token' AND input_tokens=20 AND input_cost=0.0002 AND output_tokens=10 AND output_cost=0.0002
+ AND total_cost=0.0004 AND account_rate_multiplier=0.25 AND actual_cost=0 AND api_key_id IS NULL AND user_id IS NULL`, both, g1))
+	require.EqualValues(t, 1, id(`SELECT count(*) FROM usage_logs WHERE account_id=$1 AND group_id=$2 AND total_cost>0 AND actual_cost=0`, private, g2))
 	// The plan has run and the administrator already sees the results. User
 	// publication is a separate setting that must be explicitly enabled.
 	settings := admin.NewSettingHandler(service.NewSettingService(repository.NewSettingRepository(client), cfg), nil, nil, nil, nil, nil, nil)

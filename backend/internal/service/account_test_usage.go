@@ -41,7 +41,8 @@ func observeAccountTestResponse(ctx context.Context, started time.Time, resp *ht
 	if collector == nil {
 		return resp, err
 	}
-	attempt := &ScheduledTestRequestAttempt{StartedAt: started}
+	effort, _ := ctx.Value(accountTestBillingEffortKey{}).(string)
+	attempt := &ScheduledTestRequestAttempt{StartedAt: started, billingEffort: effort}
 	if collector.modelIdentity != nil {
 		attempt.UpstreamModel, _, _ = collector.modelIdentity.snapshot()
 	}
@@ -209,7 +210,7 @@ func (b *accountTestUsageBody) captureJSON(raw []byte) {
 	if kind == "" {
 		kind = b.eventKind
 	}
-	final := !b.sse || (kind != "message_start" && (!strings.HasPrefix(kind, "response.") || kind == "response.completed" || kind == "response.failed" || kind == "response.incomplete"))
+	final := !b.sse || (kind != "message_start" && (!strings.HasPrefix(kind, "response.") || kind == "response.completed" || kind == "response.done" || kind == "response.failed" || kind == "response.incomplete"))
 	current := &ScheduledTestRequestAttempt{}
 	captureAccountTestUsageMetadata(current, data)
 	if final && b.attempt.InputTokens != nil && current.OutputTokens != nil {

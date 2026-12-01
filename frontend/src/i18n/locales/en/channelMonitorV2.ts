@@ -2,6 +2,11 @@
 export default {
   channelMonitorV2: {
     intelligence: {
+      viewDetails: 'View details',
+      detailsTitle: 'Check details · {group}',
+      testTime: 'Test time',
+      started: 'Started',
+      finished: 'Finished',
       publicVisibility: 'Show the last 20 intelligence checks on Channel Status',
       editPolicy: 'Edit policy · {name}',
       policyResults: 'Test results · {name}',

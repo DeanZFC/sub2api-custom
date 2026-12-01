@@ -57,6 +57,7 @@ const messages: Record<string, string> = {
   'usage.original': 'Original',
   'usage.userBilled': 'User billed',
   'usage.accountBilled': 'Account billed',
+  'usage.notPriced': 'Not priced',
   'usage.imageUnit': ' images',
   'usage.imageCount': 'Image count',
   'usage.imageBillingSize': 'Billing size',
@@ -472,6 +473,28 @@ describe('admin UsageTable tooltip', () => {
     expect(tokenValues('zero')).toBe('00')
     expect(tokenValues('legacy')).toBe('00')
     expect(wrapper.get('[data-request-id="missing"] [data-testid="cache-hit-rate-cell"]').text()).toBe('-')
+    wrapper.unmount()
+  })
+
+  it.each([
+    { mode: null, rate: null, accountCost: null, expected: 'Not priced' },
+    { mode: 'token', rate: 0.5, accountCost: 0.04, expected: '$0.020000' },
+    { mode: 'token', rate: 0, accountCost: 0.04, expected: '$0.000000' },
+  ])('shows the account cost of quality probes while retaining zero user charges ($expected)', async ({ mode, rate, accountCost, expected }) => {
+    const row = { ...baseImageRow, image_count: 0, billing_mode: mode, quality_usage: { input_tokens: 5246, output_tokens: 1045 },
+      input_tokens: 5246, total_cost: mode ? 0.03 : 0, actual_cost: 0, account_stats_cost: accountCost, account_rate_multiplier: rate }
+    const wrapper = mount(UsageTable, {
+      props: { data: [row], loading: false, columns: [] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    expect(wrapper.get('[title="Account billed"]').text()).toBe(expected)
+    await wrapper.get('button[aria-label="Cost Breakdown"]').trigger('mouseenter')
+    const details = wrapper.get('[data-testid="cost-details-tooltip"]').text()
+    expect(details).toContain('User billed$0.00000000')
+    if (!mode) {
+      expect(details).toContain('OriginalNot priced')
+      expect(details).not.toContain('Input price')
+    }
     wrapper.unmount()
   })
 
