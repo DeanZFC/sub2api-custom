@@ -125,7 +125,7 @@ func TestSiteAccountTodayUsageNeverWrites(t *testing.T) {
 	expectAccountQueryConfig(t, mock, c)
 	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT b.user_id FROM qq_bot_bindings").WithArgs(c.AppID, "trusted-member").WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow(42))
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT COUNT(*),COALESCE(SUM(input_tokens)")).WithArgs(42, sqlmock.AnyArg(), sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"count", "input", "output", "write", "read", "cost", "wallet", "subscription"}).AddRow(0, 0, 0, 0, 0, 0, 0, 0))
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT "+qualifyingUsageCountSQL+",COALESCE(SUM(input_tokens)")).WithArgs(42, sqlmock.AnyArg(), sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"count", "input", "output", "write", "read", "cost", "wallet", "subscription", "records"}).AddRow(0, 0, 0, 0, 0, 0, 0, 0, 0))
 	mock.ExpectRollback()
 	result, err := New(db, nil, false, nil).querySiteInfoDetailed(context.Background(), c, Job{AppID: c.AppID, GroupID: "group", MemberID: "trusted-member"}, siteQuery{Kind: "today_usage"})
 	require.NoError(t, err)

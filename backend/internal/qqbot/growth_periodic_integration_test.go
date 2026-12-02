@@ -58,8 +58,14 @@ func TestPeriodicGrowthPrecisionAndAllMetrics(t *testing.T) {
 	require.NoError(t, err)
 	text, n, err = s.processGrowthTasks(ctx, c, j, time.Now(), true)
 	require.NoError(t, err)
-	require.Equal(t, 3, n) // second spend/token intervals and first request interval
+	require.Equal(t, 2, n) // second spend/token intervals; the tiny request does not advance request count
 	require.Contains(t, text, "USD 0.00/10.00")
+	require.Contains(t, text, "1/2 次")
+	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,actual_cost,created_at) VALUES($1,'qualifying',0.002,NOW())`, uid)
+	require.NoError(t, err)
+	_, n, err = s.processGrowthTasks(ctx, c, j, time.Now(), true)
+	require.NoError(t, err)
+	require.Equal(t, 1, n, "only a request costing more than USD 0.001 completes the first request interval")
 	var chances int
 	var balance float64
 	require.NoError(t, db.QueryRow(`SELECT SUM(chances) FROM qq_bot_lottery_chance_grants WHERE user_id=$1`, uid).Scan(&chances))

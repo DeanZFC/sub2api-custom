@@ -22,6 +22,9 @@ type IntelligenceEvidence struct {
 	Artwork         string              `json:"artwork"`
 	Consecutive429  int                 `json:"consecutive_429"`
 	CandyHTTPStatus int                 `json:"candy_http_status"`
+	// A nil response marks historical rounds without a saved candy response.
+	CandyResponseText *string `json:"candy_response_text,omitempty"`
+	CandyErrorMessage string  `json:"candy_error_message,omitempty"`
 }
 
 func (e *IntelligenceEvidence) FinalVerdict(review string) string {
@@ -137,7 +140,11 @@ func (s *ScheduledTestRunnerService) runIntelligence(ctx context.Context, plan *
 		if e.AutoVerdict == "pass" {
 			e.Artwork = "missing"
 		} else {
-			e = emptyIntelligenceEvidence(e.PolicyVersion)
+			cancelled := emptyIntelligenceEvidence(e.PolicyVersion)
+			cancelled.CandyResponseText = e.CandyResponseText
+			cancelled.CandyErrorMessage = e.CandyErrorMessage
+			cancelled.CandyHTTPStatus = e.CandyHTTPStatus
+			e = cancelled
 		}
 	}
 	out.FinishedAt = time.Now()
@@ -159,7 +166,12 @@ func (s *ScheduledTestRunnerService) intelligenceChecks(ctx context.Context, pla
 			candy = request(ctx, def.Prompt, "number", def.MaxOutputTokens)
 		}
 	}
-	if candy == nil || QualityResultDeferred(candy) {
+	if candy == nil {
+		return
+	}
+	e.CandyResponseText = &candy.ResponseText
+	e.CandyErrorMessage = candy.ErrorMessage
+	if QualityResultDeferred(candy) {
 		return
 	}
 	if candy.ExecutionInfo != nil && len(candy.ExecutionInfo.Attempts) > 0 {
@@ -195,6 +207,11 @@ func (s *ScheduledTestRunnerService) intelligenceChecks(ctx context.Context, pla
 	}
 	e.Checks[1].Status, e.Checks[1].Detail = "pass", "本轮请求成功，连续限流 0/3"
 	if candy.Status != "success" || candy.OutputNumeric == nil {
+		if strings.TrimSpace(candy.ResponseText) == "" {
+			e.Checks[0].Detail = "响应正文为空，未取得可评分的数字"
+		} else {
+			e.Checks[0].Detail = "未能从响应正文中提取明确的数字答案"
+		}
 		return
 	}
 	if *candy.OutputNumeric == 21 {

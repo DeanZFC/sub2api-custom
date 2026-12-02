@@ -113,7 +113,7 @@ func TestGrowthChallengeMonitorFindsNextCalendarPeriod(t *testing.T) {
 	require.NoError(t, s.SaveCheckinConfig(ctx, cfg))
 	at := time.Now().Add(-time.Second)
 	yesterday := at.AddDate(0, 0, -1)
-	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,created_at) VALUES($1,'yesterday',$2),($1,'today',$3)`, uid, yesterday, at)
+	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,actual_cost,created_at) VALUES($1,'yesterday',0.01,$2),($1,'today',0.01,$3)`, uid, yesterday, at)
 	require.NoError(t, err)
 	_, n, err := s.processGrowthTasks(ctx, c, Job{GroupID: "group", MemberID: "member"}, yesterday, false)
 	require.NoError(t, err)
@@ -146,7 +146,7 @@ func TestGrowthChallengeSettlesPreviousDayAndWeekAcrossMidnight(t *testing.T) {
 	// Sunday 23:59:50 Beijing: the next monitor pass is Monday 00:00:10.
 	lastRequest := time.Date(2026, 11, 8, 15, 59, 50, 0, time.UTC)
 	afterReset := lastRequest.Add(20 * time.Second)
-	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,created_at) VALUES($1,'last-request',$2)`, uid, lastRequest)
+	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,actual_cost,created_at) VALUES($1,'last-request',0.01,$2)`, uid, lastRequest)
 	require.NoError(t, err)
 	j := Job{GroupID: "group", MemberID: "member"}
 	text, n, err := s.processGrowthTasks(ctx, c, j, afterReset, false)
@@ -163,7 +163,7 @@ func TestGrowthChallengeSettlesPreviousDayAndWeekAcrossMidnight(t *testing.T) {
 	// A request exactly at the new midnight must never satisfy the old period,
 	// even through PostgreSQL's microsecond timestamp conversion.
 	other := user(t, db)
-	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,created_at) VALUES($1,'new-midnight',$2)`, other, growthPeriodStart("daily", afterReset))
+	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,actual_cost,created_at) VALUES($1,'new-midnight',0.01,$2)`, other, growthPeriodStart("daily", afterReset))
 	require.NoError(t, err)
 	progress, err := loadGrowthProgress(ctx, db, other, cfg.Growth.Tasks, growthPreviousPeriodEnd("daily", afterReset), false)
 	require.NoError(t, err)

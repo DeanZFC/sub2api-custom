@@ -466,7 +466,6 @@ func (s *Service) reward(ctx context.Context, c Config, j Job, kind string) (str
 		if !cfg.Enabled {
 			return "签到活动未开启。", nil
 		}
-		requirement = cfg.RechargeRequirement
 		streakReward = cfg.streakReward()
 		streakDays = cfg.streakDays()
 		checkin = cfg
@@ -499,13 +498,13 @@ func (s *Service) reward(ctx context.Context, c Config, j Job, kind string) (str
 		}
 		return "该邀请奖励已发放。", nil
 	}
-	if kind == "checkin" && requirement.enabled() {
-		eligibility, eligibilityErr := requirement.eligibility(ctx, tx, userID, true)
+	if kind == "checkin" {
+		eligible, failure, eligibilityErr := checkin.checkEligibility(ctx, tx, userID, rewardAt, true)
 		if eligibilityErr != nil {
 			return "", eligibilityErr
 		}
-		if !requirement.satisfied(eligibility) {
-			return requirement.failure("签到", eligibility), nil
+		if !eligible {
+			return failure, nil
 		}
 	}
 	key := fmt.Sprintf("checkin:%d:%s", userID, rewardDay)

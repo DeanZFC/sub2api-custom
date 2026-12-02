@@ -71,6 +71,9 @@ func NewAirwallex(instanceID string, config map[string]string) (*Airwallex, erro
 	if err != nil {
 		return nil, fmt.Errorf("airwallex config currency: %w", err)
 	}
+	if len(currency) != 3 {
+		return nil, fmt.Errorf("airwallex config currency must be a 3-letter ISO currency code")
+	}
 	cfg["currency"] = currency
 	countryCode, err := normalizeAirwallexCountryCode(cfg["countryCode"])
 	if err != nil {

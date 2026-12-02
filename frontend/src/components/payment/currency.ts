@@ -23,7 +23,7 @@ const PAYMENT_CURRENCY_SYMBOLS: Record<string, string> = {
 
 export function normalizePaymentCurrency(currency?: string | null): string {
   const normalized = String(currency || '').trim().toUpperCase()
-  return /^[A-Z]{3}$/.test(normalized) ? normalized : DEFAULT_PAYMENT_CURRENCY
+  return normalized === 'USDT' || /^[A-Z]{3}$/.test(normalized) ? normalized : DEFAULT_PAYMENT_CURRENCY
 }
 
 export function currencySymbol(currency?: string | null): string {
@@ -32,6 +32,7 @@ export function currencySymbol(currency?: string | null): string {
 }
 
 function paymentCurrencyFractionDigits(currency: string): number {
+  if (currency === 'USDT') return 8
   try {
     return new Intl.NumberFormat(undefined, {
       style: 'currency',

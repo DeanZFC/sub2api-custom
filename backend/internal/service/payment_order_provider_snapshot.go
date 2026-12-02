@@ -127,6 +127,12 @@ func expectedNotificationProviderKeyForOrder(registry *payment.Registry, order *
 }
 
 func validateProviderSnapshotMetadata(order *dbent.PaymentOrder, providerKey string, metadata map[string]string) error {
+	if providerKey == payment.TypeBinanceUSDT {
+		return validateUSDTReceipt(order, metadata)
+	}
+	if providerKey == payment.TypeBinancePay && (psOrderProviderSnapshot(order) == nil || len(metadata) == 0) {
+		return fmt.Errorf("binance pay receipt metadata is required")
+	}
 	if order == nil || len(metadata) == 0 {
 		return nil
 	}
@@ -137,6 +143,10 @@ func validateProviderSnapshotMetadata(order *dbent.PaymentOrder, providerKey str
 	}
 
 	switch strings.TrimSpace(providerKey) {
+	case payment.TypeBinancePay:
+		if metadata["currency"] != "USDT" || snapshot.MerchantID == "" || metadata["receiver_id"] != snapshot.MerchantID {
+			return fmt.Errorf("binance pay receipt identity mismatch")
+		}
 	case payment.TypeWxpay:
 		if expected := strings.TrimSpace(snapshot.MerchantAppID); expected != "" {
 			actual := strings.TrimSpace(metadata["appid"])

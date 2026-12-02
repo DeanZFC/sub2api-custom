@@ -27,6 +27,8 @@ export interface IntelligenceObservation {
     auto_verdict: IntelligenceObservation['verdict']
     checks: IntelligenceCheck[] | null
     candy_http_status?: number
+    candy_response_text?: string
+    candy_error_message?: string
   }
   error_message?: string
   retryable_artwork?: boolean

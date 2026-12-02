@@ -37,7 +37,7 @@ func TestGrowthCustomTargetsAndRetainedClaims(t *testing.T) {
 		GrowthTask{ID: "disabled", Name: "Disabled task", Kind: "binding", Target: 1, Chances: 100},
 	)
 	require.NoError(t, s.SaveCheckinConfig(ctx, cfg))
-	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,created_at) VALUES($1,'test',NOW()),($1,'test',NOW()),($1,'future',NOW()+INTERVAL '1 day'),($2,'other',NOW())`, uid, other)
+	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,actual_cost,created_at) VALUES($1,'test',0.01,NOW()),($1,'test',0.01,NOW()),($1,'future',0.01,NOW()+INTERVAL '1 day'),($2,'other',0.01,NOW())`, uid, other)
 	require.NoError(t, err)
 	for i := 1; i <= 2; i++ {
 		seedCheckin(t, db, uid, time.Now().AddDate(0, 0, -i))
@@ -54,7 +54,7 @@ func TestGrowthCustomTargetsAndRetainedClaims(t *testing.T) {
 	require.Contains(t, text, "USD 20.00/25.00")
 	require.Contains(t, text, "已发放")
 	require.Contains(t, text, "未开启")
-	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,created_at) VALUES($1,'test',NOW())`, uid)
+	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,actual_cost,created_at) VALUES($1,'test',0.01,NOW())`, uid)
 	require.NoError(t, err)
 	_, err = db.Exec(`INSERT INTO redeem_codes(code,type,value,status,used_by,used_at) VALUES('extra','balance',5,'used',$1,NOW())`, uid)
 	require.NoError(t, err)

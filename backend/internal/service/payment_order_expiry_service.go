@@ -16,8 +16,7 @@ const (
 	// paymentOrderExpiryLeaderLockKey gates the periodic reconcile + expiry sweep so
 	// that only one instance issues the upstream payment-provider calls per cycle.
 	paymentOrderExpiryLeaderLockKey = "payment:order:expiry:leader"
-	// paymentOrderExpiryLeaderLockTTL must exceed the combined reconcile + expiry
-	// timeouts (2 * expiryCheckTimeout) so the lock never expires mid-run.
+	// Allow all five timed stages to finish before another instance takes over.
 	paymentOrderExpiryLeaderLockTTL = 3 * time.Minute
 )
 
@@ -97,6 +96,24 @@ func (s *PaymentOrderExpiryService) runOnce() {
 	}
 	defer release()
 
+	recoveryCtx, recoveryCancel := context.WithTimeout(context.Background(), expiryCheckTimeout)
+	if n, err := s.paymentSvc.RecoverUSDTFulfillment(recoveryCtx); err != nil {
+		slog.Warn("[PaymentOrderExpiry] USDT fulfillment recovery failed", "error", err)
+	} else if n > 0 {
+		slog.Info("[PaymentOrderExpiry] recovered USDT balance orders", "count", n)
+	}
+	recoveryCancel()
+
+	binanceCtx, binanceCancel := context.WithTimeout(context.Background(), expiryCheckTimeout)
+	if _, err := s.paymentSvc.ReconcileBinancePaymentOrders(binanceCtx); err != nil {
+		slog.Warn("[PaymentOrderExpiry] Binance Pay reconciliation failed", "error", err)
+	}
+	binanceCancel()
+	usdtCtx, usdtCancel := context.WithTimeout(context.Background(), expiryCheckTimeout)
+	if _, err := s.paymentSvc.ReconcileUSDTOrders(usdtCtx); err != nil {
+		slog.Warn("[PaymentOrderExpiry] USDT reconciliation failed", "error", err)
+	}
+	usdtCancel()
 	reconcileCtx, cancel := context.WithTimeout(context.Background(), expiryCheckTimeout)
 	recovered, err := s.paymentSvc.ReconcilePendingPaymentOrders(reconcileCtx)
 	cancel()

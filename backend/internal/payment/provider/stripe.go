@@ -38,6 +38,9 @@ func NewStripe(instanceID string, config map[string]string) (*Stripe, error) {
 	if err != nil {
 		return nil, fmt.Errorf("stripe config currency: %w", err)
 	}
+	if len(currency) != 3 {
+		return nil, fmt.Errorf("stripe config currency must be a 3-letter ISO currency code")
+	}
 	cfg["currency"] = currency
 	return &Stripe{
 		instanceID: instanceID,

@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/enttest"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
+	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -23,6 +25,72 @@ import (
 	entsql "entgo.io/ent/dialect/sql"
 	_ "modernc.org/sqlite"
 )
+
+func TestGetMyOrdersIncludesOnlyOwnedUSDTDeposits(t *testing.T) {
+	db, err := sql.Open("sqlite", "file:"+t.Name()+"?mode=memory&cache=shared&_pragma=foreign_keys(1)")
+	require.NoError(t, err)
+	client := enttest.NewClient(t, enttest.WithOptions(dbent.Driver(entsql.OpenDB(dialect.SQLite, db))))
+	t.Cleanup(func() { _ = client.Close() })
+	ctx := context.Background()
+	createUser := func(name string) *dbent.User {
+		return client.User.Create().SetEmail(name + "@example.com").SetPasswordHash("hash").SetUsername(name).SaveX(ctx)
+	}
+	owner := createUser("owner")
+	other := createUser("other")
+	createOrder := func(user *dbent.User, ref, status, reason string) {
+		order := client.PaymentOrder.Create().
+			SetUserID(user.ID).SetUserEmail(user.Email).SetUserName(user.Username).
+			SetAmount(100).SetPayAmount(15.11).SetRechargeCode(ref).SetOutTradeNo(ref).
+			SetPaymentType(payment.TypeBinanceUSDT).SetProviderKey(payment.TypeBinanceUSDT).SetPaymentTradeNo("").
+			SetProviderSnapshot(map[string]any{"provider_key": payment.TypeBinanceUSDT, "currency": "USDT", "network": "BSC"}).
+			SetStatus(status).SetExpiresAt(time.Now().Add(time.Hour)).SetClientIP("127.0.0.1").SetSrcHost("localhost")
+		if reason != "" {
+			order.SetFailedReason(reason)
+		}
+		order.SaveX(ctx)
+	}
+	createOrder(owner, "mine-confirming", service.OrderStatusPending, "USDT_DEPOSIT_CONFIRMING")
+	createOrder(owner, "mine-cancelled", service.OrderStatusCancelled, "")
+	createOrder(owner, "mine-completed", service.OrderStatusCompleted, "")
+	createOrder(owner, "mine-review", service.OrderStatusExpired, "USDT_REVIEW_REQUIRED")
+	createOrder(other, "other-completed", service.OrderStatusCompleted, "")
+
+	paymentSvc := service.NewPaymentService(client, payment.NewRegistry(), nil, nil, nil, nil, nil, nil, nil)
+	h := NewPaymentHandler(paymentSvc, nil)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: owner.ID})
+	c.Request = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/payment/orders/my?user_id=%d", other.ID), nil)
+	h.GetMyOrders(c)
+
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	var response struct {
+		Data struct {
+			Total int
+			Items []PaymentOrderResult
+		}
+	}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &response))
+	require.Equal(t, 4, response.Data.Total)
+	rows := map[string]PaymentOrderResult{}
+	for _, item := range response.Data.Items {
+		require.Equal(t, owner.ID, item.UserID)
+		require.Equal(t, payment.TypeBinanceUSDT, item.PaymentType)
+		require.Equal(t, "USDT", item.Currency)
+		require.Equal(t, 15.11, item.PayAmount)
+		require.NotNil(t, item.USDT)
+		require.Equal(t, "15.11", item.USDT.ExactAmount)
+		require.Equal(t, "BSC", item.USDT.Network)
+		rows[item.OutTradeNo] = item
+	}
+	require.Len(t, rows, 4)
+	require.Contains(t, rows, "mine-confirming")
+	require.Contains(t, rows, "mine-review")
+	require.True(t, rows["mine-confirming"].USDT.DepositDetected)
+	require.True(t, rows["mine-review"].USDT.ReviewRequired)
+	require.Equal(t, service.OrderStatusCancelled, rows["mine-cancelled"].Status)
+	require.Equal(t, service.OrderStatusCompleted, rows["mine-completed"].Status)
+}
 
 func TestApplyWeChatPaymentResumeClaims(t *testing.T) {
 	t.Parallel()

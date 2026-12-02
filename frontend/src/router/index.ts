@@ -410,6 +410,18 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/payment/usdt',
+    name: 'USDTpayment',
+    component: () => import('@/views/user/USDTPaymentView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: false, title: 'USDT', titleKey: 'payment.methods.binance_usdt', requiresPayment: false }
+  },
+  {
+    path: '/payment/binance',
+    name: 'BinancePayment',
+    component: () => import('@/views/user/BinancePaymentView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: false, title: 'Binance USDT', titleKey: 'payment.methods.binance_pay', requiresPayment: false }
+  },
+  {
     path: '/payment/airwallex',
     name: 'AirwallexPayment',
     component: () => import('@/views/user/AirwallexPaymentView.vue'),

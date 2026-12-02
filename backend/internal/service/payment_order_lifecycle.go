@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/ent/paymentauditlog"
 	"github.com/Wei-Shaw/sub2api/ent/paymentorder"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
+	"github.com/Wei-Shaw/sub2api/internal/payment/provider"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/servertiming"
 )
@@ -32,6 +34,7 @@ const (
 
 type checkPaidOptions struct {
 	cancelIfUnpaid bool
+	freshUSDTRead  bool
 }
 
 func (s *PaymentService) checkCancelRateLimit(ctx context.Context, userID int64, cfg *PaymentConfig) error {
@@ -122,9 +125,23 @@ func (s *PaymentService) AdminCancelOrder(ctx context.Context, orderID int64) (s
 }
 
 func (s *PaymentService) cancelCore(ctx context.Context, o *dbent.PaymentOrder, fs, op, ad string) (string, error) {
+	checkChainCancel := fs == OrderStatusCancelled && o.PaymentType == payment.TypeBinanceUSDT
 	if o.PaymentTradeNo != "" || o.PaymentType != "" {
-		if s.checkPaid(ctx, o) == checkPaidResultAlreadyPaid {
+		result := s.checkPaidWithOptions(ctx, o, checkPaidOptions{cancelIfUnpaid: true, freshUSDTRead: checkChainCancel})
+		if result == checkPaidResultAlreadyPaid {
 			return checkPaidResultAlreadyPaid, nil
+		}
+		if checkChainCancel {
+			switch result {
+			case usdtConfirmingReason:
+				return "", infraerrors.Conflict(usdtConfirmingReason, "a matching deposit is awaiting confirmation")
+			case usdtReviewReason:
+				return "", infraerrors.Conflict(usdtReviewReason, "the deposit requires review")
+			case payment.ProviderStatusPending:
+				// A fresh, successful Binance read found no matching deposit.
+			default:
+				return "", infraerrors.ServiceUnavailable("USDT_VERIFICATION_UNAVAILABLE", "could not verify the deposit; retry cancellation later")
+			}
 		}
 	}
 	tx, err := s.entClient.Tx(ctx)
@@ -132,9 +149,17 @@ func (s *PaymentService) cancelCore(ctx context.Context, o *dbent.PaymentOrder, 
 		return "", err
 	}
 	defer func() { _ = tx.Rollback() }()
-	c, err := tx.PaymentOrder.Update().Where(paymentorder.IDEQ(o.ID), paymentorder.StatusEQ(OrderStatusPending)).SetStatus(fs).Save(ctx)
+	update := tx.PaymentOrder.Update().Where(paymentorder.IDEQ(o.ID), paymentorder.StatusEQ(OrderStatusPending))
+	if checkChainCancel {
+		// A concurrent poll may have observed funds since our upstream read.
+		update.Where(paymentorder.Or(paymentorder.FailedReasonIsNil(), paymentorder.FailedReasonNotIn(usdtReviewReason, usdtConfirmingReason)))
+	}
+	c, err := update.SetStatus(fs).Save(ctx)
 	if err != nil {
 		return "", fmt.Errorf("update order status: %w", err)
+	}
+	if c == 0 && checkChainCancel {
+		return "", infraerrors.Conflict("INVALID_STATUS", "the order changed during verification; refresh its status")
 	}
 	if c > 0 && orderHasCoupon(o) {
 		if err = releaseOrderCoupon(ctx, tx.Client(), o.ID); err != nil {
@@ -154,15 +179,31 @@ func (s *PaymentService) cancelCore(ctx context.Context, o *dbent.PaymentOrder, 
 	return checkPaidResultCancelled, nil
 }
 
-func (s *PaymentService) checkPaid(ctx context.Context, o *dbent.PaymentOrder) string {
-	return s.checkPaidWithOptions(ctx, o, checkPaidOptions{cancelIfUnpaid: true})
-}
-
 func (s *PaymentService) reconcilePaid(ctx context.Context, o *dbent.PaymentOrder) string {
 	return s.checkPaidWithOptions(ctx, o, checkPaidOptions{})
 }
 
 func (s *PaymentService) checkPaidWithOptions(ctx context.Context, o *dbent.PaymentOrder, opts checkPaidOptions) string {
+	usdt := PaymentOrderUSDTDetails(o)
+	if usdt != nil {
+		if usdtOrderExpired(o, time.Now()) {
+			var err error
+			o, err = s.expireUSDTOrder(ctx, o)
+			if err != nil {
+				return ""
+			}
+			if o.PaidAt != nil {
+				return checkPaidResultAlreadyPaid
+			}
+			usdt = PaymentOrderUSDTDetails(o)
+		}
+		if usdt.ReviewRequired {
+			return usdtReviewReason
+		}
+		if opts.freshUSDTRead && usdt.DepositDetected {
+			return usdtConfirmingReason
+		}
+	}
 	prov, err := s.getOrderProvider(ctx, o)
 	if err != nil {
 		return ""
@@ -172,11 +213,66 @@ func (s *PaymentService) checkPaidWithOptions(ctx context.Context, o *dbent.Paym
 		return ""
 	}
 	finishProviderCall := servertiming.ObserveDependency(ctx, "payment")
-	resp, err := prov.QueryOrder(ctx, queryRef)
+	var resp *payment.QueryOrderResponse
+	if contextual, ok := prov.(payment.OrderQueryProvider); ok {
+		query := payment.OrderQueryRequest{OrderID: o.OutTradeNo, Amount: payment.FormatAmountForCurrency(o.PayAmount, PaymentOrderCurrency(o)), CreatedAt: o.CreatedAt, ExpiresAt: o.ExpiresAt}
+		if usdt != nil {
+			query.Fresh = opts.freshUSDTRead
+			query.ReceiverID = psOrderProviderSnapshot(o).MerchantID
+			query.Network = usdt.Network
+			query.Address = usdt.Address
+			query.Amount = usdt.ExactAmount
+		}
+		resp, err = contextual.QueryPaymentOrder(ctx, query)
+	} else {
+		resp, err = prov.QueryOrder(ctx, queryRef)
+	}
 	finishProviderCall()
 	if err != nil {
 		slog.Warn("query upstream failed", "orderID", o.ID, "error", err)
 		return ""
+	}
+	if resp == nil {
+		return ""
+	}
+	if usdt != nil && prov.ProviderKey() == payment.TypeBinanceUSDT {
+		if usdtOrderExpired(o, time.Now()) {
+			current, err := s.expireUSDTOrder(ctx, o)
+			if err != nil {
+				return ""
+			}
+			if current.PaidAt != nil {
+				return checkPaidResultAlreadyPaid
+			}
+			if resp.Status == payment.ProviderStatusPaid || resp.Status == provider.BinanceUSDTConfirming || resp.Status == provider.BinanceUSDTReview {
+				if err := s.markUSDTReview(ctx, o); err != nil {
+					return ""
+				}
+				return usdtReviewReason
+			}
+			return payment.ProviderStatusPending
+		}
+		switch resp.Status {
+		case provider.BinanceUSDTReview:
+			if err := s.markUSDTReview(ctx, o); err != nil {
+				slog.Warn("mark USDT review", "orderID", o.ID, "error", err)
+			}
+			return usdtReviewReason
+		case provider.BinanceUSDTConfirming:
+			if !usdt.DepositDetected {
+				_, err := s.entClient.PaymentOrder.Update().Where(
+					paymentorder.IDEQ(o.ID),
+					paymentorder.StatusIn(OrderStatusPending, OrderStatusExpired, OrderStatusCancelled),
+					paymentorder.Or(paymentorder.FailedReasonIsNil(), paymentorder.FailedReasonNotIn(usdtReviewReason, usdtConfirmingReason)),
+				).SetFailedReason(usdtConfirmingReason).Save(ctx)
+				if err != nil {
+					slog.Warn("record confirming USDT deposit", "orderID", o.ID, "error", err)
+				}
+			}
+			return usdtConfirmingReason
+		case payment.ProviderStatusPending:
+			return payment.ProviderStatusPending
+		}
 	}
 	if resp.Status == payment.ProviderStatusPaid {
 		if !isValidProviderAmount(resp.Amount) {
@@ -195,19 +291,24 @@ func (s *PaymentService) checkPaidWithOptions(ctx context.Context, o *dbent.Paym
 		}
 		notificationTradeNo := o.PaymentTradeNo
 		if upstreamTradeNo := strings.TrimSpace(resp.TradeNo); paymentOrderShouldPersistUpstreamTradeNo(queryRef, upstreamTradeNo, notificationTradeNo) {
-			if _, updateErr := s.entClient.PaymentOrder.Update().
-				Where(paymentorder.IDEQ(o.ID)).
-				SetPaymentTradeNo(upstreamTradeNo).
-				Save(ctx); updateErr != nil {
-				slog.Error("persist upstream trade no during checkPaid failed", "orderID", o.ID, "tradeNo", upstreamTradeNo, "error", updateErr)
-			} else {
-				o.PaymentTradeNo = upstreamTradeNo
+			if prov.ProviderKey() != payment.TypeBinancePay && prov.ProviderKey() != payment.TypeBinanceUSDT {
+				if _, updateErr := s.entClient.PaymentOrder.Update().
+					Where(paymentorder.IDEQ(o.ID)).
+					SetPaymentTradeNo(upstreamTradeNo).
+					Save(ctx); updateErr != nil {
+					slog.Error("persist upstream trade no during checkPaid failed", "orderID", o.ID, "tradeNo", upstreamTradeNo, "error", updateErr)
+				} else {
+					o.PaymentTradeNo = upstreamTradeNo
+				}
 			}
 			notificationTradeNo = upstreamTradeNo
 		}
 		if err := s.HandlePaymentNotification(ctx, &payment.PaymentNotification{TradeNo: notificationTradeNo, OrderID: o.OutTradeNo, Amount: resp.Amount, Status: payment.ProviderStatusSuccess, Metadata: resp.Metadata}, prov.ProviderKey()); err != nil {
 			slog.Error("fulfillment failed during checkPaid", "orderID", o.ID, "error", err)
-			// Still return already_paid — order was paid, fulfillment can be retried
+			if prov.ProviderKey() == payment.TypeBinanceUSDT && !errors.Is(err, errUSDTPostCommitFulfillment) {
+				// The receipt and payment status were never confirmed together.
+				return ""
+			}
 		}
 		return checkPaidResultAlreadyPaid
 	}
@@ -303,9 +404,9 @@ func (s *PaymentService) VerifyOrderByOutTradeNo(ctx context.Context, outTradeNo
 		return nil, infraerrors.Forbidden("FORBIDDEN", "no permission for this order")
 	}
 	// Only verify orders that are still pending or recently expired
-	if o.Status == OrderStatusPending || o.Status == OrderStatusExpired {
+	if o.Status == OrderStatusPending || o.Status == OrderStatusExpired || (o.ProviderKey != nil && (*o.ProviderKey == payment.TypeBinancePay || *o.ProviderKey == payment.TypeBinanceUSDT) && o.Status == OrderStatusCancelled) {
 		result := s.reconcilePaid(ctx, o)
-		if result == checkPaidResultAlreadyPaid {
+		if result == checkPaidResultAlreadyPaid || PaymentOrderUSDTDetails(o) != nil {
 			// Reload order to get updated status
 			o, err = s.entClient.PaymentOrder.Get(ctx, o.ID)
 			if err != nil {
@@ -397,6 +498,16 @@ func (s *PaymentService) ExpireTimedOutOrders(ctx context.Context) (int, error) 
 	}
 	n := 0
 	for _, o := range orders {
+		if o.PaymentType == payment.TypeBinanceUSDT {
+			current, err := s.expireUSDTOrder(ctx, o)
+			if err != nil {
+				return n, err
+			}
+			if current.Status == OrderStatusExpired {
+				n++
+			}
+			continue
+		}
 		// Check upstream payment status before expiring — the user may have
 		// paid just before timeout and the webhook hasn't arrived yet.
 		outcome, _ := s.cancelCore(ctx, o, OrderStatusExpired, "system", "order expired")

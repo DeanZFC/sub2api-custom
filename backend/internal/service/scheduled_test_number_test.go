@@ -49,6 +49,19 @@ func TestExtractScheduledTestNumberFormattedConclusions(t *testing.T) {
 		{"numeric fence", "```text\n22\n```", 22},
 		{"boxed scientific", `答案：\boxed{-1.25e-3}`, -0.00125},
 		{"english unit", "Final answer: 21 candies.", 21},
+		{"minimum draw", "最少需要摸出 **21 颗糖果**。", 21},
+		{"at least draw", "至少要抽出 22 颗糖果。", 22},
+		{"answer with action", "最终答案：需要取出 **22 颗**。中间计算结果是 8。", 22},
+		{"answer after line break", "**最终答案**：\n\n**22** 颗糖果。", 22},
+		{"minimum after line break", "最少需要\n**21 颗**。", 21},
+		{"english minimum quantity", "The minimum number of candies is **22**.\nAn intermediate result is 8.", 22},
+		{"short draw answer", "需要摸出 22 颗糖果。", 22},
+		{"short conclusion", "因此，需要取出 **21 颗糖果**。", 21},
+		{"short quantity", "**22 颗**", 22},
+		{"short english quantity", "22 candies.", 22},
+		{"bare sentence", "**22**。", 22},
+		{"minimum in final answer", "最终答案：至少需要摸出 22 颗。", 22},
+		{"multiline decimal", "答案：\n1.25", 1.25},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, ok := extractScheduledTestNumber(tc.text)
@@ -76,6 +89,16 @@ func TestExtractScheduledTestNumberDoesNotGuessFromProof(t *testing.T) {
 		"答案：21oops",
 		"subresult: 8",
 		"1. 第一步\n2. 第二步",
+		"需要摸出 9 颗圆形糖，再摸出 12 颗五角星形糖。",
+		"先取 9 颗，再取 12 颗。",
+		"圆形糖有 8 颗。\n12 颗五角星形糖。",
+		"最少需要摸出多少颗？已知共有 30 颗。",
+		"需要摸出 21/2 颗糖果。",
+		"最终答案：需要摸出 21 + 1 颗。",
+		"至少要抽出 21oops 颗。",
+		"最终答案：\n1. 先取圆形糖。\n2. 再取五角星形糖。",
+		"答案：\n1) 第一步\n2) 第二步",
+		"答案：\n1、先检查条件。",
 	} {
 		t.Run(text, func(t *testing.T) {
 			_, ok := extractScheduledTestNumber(text)

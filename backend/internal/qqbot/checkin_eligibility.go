@@ -1,0 +1,265 @@
+package qqbot
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+	"time"
+
+	"github.com/shopspring/decimal"
+)
+
+const (
+	maxCheckinEligibilityGroups     = 8
+	maxCheckinEligibilityConditions = 32
+)
+
+// Two levels allow mixed AND/OR expressions without ambiguous precedence.
+// Nil rules use the legacy recharge gate; explicit empty groups allow everyone.
+type CheckinEligibilityRules struct {
+	Operator string                    `json:"operator"`
+	Groups   []CheckinEligibilityGroup `json:"groups"`
+}
+
+type CheckinEligibilityGroup struct {
+	Operator   string                        `json:"operator"`
+	Conditions []CheckinEligibilityCondition `json:"conditions"`
+}
+
+type CheckinEligibilityCondition struct {
+	Kind        string  `json:"kind"`
+	Target      float64 `json:"target"`
+	DailyAmount float64 `json:"daily_amount,omitempty"`
+	WindowDays  int     `json:"window_days,omitempty"`
+}
+
+func validCheckinOperator(operator string) bool { return operator == "and" || operator == "or" }
+
+func validateCheckinEligibility(r *CheckinEligibilityRules) error {
+	if r == nil {
+		return nil
+	}
+	if !validCheckinOperator(r.Operator) || r.Groups == nil || len(r.Groups) > maxCheckinEligibilityGroups {
+		return errors.New("签到条件组须选择且/或关系，最多 8 组")
+	}
+	count := 0
+	for _, group := range r.Groups {
+		if !validCheckinOperator(group.Operator) || len(group.Conditions) == 0 {
+			return errors.New("签到条件组须选择且/或关系，每组至少一个条件；不限制参与时请删除全部条件组")
+		}
+		count += len(group.Conditions)
+		if count > maxCheckinEligibilityConditions {
+			return errors.New("签到参与条件总计最多 32 项")
+		}
+		for _, condition := range group.Conditions {
+			if math.IsNaN(condition.Target) || math.IsInf(condition.Target, 0) || condition.Target <= 0 {
+				return errors.New("签到条件目标须为有效正数")
+			}
+			switch condition.Kind {
+			case "usage_amount", "recharge_total", "recharge_recent":
+				if !validRechargeThreshold(condition.Target) {
+					return errors.New("签到金额目标须为 0.01～1000000000 USD，最多两位小数")
+				}
+			case "usage_count", "usage_tokens", "usage_amount_days", "usage_amount_streak", "recharge_days", "recharge_streak":
+				limit := float64(3650)
+				if condition.Kind == "usage_count" {
+					limit = 1000000
+				}
+				if condition.Kind == "usage_tokens" {
+					limit = 1e15
+				}
+				if math.Trunc(condition.Target) != condition.Target || condition.Target > limit {
+					return errors.New("签到次数、Token 和天数目标须为范围内的正整数")
+				}
+			default:
+				return errors.New("不支持的签到条件类型")
+			}
+			if isGrowthAmountDayKind(condition.Kind) {
+				if condition.DailyAmount <= 0 || !validRechargeThreshold(condition.DailyAmount) {
+					return errors.New("每日达标金额须为 0.01～1000000000 USD，最多两位小数")
+				}
+			} else if condition.DailyAmount != 0 {
+				return errors.New("仅金额达标天数条件可设置每日金额")
+			}
+			if condition.Kind == "recharge_recent" {
+				if condition.WindowDays < 1 || condition.WindowDays > maxRechargeWindowDays {
+					return errors.New("近期充值统计天数须为 1～3650 的整数")
+				}
+			} else if condition.WindowDays != 0 {
+				return errors.New("仅近期充值条件可设置统计天数")
+			}
+		}
+	}
+	return nil
+}
+
+func checkinConditionLabel(c CheckinEligibilityCondition) string {
+	switch c.Kind {
+	case "usage_amount":
+		return "累计消费金额"
+	case "usage_tokens":
+		return "累计消耗 Token"
+	case "usage_count":
+		return "累计成功 API 调用"
+	case "recharge_total":
+		return "累计有效充值"
+	case "recharge_recent":
+		return fmt.Sprintf("近 %d 天有效充值", c.WindowDays)
+	case "usage_amount_days":
+		return "累计消费达标天数"
+	case "usage_amount_streak":
+		return "当前连续消费达标天数"
+	case "recharge_days":
+		return "累计有效充值达标天数"
+	case "recharge_streak":
+		return "当前连续有效充值达标天数"
+	default:
+		return c.Kind
+	}
+}
+
+func (c CheckinEligibilityCondition) describe() string {
+	label := checkinConditionLabel(c)
+	if isGrowthAmountDayKind(c.Kind) {
+		return fmt.Sprintf("%s满 %.0f 天（每日满 %s）", label, c.Target, money(c.DailyAmount))
+	}
+	if c.Kind == "usage_amount" || c.Kind == "recharge_total" || c.Kind == "recharge_recent" {
+		return label + "满 " + money(c.Target)
+	}
+	if c.Kind == "usage_count" {
+		return fmt.Sprintf("%s满 %.0f 次（%s）", label, c.Target, qualifyingUsageDescription)
+	}
+	unit := " 次"
+	if c.Kind == "usage_tokens" {
+		unit = ""
+	}
+	return fmt.Sprintf("%s满 %.0f%s", label, c.Target, unit)
+}
+
+func checkinJoin(operator string) string {
+	if operator == "and" {
+		return " 且 "
+	}
+	return " 或 "
+}
+
+func (c CheckinConfig) describe() string {
+	if c.Eligibility == nil {
+		return c.RechargeRequirement.describe()
+	}
+	if len(c.Eligibility.Groups) == 0 {
+		return "无参与门槛"
+	}
+	groups := make([]string, 0, len(c.Eligibility.Groups))
+	for _, group := range c.Eligibility.Groups {
+		conditions := make([]string, 0, len(group.Conditions))
+		for _, condition := range group.Conditions {
+			conditions = append(conditions, condition.describe())
+		}
+		text := strings.Join(conditions, checkinJoin(group.Operator))
+		if len(conditions) > 1 {
+			text = "（" + text + "）"
+		}
+		groups = append(groups, text)
+	}
+	return strings.Join(groups, checkinJoin(c.Eligibility.Operator))
+}
+
+func checkinConditionValue(c CheckinEligibilityCondition, p growthProgress, recent map[int]decimal.Decimal) decimal.Decimal {
+	if c.Kind == "recharge_recent" {
+		return recent[c.WindowDays]
+	}
+	if !isGrowthAmountDayKind(c.Kind) {
+		return p.value(c.Kind)
+	}
+	dates := dailyGrowthDates(p, GrowthTask{Kind: c.Kind, DailyAmount: c.DailyAmount})
+	count := len(dates)
+	if isGrowthAmountStreakKind(c.Kind) {
+		// A participation gate requires the current streak, unlike a one-off
+		// growth achievement which can be earned from a historical longest run.
+		_, count = growthAmountDateRuns(dates, p.at)
+	}
+	return decimal.NewFromInt(int64(count))
+}
+
+func (r CheckinEligibilityRules) evaluate(p growthProgress, recent map[int]decimal.Decimal) (bool, []string) {
+	if len(r.Groups) == 0 {
+		return true, nil
+	}
+	eligible := r.Operator == "and"
+	details := []string{}
+	for i, group := range r.Groups {
+		groupOK := group.Operator == "and"
+		for _, condition := range group.Conditions {
+			current := checkinConditionValue(condition, p, recent)
+			ok := current.GreaterThanOrEqual(decimal.NewFromFloat(condition.Target))
+			status := "未达标"
+			if ok {
+				status = "已达标"
+			}
+			details = append(details, fmt.Sprintf("条件组 %d · %s：%s（当前 %s）", i+1, condition.describe(), status, current.String()))
+			if group.Operator == "and" {
+				groupOK = groupOK && ok
+			} else {
+				groupOK = groupOK || ok
+			}
+		}
+		if r.Operator == "and" {
+			eligible = eligible && groupOK
+		} else {
+			eligible = eligible || groupOK
+		}
+	}
+	return eligible, details
+}
+
+// Both preview and payout use this evaluator. Source locks are retained until
+// payout commits, so a concurrent refund cannot qualify stale recharge credit.
+func (c CheckinConfig) checkEligibility(ctx context.Context, db queryRower, uid int64, at time.Time, lockSources bool) (bool, string, error) {
+	if c.Eligibility == nil {
+		if !c.RechargeRequirement.enabled() {
+			return true, "", nil
+		}
+		state, err := c.RechargeRequirement.eligibility(ctx, db, uid, lockSources)
+		if err != nil {
+			return false, "", err
+		}
+		if c.satisfied(state) {
+			return true, "", nil
+		}
+		return false, c.failure("签到", state), nil
+	}
+	if err := validateCheckinEligibility(c.Eligibility); err != nil {
+		return false, "", err
+	}
+	tasks := []GrowthTask{}
+	recent := map[int]decimal.Decimal{}
+	for _, group := range c.Eligibility.Groups {
+		for _, condition := range group.Conditions {
+			if condition.Kind == "recharge_recent" {
+				if _, found := recent[condition.WindowDays]; found {
+					continue
+				}
+				cutoff := at.Add(-time.Duration(condition.WindowDays) * 24 * time.Hour)
+				amount, err := rechargeSum(ctx, db, uid, &cutoff, lockSources)
+				if err != nil {
+					return false, "", err
+				}
+				recent[condition.WindowDays] = amount
+			} else {
+				tasks = append(tasks, GrowthTask{Kind: condition.Kind, Target: condition.Target, DailyAmount: condition.DailyAmount})
+			}
+		}
+	}
+	progress, err := loadGrowthProgress(ctx, db, uid, tasks, at, lockSources)
+	if err != nil {
+		return false, "", err
+	}
+	eligible, details := c.Eligibility.evaluate(progress["once"], recent)
+	if eligible {
+		return true, "", nil
+	}
+	return false, "签到暂不满足：\n" + c.describe() + "\n\n" + strings.Join(details, "\n"), nil
+}

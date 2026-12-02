@@ -106,8 +106,10 @@ func parseLegacyPaymentOrderID(orderID string, lookupErr error) (int64, bool) {
 func (s *PaymentService) confirmPayment(ctx context.Context, oid int64, tradeNo string, paid float64, pk string, metadata map[string]string) error {
 	o, err := s.entClient.PaymentOrder.Get(ctx, oid)
 	if err != nil {
-		slog.Error("order not found", "orderID", oid)
-		return nil
+		if dbent.IsNotFound(err) {
+			return fmt.Errorf("%w: id=%d", ErrOrderNotFound, oid)
+		}
+		return fmt.Errorf("load payment order %d: %w", oid, err)
 	}
 	instanceProviderKey := ""
 	if inst, instErr := s.getOrderProviderInstance(ctx, o); instErr == nil && inst != nil {
@@ -121,6 +123,12 @@ func (s *PaymentService) confirmPayment(ctx context.Context, oid int64, tradeNo 
 			"tradeNo":          tradeNo,
 		})
 		return fmt.Errorf("provider mismatch: expected %s, got %s", expectedProviderKey, pk)
+	}
+	if o.PaymentType == payment.TypeBinanceUSDT || strings.EqualFold(strings.TrimSpace(pk), payment.TypeBinanceUSDT) {
+		if !strings.EqualFold(strings.TrimSpace(pk), payment.TypeBinanceUSDT) {
+			return fmt.Errorf("USDT payment requires the bound provider")
+		}
+		return s.confirmUSDT(ctx, oid, tradeNo, paid, metadata)
 	}
 	if err := validateProviderNotificationMetadata(o, pk, metadata); err != nil {
 		s.writeAuditLog(ctx, o.ID, "PAYMENT_PROVIDER_METADATA_MISMATCH", pk, map[string]any{
@@ -140,6 +148,11 @@ func (s *PaymentService) confirmPayment(ctx context.Context, oid int64, tradeNo 
 	if math.Abs(paid-o.PayAmount) > paymentAmountToleranceForCurrency(PaymentOrderCurrency(o)) {
 		s.writeAuditLog(ctx, o.ID, "PAYMENT_AMOUNT_MISMATCH", pk, map[string]any{"expected": o.PayAmount, "paid": paid, "tradeNo": tradeNo})
 		return fmt.Errorf("amount mismatch: expected %s, got %s", strconv.FormatFloat(o.PayAmount, 'f', -1, 64), strconv.FormatFloat(paid, 'f', -1, 64))
+	}
+	if pk == payment.TypeBinancePay {
+		if err := s.claimBinanceReceipt(ctx, o, tradeNo); err != nil {
+			return err
+		}
 	}
 	return s.toPaid(ctx, o, tradeNo, paid, pk)
 }
@@ -179,10 +192,12 @@ func (s *PaymentService) toPaid(ctx context.Context, o *dbent.PaymentOrder, trad
 	if orderHasCoupon(o) {
 		return s.confirmCouponOrder(ctx, o, tradeNo, paid, pk)
 	}
-	previousStatus := o.Status
 	now := time.Now()
 	grace := now.Add(-paymentGraceMinutes * time.Minute)
-	c, err := s.entClient.PaymentOrder.Update().Where(
+	if pk == payment.TypeBinancePay {
+		grace = time.Time{}
+	} // The verified receipt itself must predate the order deadline.
+	update := s.entClient.PaymentOrder.Update().Where(
 		paymentorder.IDEQ(o.ID),
 		paymentorder.Or(
 			paymentorder.StatusEQ(OrderStatusPending),
@@ -192,13 +207,19 @@ func (s *PaymentService) toPaid(ctx context.Context, o *dbent.PaymentOrder, trad
 				paymentorder.UpdatedAtGTE(grace),
 			),
 		),
-	).SetStatus(OrderStatusPaid).SetPayAmount(paid).SetPaymentTradeNo(tradeNo).SetPaidAt(now).ClearFailedAt().ClearFailedReason().Save(ctx)
+	).SetStatus(OrderStatusPaid).SetPayAmount(paid).SetPaymentTradeNo(tradeNo).SetPaidAt(now).ClearFailedAt().ClearFailedReason()
+	c, err := update.Save(ctx)
 	if err != nil {
 		return fmt.Errorf("update to PAID: %w", err)
 	}
 	if c == 0 {
 		return s.alreadyProcessed(ctx, o)
 	}
+	return s.fulfillConfirmedPayment(ctx, o, tradeNo, paid, pk)
+}
+
+func (s *PaymentService) fulfillConfirmedPayment(ctx context.Context, o *dbent.PaymentOrder, tradeNo string, paid float64, pk string) error {
+	previousStatus := o.Status
 	if previousStatus == OrderStatusCancelled || previousStatus == OrderStatusExpired {
 		slog.Info("order recovered from webhook payment success",
 			"orderID", o.ID,
@@ -299,6 +320,9 @@ func (s *PaymentService) ExecuteBalanceFulfillment(ctx context.Context, oid int6
 	}
 	if o.Status != OrderStatusPaid && o.Status != OrderStatusFailed && o.Status != OrderStatusRecharging {
 		return infraerrors.BadRequest("INVALID_STATUS", "order cannot fulfill in status "+o.Status)
+	}
+	if o.PaymentType == payment.TypeBinanceUSDT && (o.PaidAt == nil || psStringValue(o.FailedReason) == usdtReviewReason) {
+		return infraerrors.Conflict("USDT_PAYMENT_UNCONFIRMED", "USDT order requires a confirmed payment")
 	}
 	if orderHasCoupon(o) {
 		if o.PaidAt == nil {
@@ -933,7 +957,7 @@ func (s *PaymentService) markFailed(ctx context.Context, oid int64, lease *payme
 	if e != nil {
 		slog.Error("mark FAILED", "orderID", oid, "error", e)
 	}
-	if c > 0 {
+	if c > 0 && !s.hasAuditLog(ctx, oid, "FULFILLMENT_FAILED") {
 		s.writeAuditLog(ctx, oid, "FULFILLMENT_FAILED", "system", map[string]any{"reason": r})
 	}
 }

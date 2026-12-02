@@ -6,6 +6,12 @@
     @close="emit('close')"
   >
     <div v-if="order" class="space-y-4">
+      <div v-if="order.usdt" class="space-y-2 rounded-lg bg-amber-50 p-4 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-100">
+        <p v-if="order.usdt.review_required" class="font-semibold">{{ t('payment.usdt.review') }}</p>
+        <p>{{ t('payment.usdt.orderAmount') }}: ¥{{ order.usdt.cny_amount }} · {{ order.usdt.exact_amount }} USDT</p>
+        <p>{{ order.usdt.network }} · 1 USDT = ¥{{ order.usdt.rate }}</p>
+        <p class="break-all font-mono">{{ order.usdt.address }}</p>
+      </div>
       <div class="grid grid-cols-2 gap-4">
         <div>
           <p class="text-xs text-gray-500 dark:text-gray-400">{{ t('payment.orders.orderId') }}</p>
@@ -17,11 +23,11 @@
             {{ t('payment.status.' + order.status.toLowerCase(), order.status) }}
           </span>
         </div>
-        <div>
+        <div v-if="!order.usdt">
           <p class="text-xs text-gray-500 dark:text-gray-400">{{ t('payment.orders.baseAmount') }}</p>
           <p class="text-sm font-medium text-gray-900 dark:text-white">{{ paymentAmountSymbol }}{{ baseAmount.toFixed(2) }}</p>
         </div>
-        <div v-if="order.fee_rate > 0">
+        <div v-if="order.fee_rate > 0 && !order.usdt">
           <p class="text-xs text-gray-500 dark:text-gray-400">{{ t('payment.orders.fee') }} ({{ order.fee_rate }}%)</p>
           <p class="text-sm font-medium text-gray-900 dark:text-white">{{ paymentAmountSymbol }}{{ feeAmount.toFixed(2) }}</p>
         </div>
@@ -160,7 +166,7 @@ const emit = defineEmits<{
 }>()
 
 function canRefund(order: PaymentOrder): boolean {
-  return canRefundStatus(order.status)
+  return !['binance_pay', 'binance_usdt'].includes(order.payment_type) && canRefundStatus(order.status)
 }
 
 function formatDateTime(dateStr: string): string {

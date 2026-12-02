@@ -11,9 +11,11 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { OrderStatus } from '@/types/payment'
+import type { USDTOrderProgress } from '@/components/payment/usdt'
 
 const props = defineProps<{
   status: OrderStatus
+  usdtProgress?: USDTOrderProgress
 }>()
 
 const { t } = useI18n()
@@ -35,11 +37,13 @@ const statusMap: Record<OrderStatus, { key: string; class: string }> = {
 }
 
 const statusLabel = computed(() => {
+  if (props.usdtProgress) return t(`payment.usdt.orderStatus.${props.usdtProgress}`)
   const entry = statusMap[props.status]
   return entry ? t(entry.key) : props.status
 })
 
 const statusClass = computed(() => {
+  if (props.usdtProgress) return props.usdtProgress === 'review' ? statusMap.REFUND_REQUESTED.class : statusMap.PAID.class
   const entry = statusMap[props.status]
   return entry?.class ?? 'bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-400'
 })

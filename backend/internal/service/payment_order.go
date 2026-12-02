@@ -37,19 +37,39 @@ func (s *PaymentService) CreateOrder(ctx context.Context, req CreateOrderRequest
 	if !cfg.Enabled {
 		return nil, infraerrors.Forbidden("PAYMENT_DISABLED", "payment system is disabled")
 	}
+	if req.PaymentType == payment.TypeBinanceUSDT && req.OrderType != payment.OrderTypeBalance {
+		return nil, infraerrors.BadRequest("USDT_BALANCE_ONLY", "on-chain USDT supports CNY balance recharges only")
+	}
+	if req.PaymentType == payment.TypeBinanceUSDT && req.CouponID == 0 {
+		old, err := pendingUSDTOrder(ctx, s.entClient, req.UserID)
+		if err != nil {
+			return nil, err
+		}
+		if old != nil {
+			if _, err := s.activePaymentUser(ctx, req.UserID); err != nil {
+				return nil, err
+			}
+			return resumedUSDTOrder(old), nil
+		}
+	}
 	plan, err := s.validateOrderInput(ctx, req, cfg)
 	if err != nil {
 		return nil, err
 	}
+	if req.PaymentType == payment.TypeBinanceUSDT {
+		if err := validateCreateOrderAmountCurrency(req.Amount, "CNY"); err != nil {
+			return nil, err
+		}
+		if _, err := CanonicalizeReturnURL(req.ReturnURL, req.SrcHost, req.SrcURL); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.checkCancelRateLimit(ctx, req.UserID, cfg); err != nil {
 		return nil, err
 	}
-	user, err := s.userRepo.GetByID(ctx, req.UserID)
+	user, err := s.activePaymentUser(ctx, req.UserID)
 	if err != nil {
-		return nil, fmt.Errorf("get user: %w", err)
-	}
-	if user.Status != payment.EntityStatusActive {
-		return nil, infraerrors.Forbidden("USER_INACTIVE", "user account is disabled")
+		return nil, err
 	}
 	if s.notificationEmailService != nil {
 		s.notificationEmailService.RememberRecipientLocale(ctx, req.UserID, user.Email, req.Locale)
@@ -61,6 +81,9 @@ func (s *PaymentService) CreateOrder(ctx context.Context, req CreateOrderRequest
 		if err != nil {
 			return nil, err
 		}
+	}
+	if (methodCurrency == "USDT" || req.PaymentType == payment.TypeBinanceUSDT) && req.CouponID != 0 {
+		return nil, infraerrors.BadRequest("BINANCE_COUPON_UNSUPPORTED", "USDT recharge does not support coupons yet")
 	}
 	orderAmount := req.Amount
 	limitAmount := req.Amount
@@ -119,6 +142,12 @@ func (s *PaymentService) CreateOrder(ctx context.Context, req CreateOrderRequest
 	if err := validateSelectedCreateOrderAmountCurrency(payAmountStr, sel); err != nil {
 		return nil, err
 	}
+	if sel.ProviderKey == payment.TypeBinanceUSDT {
+		payAmountStr, payAmount, err = prepareUSDTQuote(ctx, &req, sel, payAmountStr)
+		if err != nil {
+			return nil, err
+		}
+	}
 	oauthResp, err := s.maybeBuildWeChatOAuthRequiredResponseForSelection(ctx, req, limitAmount, payAmount, feeRate, sel)
 	if err != nil {
 		return nil, err
@@ -126,9 +155,16 @@ func (s *PaymentService) CreateOrder(ctx context.Context, req CreateOrderRequest
 	if oauthResp != nil {
 		return oauthResp, nil
 	}
-	order, err := s.createOrderInTx(ctx, req, user, plan, cfg, orderAmount, limitAmount, feeRate, payAmount, bonusAmount, sel)
+	order, reused, err := s.createOrderInTx(ctx, req, user, plan, cfg, orderAmount, limitAmount, feeRate, payAmount, bonusAmount, sel)
 	if err != nil {
 		return nil, err
+	}
+	if reused {
+		return resumedUSDTOrder(order), nil
+	}
+	if sel != nil && sel.ProviderKey == payment.TypeBinancePay {
+		payAmount = order.PayAmount
+		payAmountStr = payment.FormatAmountForCurrency(payAmount, "USDT")
 	}
 	resp, err := s.invokeProvider(ctx, order, req, cfg, limitAmount, payAmountStr, payAmount, plan, sel)
 	if err != nil {
@@ -138,12 +174,25 @@ func (s *PaymentService) CreateOrder(ctx context.Context, req CreateOrderRequest
 			if releaseErr := s.releaseFailedOrderCoupon(ctx, order.ID); releaseErr != nil {
 				slog.Error("release failed order coupon", "orderID", order.ID, "error", releaseErr)
 			}
-		} else {
+		} else if sel.ProviderKey != payment.TypeBinanceUSDT {
+			// Chain checkout is issued atomically with its reservation. A concurrent
+			// retry may already be showing it even if this request was interrupted.
 			_, _ = s.entClient.PaymentOrder.Update().Where(paymentorder.IDEQ(order.ID), paymentorder.StatusEQ(OrderStatusPending)).SetStatus(OrderStatusFailed).Save(ctx)
 		}
 		return nil, err
 	}
 	return resp, nil
+}
+
+func (s *PaymentService) activePaymentUser(ctx context.Context, userID int64) (*User, error) {
+	user, err := s.userRepo.GetByID(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("get user: %w", err)
+	}
+	if user.Status != payment.EntityStatusActive {
+		return nil, infraerrors.Forbidden("USER_INACTIVE", "user account is disabled")
+	}
+	return user, nil
 }
 
 func (s *PaymentService) validateOrderInput(ctx context.Context, req CreateOrderRequest, cfg *PaymentConfig) (*dbent.SubscriptionPlan, error) {
@@ -186,26 +235,47 @@ func (s *PaymentService) validateSubOrder(ctx context.Context, req CreateOrderRe
 	return plan, nil
 }
 
-func (s *PaymentService) createOrderInTx(ctx context.Context, req CreateOrderRequest, user *User, plan *dbent.SubscriptionPlan, cfg *PaymentConfig, orderAmount, limitAmount, feeRate, payAmount, bonusAmount float64, sel *payment.InstanceSelection) (*dbent.PaymentOrder, error) {
+func (s *PaymentService) createOrderInTx(ctx context.Context, req CreateOrderRequest, user *User, plan *dbent.SubscriptionPlan, cfg *PaymentConfig, orderAmount, limitAmount, feeRate, payAmount, bonusAmount float64, sel *payment.InstanceSelection) (*dbent.PaymentOrder, bool, error) {
 	tx, err := s.entClient.Tx(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("begin transaction: %w", err)
+		return nil, false, fmt.Errorf("begin transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := s.checkPendingLimit(ctx, tx, req.UserID, cfg.MaxPendingOrders); err != nil {
-		return nil, err
+	if sel != nil && sel.ProviderKey == payment.TypeBinanceUSDT {
+		// Serialize all of this user's chain orders, including requests for different networks.
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('usdt-user:' || $1::text, 0))`, req.UserID); err != nil {
+			return nil, false, err
+		}
+		old, err := pendingUSDTOrder(ctx, tx.Client(), req.UserID)
+		if err != nil {
+			return nil, false, err
+		}
+		if old != nil {
+			return old, true, nil
+		}
+		if err := checkUSDTInstanceLimits(ctx, tx, req, sel); err != nil {
+			return nil, false, err
+		}
+	}
+	if err := s.checkPendingLimit(ctx, tx, req, cfg.MaxPendingOrders); err != nil {
+		return nil, false, err
 	}
 	if err := s.checkDailyLimit(ctx, tx, req.UserID, limitAmount, cfg.DailyLimit); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	tm := cfg.OrderTimeoutMin
 	if tm <= 0 {
 		tm = defaultOrderTimeoutMin
 	}
+	if sel != nil && sel.ProviderKey == payment.TypeBinanceUSDT {
+		tm = 15
+	} else if sel != nil && sel.ProviderKey == payment.TypeBinancePay && tm > 60 {
+		tm = 60
+	}
 	exp := time.Now().Add(time.Duration(tm) * time.Minute)
 	outTradeNo, err := s.allocateOutTradeNo(ctx, tx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	providerSnapshot := buildPaymentOrderProviderSnapshot(sel, req)
 	if req.CouponID > 0 {
@@ -260,20 +330,35 @@ func (s *PaymentService) createOrderInTx(ctx context.Context, req CreateOrderReq
 	}
 	order, err := b.Save(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("create order: %w", err)
+		return nil, false, fmt.Errorf("create order: %w", err)
+	}
+	if sel != nil && sel.ProviderKey == payment.TypeBinancePay {
+		order, err = reserveBinancePaymentAmount(ctx, tx, order, sel.Config)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	if sel != nil && sel.ProviderKey == payment.TypeBinanceUSDT {
+		if err := reserveUSDTAmount(ctx, tx, order); err != nil {
+			return nil, false, err
+		}
 	}
 	if err := s.reserveOrderCoupon(ctx, tx, req, order, cfg); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	code := fmt.Sprintf("PAY-%d-%d", order.ID, time.Now().UnixNano()%100000)
-	order, err = tx.PaymentOrder.UpdateOneID(order.ID).SetRechargeCode(code).Save(ctx)
+	update := tx.PaymentOrder.UpdateOneID(order.ID).SetRechargeCode(code)
+	if sel != nil && sel.ProviderKey == payment.TypeBinanceUSDT {
+		update.SetPayURL(provider.USDTCheckoutURL(order.ID))
+	}
+	order, err = update.Save(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("set recharge code: %w", err)
+		return nil, false, fmt.Errorf("set recharge code: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit order transaction: %w", err)
+		return nil, false, fmt.Errorf("commit order transaction: %w", err)
 	}
-	return order, nil
+	return order, false, nil
 }
 
 func (s *PaymentService) allocateOutTradeNo(ctx context.Context, tx *dbent.Tx) (string, error) {
@@ -291,11 +376,16 @@ func (s *PaymentService) allocateOutTradeNo(ctx context.Context, tx *dbent.Tx) (
 	return "", fmt.Errorf("generate unique out_trade_no: exhausted %d attempts", maxAttempts)
 }
 
-func (s *PaymentService) checkPendingLimit(ctx context.Context, tx *dbent.Tx, userID int64, max int) error {
+func (s *PaymentService) checkPendingLimit(ctx context.Context, tx *dbent.Tx, req CreateOrderRequest, max int) error {
 	if max <= 0 {
 		max = defaultMaxPendingOrders
 	}
-	c, err := tx.PaymentOrder.Query().Where(paymentorder.UserIDEQ(userID), paymentorder.StatusEQ(OrderStatusPending)).Count(ctx)
+	query := tx.PaymentOrder.Query().Where(paymentorder.UserIDEQ(req.UserID), paymentorder.StatusEQ(OrderStatusPending))
+	if req.PaymentType == payment.TypeBinanceUSDT {
+		// The expiry sweep can lag behind the visible checkout timer.
+		query.Where(paymentorder.Or(paymentorder.PaymentTypeNEQ(payment.TypeBinanceUSDT), paymentorder.ExpiresAtGT(time.Now())))
+	}
+	c, err := query.Count(ctx)
 	if err != nil {
 		return fmt.Errorf("count pending orders: %w", err)
 	}
@@ -329,6 +419,17 @@ func buildPaymentOrderProviderSnapshot(sel *payment.InstanceSelection, req Creat
 		snapshot["payment_mode"] = paymentMode
 	}
 
+	if providerKey == payment.TypeBinanceUSDT && req.usdtQuote != nil {
+		d := req.usdtQuote
+		snapshot["merchant_id"] = strings.TrimSpace(sel.Config["receiverId"])
+		snapshot["currency"] = "USDT"
+		snapshot["network"], snapshot["address"] = d.Network, d.Address
+		snapshot["cny_amount"], snapshot["cny_pay_amount"], snapshot["usdt_cny_rate"] = d.CNYAmount, d.CNYPayAmount, d.Rate
+	}
+	if providerKey == payment.TypeBinancePay {
+		snapshot["merchant_id"] = strings.TrimSpace(sel.Config["receiverId"])
+		snapshot["currency"] = "USDT"
+	}
 	if providerKey == payment.TypeWxpay {
 		if merchantAppID := paymentOrderSnapshotWxpayAppID(sel, req); merchantAppID != "" {
 			snapshot["merchant_app_id"] = merchantAppID
@@ -386,7 +487,15 @@ func (s *PaymentService) checkDailyLimit(ctx context.Context, tx *dbent.Tx, user
 	var used float64
 	for _, o := range orders {
 		if o.OrderType == payment.OrderTypeBalance {
-			used += o.PayAmount
+			if d := PaymentOrderUSDTDetails(o); d != nil {
+				value, err := decimal.NewFromString(d.CNYPayAmount)
+				if err != nil {
+					return err
+				}
+				used += value.InexactFloat64()
+			} else {
+				used += o.PayAmount
+			}
 			continue
 		}
 		used += o.Amount
@@ -399,6 +508,9 @@ func (s *PaymentService) checkDailyLimit(ctx context.Context, tx *dbent.Tx, user
 }
 
 func (s *PaymentService) selectCreateOrderInstance(ctx context.Context, req CreateOrderRequest, cfg *PaymentConfig, payAmount float64) (*payment.InstanceSelection, error) {
+	if req.PaymentType == payment.TypeBinanceUSDT {
+		return s.selectUSDTInstance(ctx, req)
+	}
 	selectCtx, err := s.prepareCreateOrderSelectionContext(ctx, req)
 	if err != nil {
 		return nil, err
@@ -498,6 +610,7 @@ func (s *PaymentService) invokeProvider(ctx context.Context, order *dbent.Paymen
 		IsMobile:    req.IsMobile,
 		ReturnURL:   providerReturnURL,
 	}, sel, outTradeNo, payAmountStr, subject)
+	providerReq.LocalOrderID = order.ID
 	providerReq.AlipayMobilePrecreate = shouldUseAlipayMobilePrecreate(req, cfg, sel)
 	finishProviderCall := servertiming.ObserveDependency(ctx, "payment")
 	pr, err := prov.CreatePayment(ctx, providerReq)
@@ -680,6 +793,11 @@ func (s *PaymentService) validateSelectedCreateOrderInstance(ctx context.Context
 }
 
 func calculateCreateOrderPayAmount(limitAmount, feeRate float64, currency string) (string, float64, error) {
+	// Prices and fees use cents; the remaining six USDT decimals belong only to
+	// the environment/order identifier allocated after the order is persisted.
+	if currency == "USDT" {
+		currency = "USD"
+	}
 	if err := validateCreateOrderAmountCurrency(limitAmount, currency); err != nil {
 		return "", 0, err
 	}

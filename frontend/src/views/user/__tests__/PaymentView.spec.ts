@@ -376,6 +376,29 @@ describe('PaymentView subscription plan grid', () => {
 })
 
 describe('PaymentView recharge rate preview', () => {
+  it('uses one USD per USDT in the amount cards and hides incompatible coupons', async () => {
+    translate.mockClear()
+    routeState.path = '/purchase'
+    routeState.query = {}
+    getCheckoutInfo.mockReset().mockResolvedValue(checkoutInfoFixture({
+      balance_recharge_multiplier: 0.14,
+      methods: { binance_pay: { ...checkoutInfoFixture().data.methods.wxpay, currency: 'USDT' } },
+    }))
+    const wrapper = shallowMount(PaymentView, {
+      global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, Teleport: true, Transition: false } },
+    })
+    await flushPromises()
+    const input = wrapper.getComponent(AmountInput)
+    expect(input.props('multiplier')).toBe(1)
+    expect(input.props('currency')).toBe('USDT')
+    input.vm.$emit('update:modelValue', 10)
+    await flushPromises()
+    expect(wrapper.findComponent(RechargeCouponPicker).exists()).toBe(false)
+    expect(translate.mock.calls.some(([key]) => key === 'payment.rechargeRatePreview')).toBe(false)
+    expect(wrapper.text()).toContain('payment.binancePay.quoteNotice')
+    wrapper.unmount()
+  })
+
   it('uses the selected payment method currency in both locale templates', async () => {
     translate.mockClear()
     routeState.path = '/purchase'
@@ -907,4 +930,47 @@ describe('PaymentView recharge coupons', () => {
   await submit.trigger('click');await flushPromises()
   expect(createOrder).toHaveBeenCalledWith(expect.objectContaining({coupon_id:42,amount:100,order_type:'balance'}));w.unmount()
  })
+})
+
+describe('CNY on-chain USDT recharge', () => {
+  function chainCheckout() {
+    return checkoutInfoFixture({
+      methods: { binance_usdt: { ...checkoutInfoFixture().data.methods.wxpay, currency: 'CNY' } },
+      balance_recharge_multiplier: 0.15,
+      usdt_options: [{ provider_id: 7, provider_name: 'USDT', network: 'BSC', name: 'BNB Smart Chain (BEP20)', deposit_dust: '0.01', rate: '6.62' }],
+    })
+  }
+  it('keeps amount in CNY and sends the chosen channel, never a client USDT amount', async () => {
+    getCheckoutInfo.mockResolvedValue(chainCheckout())
+    createOrder.mockResolvedValue({ order_id: 92, pay_amount: 1.52, currency: 'USDT' })
+    const wrapper = shallowMount(PaymentView, { global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, Teleport: true, Transition: false } } })
+    await flushPromises(); wrapper.getComponent(AmountInput).vm.$emit('update:modelValue', 10); await flushPromises()
+    expect(wrapper.getComponent(AmountInput).props('currency')).toBe('CNY')
+    expect(wrapper.get('[data-testid="usdt-preview"]').text()).toBe('1.52 USDT')
+    expect(wrapper.findComponent(RechargeCouponPicker).exists()).toBe(false)
+    const submit = wrapper.findAll('button').find(b => b.text().includes('payment.createOrder'))!
+    await submit.trigger('click'); await flushPromises()
+    expect(createOrder).toHaveBeenCalledWith(expect.objectContaining({ amount: 10, payment_type: 'binance_usdt', usdt_provider_id: 7, usdt_network: 'BSC' }))
+    expect(routerPush).toHaveBeenCalledWith({ path: '/payment/usdt', query: { order_id: '92' } }); wrapper.unmount()
+  })
+  it('explains an amount reservation conflict without changing the chosen amount', async () => {
+    getCheckoutInfo.mockResolvedValue(chainCheckout()); createOrder.mockRejectedValue({ reason: 'USDT_AMOUNT_OCCUPIED' })
+    const wrapper = shallowMount(PaymentView, { global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, Teleport: true, Transition: false } } })
+    await flushPromises(); wrapper.getComponent(AmountInput).vm.$emit('update:modelValue', 10); await flushPromises()
+    await wrapper.findAll('button').find(b => b.text().includes('payment.createOrder'))!.trigger('click'); await flushPromises()
+    expect(wrapper.text()).toContain('payment.usdt.errors.USDT_AMOUNT_OCCUPIED'); expect(wrapper.get('[data-testid="usdt-preview"]').text()).toBe('1.52 USDT'); wrapper.unmount()
+  })
+  it('opens the existing order returned by the server even if the new quote differs', async () => {
+    getCheckoutInfo.mockResolvedValue(chainCheckout())
+    createOrder.mockResolvedValue({ order_id: 24, pay_amount: 9.25, currency: 'USDT', reused_order: true })
+    const wrapper = shallowMount(PaymentView, { global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, Teleport: true, Transition: false } } })
+    await flushPromises()
+    wrapper.getComponent(AmountInput).vm.$emit('update:modelValue', 10)
+    await flushPromises()
+    await wrapper.findAll('button').find(b => b.text().includes('payment.createOrder'))!.trigger('click')
+    await flushPromises()
+    expect(routerPush).toHaveBeenCalledWith({ path: '/payment/usdt', query: { order_id: '24' } })
+    expect(showInfo).toHaveBeenCalledWith('payment.usdt.resumedOrder')
+    wrapper.unmount()
+  })
 })

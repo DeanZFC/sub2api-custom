@@ -48,17 +48,18 @@ func (s *Service) todayUsage(ctx context.Context, c Config, j Job, now time.Time
 	}
 	local := now.In(time.FixedZone("Asia/Shanghai", 8*3600))
 	start := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, local.Location())
-	var count, input, output, write, read int64
+	var count, records, input, output, write, read int64
 	var cost, wallet, subscription float64
-	err = tx.QueryRowContext(ctx, `SELECT COUNT(*),COALESCE(SUM(input_tokens),0),COALESCE(SUM(output_tokens),0),COALESCE(SUM(cache_creation_tokens),0),COALESCE(SUM(cache_read_tokens),0),COALESCE(SUM(actual_cost),0),COALESCE(SUM(actual_cost) FILTER(WHERE billing_type=0),0),COALESCE(SUM(actual_cost) FILTER(WHERE billing_type=1),0) FROM usage_logs WHERE user_id=$1 AND created_at >= $2 AND created_at <= $3`, uid, start, now).Scan(&count, &input, &output, &write, &read, &cost, &wallet, &subscription)
+	err = tx.QueryRowContext(ctx, `SELECT `+qualifyingUsageCountSQL+`,COALESCE(SUM(input_tokens),0),COALESCE(SUM(output_tokens),0),COALESCE(SUM(cache_creation_tokens),0),COALESCE(SUM(cache_read_tokens),0),COALESCE(SUM(actual_cost),0),COALESCE(SUM(actual_cost) FILTER(WHERE billing_type=0),0),COALESCE(SUM(actual_cost) FILTER(WHERE billing_type=1),0),COUNT(*) FROM usage_logs WHERE user_id=$1 AND created_at >= $2 AND created_at <= $3`, uid, start, now).Scan(&count, &input, &output, &write, &read, &cost, &wallet, &subscription, &records)
 	if err != nil {
 		return "", err
 	}
 	text := fmt.Sprintf("📊 **今日用量**\n%s（北京时间）\n\n请求：%d 次\n费用：USD %.4f\n余额扣费：USD %.4f\n套餐消耗：USD %.4f\n\n**Token 明细**\n输入：%s\n输出：%s\n缓存读取：%s\n缓存写入：%s", local.Format("2006-01-02"), count, cost, wallet, subscription, formatUsageTokens(input), formatUsageTokens(output), formatUsageTokens(read), formatUsageTokens(write))
-	if count == 0 {
+	text += "\n\n请求次数仅统计" + qualifyingUsageDescription + " 的记录。"
+	if records == 0 {
 		return text, nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT model,COUNT(*),SUM(actual_cost) FROM usage_logs WHERE user_id=$1 AND created_at >= $2 AND created_at <= $3 GROUP BY model ORDER BY SUM(actual_cost) DESC,COUNT(*) DESC,model LIMIT 5`, uid, start, now)
+	rows, err := tx.QueryContext(ctx, `SELECT model,`+qualifyingUsageCountSQL+`,COALESCE(SUM(actual_cost),0) FROM usage_logs WHERE user_id=$1 AND created_at >= $2 AND created_at <= $3 GROUP BY model ORDER BY SUM(actual_cost) DESC,`+qualifyingUsageCountSQL+` DESC,model LIMIT 5`, uid, start, now)
 	if err != nil {
 		return "", err
 	}

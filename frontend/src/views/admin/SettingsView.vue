@@ -12668,6 +12668,8 @@ const allPaymentTypes = computed(() => [
   { value: "wxpay", label: t("payment.methods.wxpay") },
   { value: "stripe", label: t("payment.methods.stripe") },
   { value: "airwallex", label: t("payment.methods.airwallex") },
+  { value: "binance_usdt", label: t("payment.methods.binance_usdt") },
+  { value: "binance_pay", label: t("payment.methods.binance_pay") },
 ]);
 
 function isPaymentTypeEnabled(type: string): boolean {
@@ -12725,6 +12727,8 @@ const providerKeyOptions = computed(() => [
   { value: "wxpay", label: t("admin.settings.payment.providerWxpay") },
   { value: "stripe", label: t("admin.settings.payment.providerStripe") },
   { value: "airwallex", label: t("admin.settings.payment.providerAirwallex") },
+  { value: "binance_usdt", label: t("payment.methods.binance_usdt") },
+  { value: "binance_pay", label: t("payment.methods.binance_pay") },
 ]);
 
 const enabledProviderKeyOptions = computed(() => {

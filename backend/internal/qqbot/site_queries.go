@@ -274,7 +274,7 @@ func siteCheckinRules(c CheckinConfig) string {
 	if c.CouponQuantity > 0 {
 		amount += fmt.Sprintf(" + 充值优惠券 × %d", c.CouponQuantity)
 	}
-	text := "📅 **签到规则**\n每日签到一次（北京时间）\n奖励：" + amount + "\n充值条件：" + c.describe() + "\n参与：签到"
+	text := "📅 **签到规则**\n每日签到一次（北京时间）\n奖励：" + amount + "\n参与条件：" + c.describe() + "\n参与：签到"
 	if reward := c.streakReward(); reward.enabled() {
 		text += fmt.Sprintf("\n连续签到每 %d 天奖励：%s", c.streakDays(), reward.description())
 		text += siteRuleClaimInstructions(reward)
@@ -377,7 +377,7 @@ func siteGrowthTarget(t GrowthTask) string {
 	case "binding":
 		return "完成账号绑定"
 	case "usage_count":
-		return fmt.Sprintf("成功 API 调用累计 %.0f 次", t.Target)
+		return fmt.Sprintf("成功 API 调用累计 %.0f 次（%s）", t.Target, qualifyingUsageDescription)
 	case "usage_days":
 		return fmt.Sprintf("完成 API 调用的活跃日期达到 %.0f 天", t.Target)
 	case "model_count":

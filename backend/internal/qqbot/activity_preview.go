@@ -86,7 +86,7 @@ func (s *Service) PreviewActivities(ctx context.Context, uid int64) (ActivityPre
 	if err != nil {
 		return out, err
 	}
-	eligible, err := checkin.eligibility(ctx, tx, uid, false)
+	eligible, _, err := checkin.checkEligibility(ctx, tx, uid, time.Now(), false)
 	if err != nil {
 		return out, err
 	}
@@ -94,7 +94,7 @@ func (s *Service) PreviewActivities(ctx context.Context, uid int64) (ActivityPre
 	if checkin.CouponQuantity > 0 {
 		out.CheckinRule += fmt.Sprintf("；每次签到发放充值优惠券 × %d", checkin.CouponQuantity)
 	}
-	out.CheckinEligible = out.Bound && c.Enabled && checkin.Enabled && checkin.satisfied(eligible)
+	out.CheckinEligible = out.Bound && c.Enabled && checkin.Enabled && eligible
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM qq_bot_rewards WHERE app_id=$1 AND user_id=$2 AND kind='checkin' AND (created_at AT TIME ZONE 'Asia/Shanghai')::date=$3::date)`, c.AppID, uid, day(time.Now())).Scan(&out.CheckinDone)
 	if err != nil {
 		return out, err

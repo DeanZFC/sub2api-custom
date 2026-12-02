@@ -57,6 +57,8 @@
                 <IntelligenceCheckDetails
                   :checks="r.evidence?.checks"
                   :http-status="r.evidence?.candy_http_status"
+                  :candy-response-text="r.evidence?.candy_response_text"
+                  :candy-error-message="r.evidence?.candy_error_message"
                   :artwork-veto="r.reviewed === 'fail'"
                   :artwork-missing="r.artwork === 'missing'"
                   :review-reason="r.review_reason"

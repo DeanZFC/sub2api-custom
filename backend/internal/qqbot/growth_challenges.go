@@ -88,7 +88,7 @@ func loadGrowthProgress(ctx context.Context, db queryRower, uid int64, tasks []G
 			start = growthPeriodStart(period, at)
 		}
 		if usage {
-			err := db.QueryRowContext(ctx, `SELECT COUNT(*),
+			err := db.QueryRowContext(ctx, `SELECT `+qualifyingUsageCountSQL+`,
  COALESCE(SUM(COALESCE(input_tokens,0)::numeric+COALESCE(output_tokens,0)::numeric+COALESCE(cache_creation_tokens,0)::numeric+COALESCE(cache_read_tokens,0)::numeric),0),
  COALESCE(SUM(actual_cost),0),COUNT(DISTINCT (created_at AT TIME ZONE 'Asia/Shanghai')::date),COUNT(DISTINCT NULLIF(BTRIM(model),''))
  FROM usage_logs WHERE user_id=$1 AND created_at <= $2 AND ($3::timestamptz IS NULL OR created_at >= $3)`, uid, at, start).Scan(&p.usage, &p.tokens, &p.spent, &p.days, &p.models)

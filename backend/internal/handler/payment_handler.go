@@ -140,7 +140,15 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 		})
 	}
 
+	usdtOptions := []service.USDTCheckoutOption{}
+	if _, enabled := limitsResp.Methods[payment.TypeBinanceUSDT]; enabled {
+		usdtOptions = h.paymentService.GetUSDTCheckoutOptions(ctx)
+		if len(usdtOptions) == 0 {
+			delete(limitsResp.Methods, payment.TypeBinanceUSDT)
+		}
+	}
 	response.Success(c, checkoutInfoResponse{
+		USDTOptions:                   usdtOptions,
 		Methods:                       limitsResp.Methods,
 		GlobalMin:                     limitsResp.GlobalMin,
 		GlobalMax:                     limitsResp.GlobalMax,
@@ -161,6 +169,7 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 }
 
 type checkoutInfoResponse struct {
+	USDTOptions                   []service.USDTCheckoutOption    `json:"usdt_options,omitempty"`
 	Methods                       map[string]service.MethodLimits `json:"methods"`
 	GlobalMin                     float64                         `json:"global_min"`
 	GlobalMax                     float64                         `json:"global_max"`
@@ -234,6 +243,8 @@ func (h *PaymentHandler) GetLimits(c *gin.Context) {
 
 // CreateOrderRequest is the request body for creating a payment order.
 type CreateOrderRequest struct {
+	USDTProviderID    int64   `json:"usdt_provider_id"`
+	USDTNetwork       string  `json:"usdt_network"`
 	CouponID          int64   `json:"coupon_id"`
 	Amount            float64 `json:"amount"`
 	PaymentType       string  `json:"payment_type" binding:"required"`
@@ -279,6 +290,8 @@ func (h *PaymentHandler) CreateOrder(c *gin.Context) {
 		mobile = *req.IsMobile
 	}
 	result, err := h.paymentService.CreateOrder(c.Request.Context(), service.CreateOrderRequest{
+		USDTProviderID:  req.USDTProviderID,
+		USDTNetwork:     req.USDTNetwork,
 		UserID:          subject.UserID,
 		CouponID:        req.CouponID,
 		Amount:          req.Amount,
@@ -631,29 +644,31 @@ func isMobile(c *gin.Context) bool {
 }
 
 type PaymentOrderResult struct {
-	Coupon              *service.PaymentCouponSummary `json:"coupon,omitempty"`
-	ID                  int64                         `json:"id"`
-	UserID              int64                         `json:"user_id"`
-	Amount              float64                       `json:"amount"`
-	PayAmount           float64                       `json:"pay_amount"`
-	FeeRate             float64                       `json:"fee_rate"`
-	BonusAmount         float64                       `json:"bonus_amount"`
-	Currency            string                        `json:"currency"`
-	PaymentType         string                        `json:"payment_type"`
-	OutTradeNo          string                        `json:"out_trade_no"`
-	Status              string                        `json:"status"`
-	OrderType           string                        `json:"order_type"`
-	CreatedAt           time.Time                     `json:"created_at"`
-	ExpiresAt           time.Time                     `json:"expires_at"`
-	PaidAt              *time.Time                    `json:"paid_at,omitempty"`
-	CompletedAt         *time.Time                    `json:"completed_at,omitempty"`
-	RefundAmount        float64                       `json:"refund_amount"`
-	RefundReason        *string                       `json:"refund_reason,omitempty"`
-	RefundRequestedAt   *time.Time                    `json:"refund_requested_at,omitempty"`
-	RefundRequestedBy   *string                       `json:"refund_requested_by,omitempty"`
-	RefundRequestReason *string                       `json:"refund_request_reason,omitempty"`
-	PlanID              *int64                        `json:"plan_id,omitempty"`
-	ProviderInstanceID  *string                       `json:"provider_instance_id,omitempty"`
+	USDT                *service.USDTOrderDetails      `json:"usdt,omitempty"`
+	BinancePay          *service.BinancePaymentDetails `json:"binance_pay,omitempty"`
+	Coupon              *service.PaymentCouponSummary  `json:"coupon,omitempty"`
+	ID                  int64                          `json:"id"`
+	UserID              int64                          `json:"user_id"`
+	Amount              float64                        `json:"amount"`
+	PayAmount           float64                        `json:"pay_amount"`
+	FeeRate             float64                        `json:"fee_rate"`
+	BonusAmount         float64                        `json:"bonus_amount"`
+	Currency            string                         `json:"currency"`
+	PaymentType         string                         `json:"payment_type"`
+	OutTradeNo          string                         `json:"out_trade_no"`
+	Status              string                         `json:"status"`
+	OrderType           string                         `json:"order_type"`
+	CreatedAt           time.Time                      `json:"created_at"`
+	ExpiresAt           time.Time                      `json:"expires_at"`
+	PaidAt              *time.Time                     `json:"paid_at,omitempty"`
+	CompletedAt         *time.Time                     `json:"completed_at,omitempty"`
+	RefundAmount        float64                        `json:"refund_amount"`
+	RefundReason        *string                        `json:"refund_reason,omitempty"`
+	RefundRequestedAt   *time.Time                     `json:"refund_requested_at,omitempty"`
+	RefundRequestedBy   *string                        `json:"refund_requested_by,omitempty"`
+	RefundRequestReason *string                        `json:"refund_request_reason,omitempty"`
+	PlanID              *int64                         `json:"plan_id,omitempty"`
+	ProviderInstanceID  *string                        `json:"provider_instance_id,omitempty"`
 }
 
 func sanitizePaymentOrdersForResponse(orders []*dbent.PaymentOrder) []PaymentOrderResult {
@@ -671,6 +686,8 @@ func sanitizePaymentOrderForResponse(order *dbent.PaymentOrder) *PaymentOrderRes
 		return nil
 	}
 	return &PaymentOrderResult{
+		USDT:                service.PaymentOrderUSDTDetails(order),
+		BinancePay:          service.PaymentOrderBinanceDetails(order),
 		Coupon:              service.PaymentOrderCoupon(order),
 		ID:                  order.ID,
 		UserID:              order.UserID,

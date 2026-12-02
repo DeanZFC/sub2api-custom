@@ -173,7 +173,17 @@ export interface QQCheckinRewardDistribution {
 export interface QQCheckinMilestone {
   id: string; name: string; kind: 'checkin_total' | 'checkin_streak'; days: number; repeat?: boolean; reward: QQGrowthReward; enabled: boolean
 }
+export type QQCheckinConditionKind = 'usage_amount' | 'usage_tokens' | 'usage_count' | 'recharge_total' | 'recharge_recent' | 'usage_amount_days' | 'usage_amount_streak' | 'recharge_days' | 'recharge_streak'
+export type QQCheckinOperator = 'and' | 'or'
+export interface QQCheckinCondition {
+  kind: QQCheckinConditionKind; target: number; daily_amount?: number; window_days?: number
+}
+export interface QQCheckinEligibility {
+  operator: QQCheckinOperator
+  groups: { operator: QQCheckinOperator; conditions: QQCheckinCondition[] }[]
+}
 export interface QQCheckinConfig {
+  eligibility?: QQCheckinEligibility
  coupon_template_id?: number; coupon_quantity?: number
   milestones: QQCheckinMilestone[]
   reward_distribution?: QQCheckinRewardDistribution

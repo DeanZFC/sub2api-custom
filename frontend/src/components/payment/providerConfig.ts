@@ -42,13 +42,15 @@ export const PROVIDER_SUPPORTED_TYPES: Record<string, string[]> = {
   wxpay: ['wxpay'],
   stripe: ['card', 'alipay', 'wxpay', 'link'],
   airwallex: ['airwallex'],
+  binance_usdt: ['binance_usdt'],
+  binance_pay: ['binance_pay'],
 }
 
 /** Available payment modes for EasyPay providers. */
 export const EASYPAY_PAYMENT_MODES = ['qrcode', 'popup'] as const
 
 /** Fixed display order for user-facing payment methods */
-export const METHOD_ORDER = ['alipay', 'alipay_direct', 'wxpay', 'wxpay_direct', 'stripe', 'airwallex'] as const
+export const METHOD_ORDER = ['alipay', 'alipay_direct', 'wxpay', 'wxpay_direct', 'stripe', 'airwallex', 'binance_usdt', 'binance_pay'] as const
 
 export function isBuiltInAlipayMethod(type: string): boolean {
   return type === 'alipay' || type === 'alipay_direct'
@@ -125,6 +127,19 @@ export const PROVIDER_CALLBACK_PATHS: Record<string, CallbackPaths> = {
 
 /** Per-provider config fields (excludes notifyUrl/returnUrl which are handled separately). */
 export const PROVIDER_CONFIG_FIELDS: Record<string, ConfigFieldDef[]> = {
+  binance_usdt: [
+    { key: 'apiKey', label: 'API Key', sensitive: true },
+    { key: 'secretKey', label: 'Secret Key', sensitive: true },
+    { key: 'receiverId', label: 'Binance UID', sensitive: false },
+    { key: 'usdtCnyRate', label: '', sensitive: false, hintKey: 'admin.settings.payment.usdtRateHint' },
+    { key: 'networks', label: '', sensitive: false, defaultValue: 'BSC', hintKey: 'admin.settings.payment.usdtNetworksHint' },
+  ],
+  binance_pay: [
+    { key: 'apiKey', label: 'API Key', sensitive: true },
+    { key: 'secretKey', label: 'Secret Key', sensitive: true },
+    { key: 'receiverId', label: 'Binance UID', sensitive: false },
+    { key: 'amountPrefix', label: '', sensitive: false, hintKey: 'admin.settings.payment.binancePrefixHint' },
+  ],
   easypay: [
     { key: 'pid', label: 'PID', sensitive: false },
     { key: 'pkey', label: 'PKey', sensitive: true },

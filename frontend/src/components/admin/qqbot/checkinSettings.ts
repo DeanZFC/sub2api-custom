@@ -1,5 +1,6 @@
 import { qqbotAPI, type QQCheckinConfig, type QQCheckinRewardDistribution } from '@/api/qqbot'
 import { normalizeGrowthReward } from './growthReward'
+import { normalizeCheckinEligibility } from './checkinEligibility'
 
 export function defaultCheckinDistribution(): QQCheckinRewardDistribution {
   return { bands: [
@@ -17,6 +18,7 @@ export async function loadCheckinConfig(): Promise<QQCheckinConfig> {
   const config = await qqbotAPI.checkinConfig()
   return {
     ...config,
+    eligibility: normalizeCheckinEligibility(config),
     coupon_template_id: config.coupon_template_id ?? 0,
     coupon_quantity: config.coupon_quantity ?? 0,
     milestones: (config.milestones ?? []).map(milestone => ({ ...milestone, kind: milestone.kind || 'checkin_total', reward: normalizeGrowthReward(milestone.reward) })),
@@ -58,8 +60,9 @@ export function saveCheckinSettings(config: QQCheckinConfig): Promise<QQCheckinC
     min_amount: config.min_amount,
     max_amount: config.max_amount,
     ...(config.reward_distribution ? { reward_distribution: copyDistribution(config.reward_distribution) } : {}),
-    min_recharge_total: config.min_recharge_total,
-    min_recharge_30d: config.min_recharge_30d,
+    eligibility: normalizeCheckinEligibility(config),
+    min_recharge_total: 0,
+    min_recharge_30d: 0,
     recharge_window_days: config.recharge_window_days,
     streak_days: config.streak_days,
     streak_chances: config.streak_reward.type === 'chances' ? config.streak_reward.quantity : 0,

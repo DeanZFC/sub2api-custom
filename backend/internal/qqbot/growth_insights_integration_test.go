@@ -76,7 +76,7 @@ func TestGrowthAutomaticGrantsRebindingAndProgress(t *testing.T) {
 	text, err = s.growthTasks(ctx, c, j)
 	require.NoError(t, err)
 	require.Contains(t, text, "已发放")
-	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,created_at) VALUES($1,'test',NOW())`, uid)
+	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,actual_cost,created_at) VALUES($1,'test',0.01,NOW())`, uid)
 	require.NoError(t, err)
 	text, err = s.growthTasks(ctx, c, j)
 	require.NoError(t, err)

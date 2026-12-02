@@ -18,7 +18,12 @@
       <OrderTable :orders="orders" :loading="loading">
         <template #actions="{ row }">
           <div class="flex items-center gap-2">
-            <button v-if="row.status === 'PENDING'" @click="handleCancel(row.id)" class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-yellow-600 hover:bg-yellow-50 dark:text-yellow-400 dark:hover:bg-yellow-900/20">
+            <RouterLink
+              v-if="row.payment_type === 'binance_usdt'"
+              :to="{ path: '/payment/usdt', query: { order_id: String(row.id) } }"
+              class="inline-flex rounded-md px-2 py-1 text-xs font-medium text-primary-700 hover:bg-primary-50 dark:text-primary-300 dark:hover:bg-dark-700"
+            >{{ t('payment.usdt.openOrder') }}</RouterLink>
+            <button v-else-if="row.status === 'PENDING'" @click="handleCancel(row.id)" class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-yellow-600 hover:bg-yellow-50 dark:text-yellow-400 dark:hover:bg-yellow-900/20">
               <Icon name="x" size="sm" />
               <span>{{ t('payment.orders.cancel') }}</span>
             </button>
@@ -111,7 +116,11 @@ const pagination = reactive({ page: 1, page_size: 20, total: 0 })
 const statusFilters = computed(() => [
   { value: '', label: t('common.all') },
   { value: 'PENDING', label: t('payment.status.pending') },
+  { value: 'PAID', label: t('payment.status.paid') },
+  { value: 'RECHARGING', label: t('payment.status.recharging') },
   { value: 'COMPLETED', label: t('payment.status.completed') },
+  { value: 'CANCELLED', label: t('payment.status.cancelled') },
+  { value: 'EXPIRED', label: t('payment.status.expired') },
   { value: 'FAILED', label: t('payment.status.failed') },
   { value: 'REFUNDED', label: t('payment.status.refunded') },
 ])

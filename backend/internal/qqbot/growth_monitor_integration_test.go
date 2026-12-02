@@ -26,7 +26,7 @@ func TestGrowthMonitorGrantsWithoutCommandsAndRotatesIncompleteAccounts(t *testi
 		last = user(t, db)
 		bind(t, db, last, fmt.Sprintf("member-%d", i))
 	}
-	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,created_at) VALUES($1,'test',NOW())`, last)
+	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,actual_cost,created_at) VALUES($1,'test',0.01,NOW())`, last)
 	require.NoError(t, err)
 	cursor, err := s.settleGrowthBatch(ctx, c, 0)
 	require.NoError(t, err)

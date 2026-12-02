@@ -9,16 +9,22 @@ import (
 )
 
 const scheduledTestNumberPattern = `[-+]?(?:(?:\d+(?:\.\d*)?)|(?:\.\d+))(?:[eE][-+]?\d+)?`
-const scheduledTestMarkerGap = "[ \\t*_`~]*"
-const scheduledTestNumberAfterMarker = scheduledTestMarkerGap + `(?:(?:is\b|are\b|为|是)` + scheduledTestMarkerGap + `)?(?:=|:|：)?` + scheduledTestMarkerGap + `(` + scheduledTestNumberPattern + `)`
+const scheduledTestMarkerGap = "[ \\t\\r\\n*_`~]*"
+const scheduledTestTakePattern = `(?:取出|取|拿出|拿|摸出|摸|抽取|抽出|抽|选取)`
+const scheduledTestRequiredNumber = `(?:(?:需要|必须|需|要)` + scheduledTestMarkerGap + `)?(?:` + scheduledTestTakePattern + scheduledTestMarkerGap + `)?(` + scheduledTestNumberPattern + `)`
+const scheduledTestNumberAfterMarker = scheduledTestMarkerGap + `(?:(?:is\b|are\b|为|是)` + scheduledTestMarkerGap + `)?(?:=|:|：)?` + scheduledTestMarkerGap + `(?:(?:至少|最少)` + scheduledTestMarkerGap + `)?` + scheduledTestRequiredNumber
 
 var (
 	scheduledTestNumberRE           = regexp.MustCompile(`(` + scheduledTestNumberPattern + `)`)
-	scheduledTestStandaloneNumberRE = regexp.MustCompile(`^` + scheduledTestNumberPattern + `$`)
+	scheduledTestStandaloneNumberRE = regexp.MustCompile(`^` + scheduledTestMarkerGap + `(` + scheduledTestNumberPattern + `)` + scheduledTestMarkerGap + `[。!！]?$`)
+	scheduledTestNumberedItemRE     = regexp.MustCompile(`^\d+(?:\.[ \t]+|[)）、])`)
 	scheduledTestFinalNumberRE      = regexp.MustCompile(`(?i)(?:\bfinal[ \t]+(?:answer|result)\b|最终[ \t]*(?:答案|结果)|最后[ \t]*(?:答案|结果))` + scheduledTestNumberAfterMarker)
 	scheduledTestStrongNumberRE     = regexp.MustCompile(`(?i)(?:\b(?:answer|result)\b|答案|结果|结论)` + scheduledTestNumberAfterMarker)
-	scheduledTestMinimumNumberRE    = regexp.MustCompile(`(?i)(?:\bminimum(?:[ \t]+number)?\b|最少[ \t]*(?:(?:需要|需|要)[ \t]*)?(?:取出|取|拿出|拿|抽取)?)` + scheduledTestNumberAfterMarker)
-	scheduledTestAtLeastNumberRE    = regexp.MustCompile(`至少[ \t]*(?:(?:需要|需|要)[ \t]*)?(?:取出|取)?` + scheduledTestNumberAfterMarker)
+	scheduledTestMinimumNumberRE    = regexp.MustCompile(`(?i)(?:\bminimum(?:[ \t]+number)?(?:[ \t]+of[ \t]+(?:candies|sweets))?\b|最少)` + scheduledTestNumberAfterMarker)
+	scheduledTestAtLeastNumberRE    = regexp.MustCompile(`至少` + scheduledTestNumberAfterMarker)
+	// Accept a short quantity answer only when the whole response is a single
+	// statement, so quantities in the steps of a proof cannot become the answer.
+	scheduledTestQuantityNumberRE = regexp.MustCompile(`(?i)^` + scheduledTestMarkerGap + `(?:(?:因此|所以|故|综上所述|综上)[，,]?` + scheduledTestMarkerGap + `)?` + scheduledTestRequiredNumber + scheduledTestMarkerGap + `(?:颗(?:糖果|糖)?|粒(?:糖果|糖)?|[ \t]+(?:candies|sweets)\b)` + scheduledTestMarkerGap + `[。.!！]?$`)
 
 	// Only unwrap scalar numbers. An expression such as \boxed{9+12} or
 	// \(21/2\) must never be reduced to its first number.
@@ -44,14 +50,16 @@ func extractScheduledTestNumber(text string) (float64, bool) {
 	for _, re := range scheduledTestMathNumberREs {
 		formatted = re.ReplaceAllString(formatted, "$1")
 	}
-	bare := strings.TrimSpace(strings.Trim(formatted, "*_`~"))
-	if scheduledTestStandaloneNumberRE.MatchString(bare) {
-		return parseScheduledTestNumber(bare)
+	if match := scheduledTestStandaloneNumberRE.FindStringSubmatch(formatted); match != nil {
+		return parseScheduledTestNumber(match[1])
+	}
+	if value, ok := scheduledTestNumberAfterMatch(formatted, scheduledTestQuantityNumberRE); ok {
+		return value, true
 	}
 
 	// A final answer outranks a stated minimum, which in turn outranks an
 	// intermediate result or an "at least one" observation. Markers must be
-	// immediately followed by a scalar, allowing formatting but no prose.
+	// followed by a scalar, allowing formatting and common draw/need phrasing.
 	for _, re := range []*regexp.Regexp{scheduledTestFinalNumberRE, scheduledTestMinimumNumberRE, scheduledTestStrongNumberRE} {
 		if value, ok := scheduledTestNumberAfterMatch(formatted, re); ok {
 			return value, true
@@ -73,6 +81,11 @@ func scheduledTestNumberAfterMatch(text string, re *regexp.Regexp) (float64, boo
 	matches := re.FindAllStringSubmatchIndex(text, -1)
 	for i := len(matches) - 1; i >= 0; i-- {
 		start, end := matches[i][2], matches[i][3]
+		// A marker on the preceding line may introduce a numbered explanation.
+		lineStart := strings.LastIndex(text[:start], "\n") + 1
+		if strings.Trim(text[lineStart:start], " \t*_`~") == "" && scheduledTestNumberedItemRE.MatchString(text[start:]) {
+			continue
+		}
 		// Reject partial numbers and arithmetic rather than read "21/2" as 21,
 		// "1,000" as 1, or an overflowing exponent as a usable finite value.
 		suffix := strings.TrimLeft(text[end:], "*_`~")

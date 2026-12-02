@@ -67,6 +67,7 @@ func activityTemplate(old ActivityBundle, name string) ActivityBundle {
 	b.Checkin.MinAmount = .01
 	b.Checkin.MaxAmount = .05
 	b.Checkin.RechargeRequirement = RechargeRequirement{RechargeWindowDays: DefaultRechargeWindowDays}
+	b.Checkin.Eligibility = &CheckinEligibilityRules{Operator: "or", Groups: []CheckinEligibilityGroup{}}
 	zero := GrowthReward{Type: "balance"}
 	b.Checkin.StreakReward = &zero
 	b.Checkin.StreakChances = 0

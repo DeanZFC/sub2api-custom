@@ -27,7 +27,8 @@ func TestIntelligenceCandyAndArtworkOnWire(t *testing.T) {
 				return newJSONResponse(200, fmt.Sprintf("data: %s\n\ndata: {\"type\":\"response.completed\"}\n\n", delta))
 			}
 			account := &Account{ID: 19, Platform: PlatformOpenAI, Type: accountType, Status: StatusActive, Schedulable: true, Concurrency: 1, Credentials: map[string]any{"access_token": "example", "api_key": "example"}}
-			up := &queuedHTTPUpstream{responses: []*http.Response{completed("21"), completed(contentTestHTML)}}
+			candyResponse := "需要摸出 **21 颗糖果**。"
+			up := &queuedHTTPUpstream{responses: []*http.Response{completed(candyResponse), completed(contentTestHTML)}}
 			budgets := &qualityOperationsStub{}
 			sent := 0
 			budgets.reserve = func(_ context.Context, id, tokens int64, _ bool, session string) (*QualityProbeReservation, error) {
@@ -51,6 +52,9 @@ func TestIntelligenceCandyAndArtworkOnWire(t *testing.T) {
 			require.Equal(t, "pass", e.FinalVerdict(""))
 			require.Equal(t, "confirmed", e.FinalVerdict("fail"))
 			require.Equal(t, "default", e.Artwork)
+			require.NotNil(t, e.CandyResponseText)
+			require.Equal(t, candyResponse, *e.CandyResponseText)
+			require.Empty(t, e.CandyErrorMessage)
 			require.Equal(t, []IntelligenceCheck{{"candy", "pass", "答案为 21"}, {"http_429", "pass", "本轮请求成功，连续限流 0/3"}}, e.Checks)
 			require.Equal(t, contentTestHTML, result.OutputHTML)
 			require.Len(t, result.ExecutionInfo.Attempts, 2)
@@ -89,6 +93,7 @@ func TestIntelligenceCandyVerdictAnd429Rounds(t *testing.T) {
 		{"third limited round", 2, 429, "", "confirmed", "unknown", "fail"},
 		{"one wrong answer", 2, 200, "29", "confirmed", "fail", "pass"},
 		{"malformed answer", 2, 200, "unparseable", "unknown", "unknown", "pass"},
+		{"empty answer", 2, 200, "", "unknown", "unknown", "pass"},
 		{"upstream error", 2, 503, "", "unknown", "unknown", "unknown"},
 		{"missing HTTP evidence", 2, 0, "29", "unknown", "unknown", "unknown"},
 	} {
@@ -103,6 +108,9 @@ func TestIntelligenceCandyVerdictAnd429Rounds(t *testing.T) {
 					status = "success"
 				}
 				result := &ScheduledTestResult{Status: status, ResponseText: tc.candy, ExecutionInfo: &ScheduledTestExecutionInfo{Attempts: []ScheduledTestRequestAttempt{{HTTPStatus: 429}, {HTTPStatus: 429}, {HTTPStatus: tc.http}}}}
+				if status == "failed" {
+					result.ErrorMessage = fmt.Sprintf("upstream HTTP %d", tc.http)
+				}
 				runner.applyOutputContract(result, kind)
 				return result
 			})
@@ -110,6 +118,27 @@ func TestIntelligenceCandyVerdictAnd429Rounds(t *testing.T) {
 			require.Equal(t, tc.wantVerdict, ev.AutoVerdict)
 			require.Equal(t, tc.wantCandy, ev.Checks[0].Status)
 			require.Equal(t, tc.wantRate, ev.Checks[1].Status)
+			require.NotNil(t, ev.CandyResponseText)
+			require.Equal(t, tc.candy, *ev.CandyResponseText)
+			switch {
+			case tc.http >= 400:
+				require.Equal(t, fmt.Sprintf("upstream HTTP %d", tc.http), ev.CandyErrorMessage)
+			case tc.wantCandy == "unknown" && tc.http == 200:
+				require.Equal(t, "expected numeric output", ev.CandyErrorMessage)
+				if tc.candy == "" {
+					require.Contains(t, ev.Checks[0].Detail, "正文为空")
+				} else {
+					require.Contains(t, ev.Checks[0].Detail, "提取明确的数字答案")
+				}
+			default:
+				require.Empty(t, ev.CandyErrorMessage)
+			}
+			stored, err := json.Marshal(ev)
+			require.NoError(t, err)
+			var restored IntelligenceEvidence
+			require.NoError(t, json.Unmarshal(stored, &restored))
+			require.Equal(t, ev.CandyResponseText, restored.CandyResponseText)
+			require.Equal(t, ev.CandyErrorMessage, restored.CandyErrorMessage)
 			if tc.http == 429 {
 				require.Equal(t, tc.prior+1, ev.Consecutive429)
 				require.Contains(t, ev.Checks[1].Detail, fmt.Sprintf("%d/3", ev.Consecutive429))
@@ -132,6 +161,8 @@ func TestIntelligenceMissingArtworkRetriesOnlyOriginalWork(t *testing.T) {
 	ev.AutoVerdict = "pass"
 	ev.Artwork = "missing"
 	ev.ArtworkAttempts = 1
+	candyResponse := "需要摸出 **21 颗糖果**。"
+	ev.CandyResponseText = &candyResponse
 	old := &ScheduledTestResult{ID: 2, ExecutionInfo: &ScheduledTestExecutionInfo{Intelligence: ev}}
 	runner := &ScheduledTestRunnerService{}
 	for _, ok := range []bool{false, true} {
@@ -149,6 +180,7 @@ func TestIntelligenceMissingArtworkRetriesOnlyOriginalWork(t *testing.T) {
 		require.Equal(t, "missing", ev.Artwork)
 		fresh := r.ExecutionInfo.Intelligence
 		require.Equal(t, ev.Checks, fresh.Checks)
+		require.Equal(t, ev.CandyResponseText, fresh.CandyResponseText)
 		require.Equal(t, 2, fresh.ArtworkAttempts)
 		if ok {
 			require.Equal(t, "pass", fresh.FinalVerdict(""))
@@ -225,10 +257,12 @@ func TestIntelligenceCancellation(t *testing.T) {
 	r := runner.runIntelligence(ctx, plan, nil, "art", func(c context.Context, _, kind string, _ int) *ScheduledTestResult {
 		cancel()
 		wrong := 19.0
-		return &ScheduledTestResult{Status: "success", OutputNumeric: &wrong, ExecutionInfo: &ScheduledTestExecutionInfo{Attempts: []ScheduledTestRequestAttempt{{HTTPStatus: 200}}}}
+		return &ScheduledTestResult{Status: "success", ResponseText: "答案是 19", OutputNumeric: &wrong, ExecutionInfo: &ScheduledTestExecutionInfo{Attempts: []ScheduledTestRequestAttempt{{HTTPStatus: 200}}}}
 	})
 	require.Equal(t, "failed", r.Status)
 	require.Equal(t, "unknown", r.ExecutionInfo.Intelligence.FinalVerdict(""))
+	require.NotNil(t, r.ExecutionInfo.Intelligence.CandyResponseText)
+	require.Equal(t, "答案是 19", *r.ExecutionInfo.Intelligence.CandyResponseText)
 	for _, check := range r.ExecutionInfo.Intelligence.Checks {
 		require.Equal(t, "unknown", check.Status)
 	}

@@ -26,11 +26,11 @@
               <Icon name="eye" size="sm" />
               {{ t('common.view') }}
             </button>
-            <button v-if="row.status === 'PENDING'" @click="handleCancelOrder(row)" class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-yellow-600 hover:bg-yellow-50 dark:text-yellow-400 dark:hover:bg-yellow-900/20">
+            <button v-if="row.status === 'PENDING' && !row.usdt?.deposit_detected && !row.usdt?.review_required" @click="handleCancelOrder(row)" class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-yellow-600 hover:bg-yellow-50 dark:text-yellow-400 dark:hover:bg-yellow-900/20">
               <Icon name="x" size="sm" />
               {{ t('payment.orders.cancel') }}
             </button>
-            <button v-if="row.status === 'FAILED'" @click="handleRetryOrder(row)" class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-900/20">
+            <button v-if="canRetryOrder(row)" @click="handleRetryOrder(row)" class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-900/20">
               <Icon name="refresh" size="sm" />
               {{ t('payment.admin.retry') }}
             </button>
@@ -49,7 +49,7 @@
               <Icon name="refresh" size="sm" :class="refundQueryingIds.has(row.id) ? 'animate-spin' : ''" />
               {{ t('payment.admin.queryRefundStatus') }}
             </button>
-            <button v-else-if="row.status === 'COMPLETED' || row.status === 'PARTIALLY_REFUNDED'" @click="openRefundDialog(row)" class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20">
+            <button v-else-if="row.payment_type !== 'binance_usdt' && (row.status === 'COMPLETED' || row.status === 'PARTIALLY_REFUNDED')" @click="openRefundDialog(row)" class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20">
               <Icon name="dollar" size="sm" />
               {{ t('payment.admin.refund') }}
             </button>
@@ -62,6 +62,12 @@
     <!-- Order Detail Dialog -->
     <BaseDialog :show="showDetailDialog" :title="t('payment.admin.orderDetail')" width="wide" @close="showDetailDialog = false">
       <div v-if="selectedOrder" class="space-y-4">
+        <div v-if="selectedOrder.usdt" class="space-y-1 rounded-lg bg-gray-50 p-3 text-sm dark:bg-dark-800">
+          <p v-if="selectedOrder.usdt.review_required">{{ t('payment.usdt.review') }}</p>
+          <p v-else-if="selectedOrder.usdt.deposit_detected">{{ t('payment.usdt.confirming') }}</p>
+          <p>{{ selectedOrder.usdt.network }} · {{ selectedOrder.usdt.exact_amount }} USDT · 1 USDT = ¥{{ selectedOrder.usdt.rate }}</p>
+          <p class="break-all font-mono">{{ selectedOrder.usdt.address }}</p>
+        </div>
         <div v-if="selectedOrder.coupon" class="rounded-lg bg-primary-50 p-3 text-sm dark:bg-dark-800">
           {{ selectedOrder.coupon.name }} · {{ t('coupon.discount') }} {{ paymentAmountSymbol(selectedOrder) }}{{ selectedOrder.coupon.discount_amount }} · {{ t('coupon.couponBonus') }} {{ selectedOrder.coupon.bonus_amount }}
           <p v-if="selectedOrder.coupon.review_required" class="mt-2 text-amber-600">{{ t('coupon.honorConfirm') }}</p>
@@ -195,6 +201,7 @@ const statusFilterOptions = computed(() => [
   { value: '', label: t('payment.admin.allStatuses') },
   { value: 'PENDING', label: t('payment.status.pending') },
   { value: 'PAID', label: t('payment.status.paid') },
+  { value: 'RECHARGING', label: t('payment.status.recharging') },
   { value: 'COMPLETED', label: t('payment.status.completed') },
   { value: 'EXPIRED', label: t('payment.status.expired') },
   { value: 'CANCELLED', label: t('payment.status.cancelled') },
@@ -211,6 +218,7 @@ const paymentTypeFilterOptions = computed(() => [
   { value: 'wxpay', label: t('payment.methods.wxpay') },
   { value: 'stripe', label: t('payment.methods.stripe') },
   { value: 'airwallex', label: t('payment.methods.airwallex') },
+  { value: 'binance_usdt', label: t('payment.methods.binance_usdt') },
 ])
 
 const orderTypeFilterOptions = computed(() => [
@@ -234,6 +242,14 @@ async function showOrderDetail(order: PaymentOrder) {
 async function handleCancelOrder(order: PaymentOrder) {
   try { await adminPaymentAPI.cancelOrder(order.id); appStore.showSuccess(t('payment.admin.orderCancelled')); loadOrders() }
   catch (err: unknown) { appStore.showError(extractI18nErrorMessage(err, t, 'payment.errors', t('common.error'))) }
+}
+
+function canRetryOrder(order: PaymentOrder): boolean {
+  if (order.payment_type !== 'binance_usdt') return order.status === 'FAILED'
+  if (!order.paid_at || order.usdt?.review_required) return false
+  if (order.status === 'PAID' || order.status === 'FAILED') return true
+  // The server also checks its five-minute fulfillment lease before taking over.
+  return order.status === 'RECHARGING' && !!order.updated_at && Date.now() - Date.parse(order.updated_at) >= 5 * 60_000
 }
 
 async function handleRetryOrder(order: PaymentOrder) {

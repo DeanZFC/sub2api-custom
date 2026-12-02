@@ -26,6 +26,14 @@
         </div>
       </dl>
     </details>
+    <details v-if="candyResponseText !== undefined || candyErrorMessage" data-candy-response>
+      <summary class="w-fit cursor-pointer text-gray-600 hover:underline dark:text-gray-300">{{ tr('candyResponse') }}</summary>
+      <div class="mt-1 space-y-1.5">
+        <p v-if="candyErrorMessage" class="whitespace-pre-wrap break-words">{{ tr('candyError') }} · {{ candyErrorMessage }}</p>
+        <pre v-if="candyResponseText" class="max-h-64 overflow-y-auto whitespace-pre-wrap break-words rounded bg-gray-50 p-2 font-mono dark:bg-dark-800">{{ candyResponseText }}</pre>
+        <p v-else-if="candyResponseText === ''" class="text-gray-500 dark:text-gray-400">{{ tr('candyResponseEmpty') }}</p>
+      </div>
+    </details>
   </div>
 </template>
 
@@ -37,6 +45,8 @@ import type { IntelligenceCheck } from '@/api/admin/intelligence'
 const props = defineProps<{
   checks?: IntelligenceCheck[] | null
   httpStatus?: number
+  candyResponseText?: string
+  candyErrorMessage?: string
   artworkVeto?: boolean
   artworkMissing?: boolean
   reviewReason?: string

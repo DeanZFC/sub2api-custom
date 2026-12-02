@@ -450,6 +450,33 @@ describe('intelligence monitoring policy', () => {
     expect(w.get('[data-result-id="11"]').text()).toContain('该轮未保留分项明细')
     w.unmount()
   })
+  it('shows the original candy response and failure without rendering response markup', async () => {
+    const original = '  推导暂时没有得出答案。\n<script>alert("raw")</script>\n<b>21</b>  '
+    const row = defaults.results[0]
+    api.overview.mockResolvedValue({ states: [], results: [
+      { ...row, verdict: 'unknown', evidence: {
+        auto_verdict: 'unknown', checks: [],
+        candy_response_text: original, candy_error_message: 'expected numeric output',
+      } },
+      { ...row, result_id: 4, evidence: { auto_verdict: 'unknown', checks: [], candy_response_text: '' } },
+      { ...row, result_id: 3, evidence: { auto_verdict: 'pass', checks: [] } },
+    ] })
+    const w = mount(IntelligencePolicyResults, {
+      props: { plan, refreshKey: 0 },
+      global: { plugins: [i18n()], stubs: { BaseDialog: true } },
+    })
+    await flushPromises()
+    const details = w.get('[data-result-id="5"] [data-candy-response]')
+    expect(details.get('summary').text()).toBe('糖果题原始回答')
+    expect(details.attributes()).not.toHaveProperty('open')
+    expect(details.text()).toContain('失败原因 · expected numeric output')
+    expect(details.get('pre').element.textContent).toBe(original)
+    expect(details.find('script').exists()).toBe(false)
+    expect(details.find('b').exists()).toBe(false)
+    expect(w.get('[data-result-id="4"] [data-candy-response]').text()).toContain('本轮响应正文为空')
+    expect(w.find('[data-result-id="3"] [data-candy-response]').exists()).toBe(false)
+    w.unmount()
+  })
   it('loads artwork only when selected and refreshes the final verdict from the server after a veto', async () => {
     const w = mount(IntelligencePolicyResults, {
       props: { plan, refreshKey: 0 },
