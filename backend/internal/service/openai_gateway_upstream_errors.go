@@ -815,6 +815,7 @@ func (s *OpenAIGatewayService) handleErrorResponse(
 			ObservedUpstreamStatus: resp.StatusCode,
 			StatusCode:             resp.StatusCode,
 			ResponseBody:           body,
+			ResponseHeaders:        resp.Header.Clone(),
 			RetryableOnSameAccount: false,
 		}
 	}
@@ -868,6 +869,10 @@ func (s *OpenAIGatewayService) handleErrorResponse(
 	if isOpenAIContextWindowError(upstreamMsg, body) && upstreamMsg != "" {
 		errMsg = upstreamMsg
 	}
+
+	// Explicit upstream rate limits are the only status where the provider's
+	// own cooldown hint is safe to forward (see UpstreamRateLimitRetryAfterSeconds).
+	SetUpstreamRateLimitRetryAfter(c, resp.StatusCode, resp.Header, body, s.cfg)
 
 	c.JSON(statusCode, gin.H{
 		"error": gin.H{
@@ -1034,6 +1039,7 @@ func (s *OpenAIGatewayService) handleCompatErrorResponse(
 			ObservedUpstreamStatus: resp.StatusCode,
 			StatusCode:             resp.StatusCode,
 			ResponseBody:           body,
+			ResponseHeaders:        resp.Header.Clone(),
 			RetryableOnSameAccount: false,
 		}
 	}
@@ -1053,6 +1059,7 @@ func (s *OpenAIGatewayService) handleCompatErrorResponse(
 		errType = "api_error"
 	}
 
+	SetUpstreamRateLimitRetryAfter(c, resp.StatusCode, resp.Header, body, s.cfg)
 	clientMessage := upstreamMsg
 	if resp.StatusCode >= http.StatusInternalServerError || openAIInternalFailureMessage(upstreamMsg) {
 		clientMessage = OpenAIUpstreamErrorClientMessage(body, upstreamMsg)

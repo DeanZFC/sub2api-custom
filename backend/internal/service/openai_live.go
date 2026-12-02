@@ -249,6 +249,12 @@ func (s *OpenAIGatewayService) CreateLiveCall(
 			return nil, fmt.Errorf("resolve live subscription: %w", subscriptionErr)
 		}
 		effectiveGroupMaxConcurrency := liveGroupConcurrencyLimit(ctx, identity, groupMaxConcurrency)
+		if modErr := checkAccountModerationHook(ctx, account.ID); modErr != nil {
+			if selection.ReleaseFunc != nil {
+				selection.ReleaseFunc()
+			}
+			return nil, modErr
+		}
 		leaseID := generateRequestID()
 		acquired, acquireErr := s.acquireLiveLease(
 			ctx,

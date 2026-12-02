@@ -240,6 +240,9 @@ func (s *BatchImagePublicService) Submit(ctx context.Context, owner BatchImageOw
 	// The selected group is request-local. Keep all subsequent validation,
 	// pricing, parent lookup and the persisted job snapshot on that same group.
 	owner.GroupID = routedGroupID
+	if err := checkAccountModerationHook(ctx, account.ID); err != nil {
+		return nil, err
+	}
 	pricingSnapshot, err := s.resolvePricingSnapshot(ctx, owner, normalized, provider.Name(), account)
 	if err != nil {
 		return nil, err

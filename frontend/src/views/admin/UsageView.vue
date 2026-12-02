@@ -587,6 +587,7 @@ const exportToExcel = async () => {
       t('admin.usage.inputTokens'), t('admin.usage.outputTokens'),
       t('admin.usage.cacheReadTokens'), t('admin.usage.cacheCreationTokens'),
       t('admin.usage.inputCost'), t('admin.usage.outputCost'),
+      t('usage.imageInputCost'), t('usage.imageOutputCost'),
       t('admin.usage.cacheReadCost'), t('admin.usage.cacheCreationCost'),
       t('usage.rate'), t('usage.accountMultiplier'), t('usage.original'), t('usage.userBilled'), t('usage.accountBilled'),
       t('usage.firstToken'), t('usage.duration'),
@@ -600,14 +601,16 @@ const exportToExcel = async () => {
       )
       if (c.signal.aborted) break; if (p === 1) { total = res.total; exportProgress.total = total }
       const rows = (res.items || []).map((log: AdminUsageLog) => {
+        const numericCost = (cost: number | undefined) => isUnpricedQualityUsage(log) ? '' : (cost ?? 0)
         const formatCost = (cost: number) => isUnpricedQualityUsage(log) ? '' : (cost ?? 0).toFixed(6)
         return [
           log.created_at, log.user?.email || '', log.user?.username?.trim() || '', log.api_key?.name || '', log.account?.name || '', log.model,
           log.upstream_model || log.model, log.upstream_response_model || '', log.upstream_model_mismatch == null ? '' : t(log.upstream_model_mismatch ? 'common.yes' : 'common.no'), formatReasoningEffort(log.reasoning_effort), formatReasoningEffort(log.upstream_reasoning_effort || log.reasoning_effort), log.group?.name || '',
           log.inbound_endpoint || '', log.upstream_endpoint || '', getRequestTypeLabel(log),
           log.input_tokens, log.output_tokens, log.cache_read_tokens, log.cache_creation_tokens,
-          formatCost(log.input_cost), formatCost(log.output_cost),
-          formatCost(log.cache_read_cost), formatCost(log.cache_creation_cost),
+          numericCost(log.input_cost), numericCost(log.output_cost),
+          numericCost(log.image_input_cost), numericCost(log.image_output_cost),
+          numericCost(log.cache_read_cost), numericCost(log.cache_creation_cost),
           log.rate_multiplier?.toPrecision(4) || '1.00', log.quality_usage && log.account_rate_multiplier == null ? '' : (log.account_rate_multiplier ?? 1).toPrecision(4),
           formatCost(log.total_cost), log.actual_cost?.toFixed(6) || '0.000000',
           accountBilledCost(log)?.toFixed(6) ?? '', log.first_token_ms ?? '', log.duration_ms,

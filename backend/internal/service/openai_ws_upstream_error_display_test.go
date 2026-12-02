@@ -150,7 +150,7 @@ func TestWSHTTPBridgeWrapsInternalErrorsAndPreservesActionableErrors(t *testing.
 				ctx := WithUpstreamErrorMessage(context.Background(), configured)
 				c.Request = c.Request.WithContext(ctx)
 				result, err := svc.proxyOpenAIWSHTTPBridgeTurn(ctx, c, account, "sk-test", payload, len(payload),
-					"gpt-5.5", "", "", "", "", 2, func(message []byte) error {
+					"gpt-5.5", "", "", "", "", 2, nil, func(message []byte) error {
 						writes = append(writes, append([]byte(nil), message...))
 						return nil
 					})
