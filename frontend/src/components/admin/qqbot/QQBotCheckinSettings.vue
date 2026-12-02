@@ -12,6 +12,7 @@
         </template>
       </QQBotRewardItems>
       <QQBotCheckinEligibility v-if="form.eligibility" v-model="form.eligibility" :disabled="busy" />
+      <QQBotCheckinEligibility v-if="form.counting_eligibility" v-model="form.counting_eligibility" :disabled="busy" counting />
       <fieldset class="min-w-0 space-y-4 rounded-xl border border-primary-200 p-4 dark:border-primary-900" :disabled="busy" data-testid="checkin-milestones">
         <legend class="px-1 font-semibold">{{ t('qqbot.milestones.title') }}</legend>
         <p class="text-sm text-gray-500">{{ t('qqbot.milestones.help') }}</p>
@@ -86,6 +87,7 @@ async function save() {
   if (!validRewardAmount(form.value.min_amount) || !validRewardAmount(form.value.max_amount) || form.value.min_amount > form.value.max_amount) { error.value = t('qqbot.invalidRange'); return }
   if (!validCouponReward(form.value)) { error.value = t('qqbot.rewardEditor.invalidCoupon'); return }
   if (!validCheckinEligibility(form.value.eligibility)) { error.value = t('qqbot.eligibility.invalid'); return }
+  if (!validCheckinEligibility(form.value.counting_eligibility)) { error.value = t('qqbot.eligibility.invalid'); return }
   if (!Number.isInteger(form.value.streak_days) || form.value.streak_days < 1 || form.value.streak_days > 3650) {
     error.value = t('qqbot.growth.invalidStreakDays')
     return

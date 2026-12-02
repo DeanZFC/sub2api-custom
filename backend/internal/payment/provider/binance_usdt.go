@@ -25,7 +25,6 @@ const (
 // Address/amount ownership is reserved by the service before checkout is exposed.
 type BinanceUSDT struct {
 	*BinancePay
-	rate     string
 	networks []string
 }
 
@@ -34,7 +33,7 @@ type USDTNetwork struct {
 	Name        string `json:"name"`
 	DepositDust string `json:"deposit_dust"`
 }
-type USDTDepositTarget struct{ Network, Address string }
+type USDTDepositTarget struct{ Network, Address, DepositDust string }
 
 var usdtNetworkNames = map[string]string{"BSC": "BNB Smart Chain (BEP20)", "MATIC": "Polygon", "TRX": "TRON (TRC20)", "ETH": "Ethereum (ERC20)"}
 var evmDepositAddress = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
@@ -50,13 +49,13 @@ func NewBinanceUSDT(_ string, cfg map[string]string) (*BinanceUSDT, error) {
 	if n, err := strconv.ParseUint(uid, 10, 64); err != nil || n == 0 || strconv.FormatUint(n, 10) != uid {
 		return nil, fmt.Errorf("binance USDT receiverId must be an account UID")
 	}
-	rate, err := decimal.NewFromString(cfg["usdtCnyRate"])
-	if err != nil || !rate.IsPositive() || rate.GreaterThan(decimal.NewFromInt(1000000)) || rate.Exponent() < -8 {
-		return nil, fmt.Errorf("usdtCnyRate must be positive with at most 8 decimal places")
-	}
 	var networks []string
 	seen := map[string]bool{}
-	for _, n := range strings.Split(cfg["networks"], ",") {
+	configuredNetworks := strings.TrimSpace(cfg["networks"])
+	if configuredNetworks == "" {
+		configuredNetworks = "BSC,MATIC,TRX,ETH"
+	}
+	for _, n := range strings.Split(configuredNetworks, ",") {
 		n = strings.TrimSpace(n)
 		if usdtNetworkNames[n] == "" {
 			return nil, fmt.Errorf("networks must contain BSC, MATIC, TRX or ETH")
@@ -66,14 +65,13 @@ func NewBinanceUSDT(_ string, cfg map[string]string) (*BinanceUSDT, error) {
 			seen[n] = true
 		}
 	}
-	return &BinanceUSDT{BinancePay: &BinancePay{apiKey: strings.TrimSpace(cfg["apiKey"]), secretKey: strings.TrimSpace(cfg["secretKey"]), receiverID: uid, apiBase: binanceAPIBase, httpClient: &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, rate: rate.String(), networks: networks}, nil
+	return &BinanceUSDT{BinancePay: &BinancePay{apiKey: strings.TrimSpace(cfg["apiKey"]), secretKey: strings.TrimSpace(cfg["secretKey"]), receiverID: uid, apiBase: binanceAPIBase, httpClient: &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, networks: networks}, nil
 }
 func (*BinanceUSDT) Name() string        { return "USDT on-chain (CNY recharge)" }
 func (*BinanceUSDT) ProviderKey() string { return payment.TypeBinanceUSDT }
 func (*BinanceUSDT) SupportedTypes() []payment.PaymentType {
 	return []payment.PaymentType{payment.TypeBinanceUSDT}
 }
-func (b *BinanceUSDT) Rate() string { return b.rate }
 func USDTCheckoutURL(orderID int64) string {
 	return "/payment/usdt?order_id=" + strconv.FormatInt(orderID, 10)
 }
@@ -145,11 +143,13 @@ func (b *BinanceUSDT) PrepareDeposit(ctx context.Context, network, amount string
 		return nil, err
 	}
 	valid := false
+	depositDust := ""
 	for _, n := range nets {
 		if n.Network == network {
 			a, e := decimal.NewFromString(amount)
 			dust, _ := decimal.NewFromString(n.DepositDust)
 			valid = e == nil && a.GreaterThan(dust)
+			depositDust = n.DepositDust
 		}
 	}
 	if !valid {
@@ -166,7 +166,7 @@ func (b *BinanceUSDT) PrepareDeposit(ctx context.Context, network, amount string
 	if address.Coin != "USDT" || address.Tag != "" || !validUSDTAddress(network, address.Address) {
 		return nil, fmt.Errorf("unsupported Binance USDT deposit address")
 	}
-	return &USDTDepositTarget{Network: network, Address: NormalizeUSDTAddress(network, address.Address)}, nil
+	return &USDTDepositTarget{Network: network, Address: NormalizeUSDTAddress(network, address.Address), DepositDust: depositDust}, nil
 }
 func validUSDTAddress(network, address string) bool {
 	if network == "TRX" {
@@ -264,11 +264,20 @@ func (b *BinanceUSDT) depositWindow(ctx context.Context, start, end int64, budge
 	return append(left, right...), nil
 }
 func (b *BinanceUSDT) QueryPaymentOrder(ctx context.Context, order payment.OrderQueryRequest) (*payment.QueryOrderResponse, error) {
-	if order.ReceiverID != b.receiverID || !validUSDTAddress(order.Network, order.Address) || order.CreatedAt.IsZero() || !order.ExpiresAt.After(order.CreatedAt) || order.ExpiresAt.Sub(order.CreatedAt) > time.Hour {
+	if order.ReceiverID != b.receiverID || !validUSDTAddress(order.Network, order.Address) || order.CreatedAt.IsZero() || !order.ExpiresAt.After(order.CreatedAt) {
 		return nil, fmt.Errorf("invalid USDT order snapshot")
 	}
-	if time.Since(order.CreatedAt) > 23*time.Hour {
-		return &payment.QueryOrderResponse{Status: BinanceUSDTReview}, nil
+	// Long configured checkouts may extend beyond the shared 24-hour cache.
+	if time.Since(order.CreatedAt) >= 24*time.Hour {
+		if err := b.validateAccount(ctx); err != nil {
+			return nil, err
+		}
+		budget := 16
+		rows, err := b.depositWindow(ctx, order.CreatedAt.UnixMilli(), time.Now().UnixMilli(), &budget)
+		if err != nil {
+			return nil, err
+		}
+		return matchUSDTDeposit(rows, order)
 	}
 	rows, err := b.recentDeposits(ctx, order.Fresh)
 	if err != nil {

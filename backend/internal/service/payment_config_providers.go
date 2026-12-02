@@ -188,7 +188,10 @@ var validProviderKeys = map[string]bool{
 }
 
 func (s *PaymentConfigService) CreateProviderInstance(ctx context.Context, req CreateProviderInstanceRequest) (*dbent.PaymentProviderInstance, error) {
-	if req.ProviderKey == payment.TypeBinancePay || req.ProviderKey == payment.TypeBinanceUSDT {
+	if req.ProviderKey == payment.TypeBinancePay {
+		return nil, infraerrors.BadRequest("PAYMENT_METHOD_UNAVAILABLE", "Binance UID transfers are no longer available; use on-chain USDT")
+	}
+	if req.ProviderKey == payment.TypeBinanceUSDT {
 		req.RefundEnabled, req.AllowUserRefund = false, false
 	}
 	typesStr := joinTypes(req.SupportedTypes)

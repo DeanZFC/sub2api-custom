@@ -19,13 +19,23 @@ import (
 func usdtRecoveryTestService(t *testing.T) (*PaymentService, *sql.DB) {
 	t.Helper()
 	s, db := binancePostgresTestService(t)
-	for _, name := range []string{"372_binance_usdt.sql", "374_binance_usdt_fulfillment_recovery.sql"} {
+	for _, name := range []string{"372_binance_usdt.sql", "374_binance_usdt_fulfillment_recovery.sql", "376_binance_usdt_reusable_amounts.sql", "377_binance_usdt_amount_cooldown.sql"} {
 		migration, err := migrations.FS.ReadFile(name)
 		require.NoError(t, err)
 		_, err = db.Exec(string(migration))
 		require.NoError(t, err)
 	}
 	return s, db
+}
+
+func applyUSDTReuseMigration(t *testing.T, db *sql.DB) {
+	t.Helper()
+	for _, name := range []string{"376_binance_usdt_reusable_amounts.sql", "377_binance_usdt_amount_cooldown.sql"} {
+		raw, err := migrations.FS.ReadFile(name)
+		require.NoError(t, err)
+		_, err = db.Exec(string(raw))
+		require.NoError(t, err)
+	}
 }
 
 // Create the durable state left by confirmation if a process stops just after
@@ -158,7 +168,7 @@ func USDTLedgerTestOrder(t *testing.T) (*dbent.Client, *sql.DB, *dbent.PaymentOr
 	sel := &payment.InstanceSelection{InstanceID: fmt.Sprint(inst.ID), ProviderKey: payment.TypeBinanceUSDT, Config: map[string]string{"receiverId": "123"}}
 	req := CreateOrderRequest{UserID: user.ID, PaymentType: payment.TypeBinanceUSDT, OrderType: payment.OrderTypeBalance,
 		usdtQuote: &USDTOrderDetails{Network: "BSC", Address: "receiver", ExactAmount: "1.52", CNYAmount: "10.00", CNYPayAmount: "10.00", Rate: "6.62"}}
-	o, _, err := s.createOrderInTx(ctx, req, &User{ID: user.ID, Email: user.Email}, nil, &PaymentConfig{}, 7.5, 10, 0, 1.52, 0, sel)
+	o, err := s.createOrderInTx(ctx, req, &User{ID: user.ID, Email: user.Email}, nil, &PaymentConfig{}, 7.5, 10, 0, 1.52, 0, sel)
 	require.NoError(t, err)
 	return s.entClient, db, o
 }

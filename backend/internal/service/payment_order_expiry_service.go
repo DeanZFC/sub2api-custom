@@ -16,16 +16,31 @@ const (
 	// paymentOrderExpiryLeaderLockKey gates the periodic reconcile + expiry sweep so
 	// that only one instance issues the upstream payment-provider calls per cycle.
 	paymentOrderExpiryLeaderLockKey = "payment:order:expiry:leader"
-	// Allow all five timed stages to finish before another instance takes over.
+	// Allow all four timed stages to finish before another instance takes over.
 	paymentOrderExpiryLeaderLockTTL = 3 * time.Minute
+	usdtReconcileInterval           = 15 * time.Second
+	usdtReconcileLeaderLockKey      = "payment:order:usdt:leader"
+	usdtReconcileLeaderLockTTL      = time.Minute
 )
 
-// PaymentOrderExpiryService periodically expires timed-out payment orders.
+type paymentOrderMaintenance interface {
+	RecoverUSDTFulfillment(context.Context) (int, error)
+	ReconcileBinancePaymentOrders(context.Context) (int, error)
+	ReconcileUSDTOrders(context.Context) (int, error)
+	ReconcilePendingPaymentOrders(context.Context) (int, error)
+	ExpireTimedOutOrders(context.Context) (int, error)
+}
+
+// PaymentOrderExpiryService owns independent loops for USDT receipt checks and
+// the slower expiry/recovery work. Both stop with the application's lifecycle.
 type PaymentOrderExpiryService struct {
-	paymentSvc *PaymentService
+	paymentSvc paymentOrderMaintenance
 	interval   time.Duration
-	stopCh     chan struct{}
-	stopOnce   sync.Once
+	ctx        context.Context
+	cancel     context.CancelFunc
+	mu         sync.Mutex
+	started    bool
+	stopped    bool
 	wg         sync.WaitGroup
 
 	lockCache  LeaderLockCache
@@ -34,12 +49,17 @@ type PaymentOrderExpiryService struct {
 }
 
 func NewPaymentOrderExpiryService(paymentSvc *PaymentService, interval time.Duration) *PaymentOrderExpiryService {
-	return &PaymentOrderExpiryService{
-		paymentSvc: paymentSvc,
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &PaymentOrderExpiryService{
 		interval:   interval,
-		stopCh:     make(chan struct{}),
+		ctx:        ctx,
+		cancel:     cancel,
 		instanceID: uuid.NewString(),
 	}
+	if paymentSvc != nil {
+		s.paymentSvc = paymentSvc
+	}
+	return s
 }
 
 // SetLeaderLock injects the leader-lock cache and DB used to elect a single
@@ -57,38 +77,64 @@ func (s *PaymentOrderExpiryService) Start() {
 	if s == nil || s.paymentSvc == nil || s.interval <= 0 {
 		return
 	}
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
-		ticker := time.NewTicker(s.interval)
-		defer ticker.Stop()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.started || s.stopped {
+		return
+	}
+	s.started = true
+	s.wg.Add(2)
+	go s.runLoop(s.interval, s.runOnce)
+	go s.runLoop(usdtReconcileInterval, s.runUSDTOnce)
+}
 
-		s.runOnce()
-		for {
-			select {
-			case <-ticker.C:
-				s.runOnce()
-			case <-s.stopCh:
-				return
-			}
+func (s *PaymentOrderExpiryService) runLoop(interval time.Duration, run func()) {
+	defer s.wg.Done()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		if s.ctx.Err() != nil {
+			return
 		}
-	}()
+		run()
+		select {
+		case <-ticker.C:
+		case <-s.ctx.Done():
+			return
+		}
+	}
 }
 
 func (s *PaymentOrderExpiryService) Stop() {
 	if s == nil {
 		return
 	}
-	s.stopOnce.Do(func() {
-		close(s.stopCh)
-	})
+	s.mu.Lock()
+	s.stopped = true
+	s.cancel()
+	s.mu.Unlock()
 	s.wg.Wait()
+}
+
+func (s *PaymentOrderExpiryService) runUSDTOnce() {
+	lockCtx, lockCancel := context.WithTimeout(s.ctx, 2*time.Second)
+	release, ok := tryAcquireSingletonLeaderLock(lockCtx, s.lockCache, s.db, usdtReconcileLeaderLockKey, s.instanceID, usdtReconcileLeaderLockTTL)
+	lockCancel()
+	if !ok {
+		return
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(s.ctx, expiryCheckTimeout)
+	defer cancel()
+	if _, err := s.paymentSvc.ReconcileUSDTOrders(ctx); err != nil && s.ctx.Err() == nil {
+		slog.Warn("[PaymentUSDTReconcile] reconciliation failed", "error", err)
+	}
 }
 
 func (s *PaymentOrderExpiryService) runOnce() {
 	// Multi-instance guard: only the leader reconciles/expires orders per cycle,
 	// avoiding N× upstream payment-provider API calls and update races.
-	lockCtx, lockCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	lockCtx, lockCancel := context.WithTimeout(s.ctx, 2*time.Second)
 	release, ok := tryAcquireSingletonLeaderLock(lockCtx, s.lockCache, s.db, paymentOrderExpiryLeaderLockKey, s.instanceID, paymentOrderExpiryLeaderLockTTL)
 	lockCancel()
 	if !ok {
@@ -96,7 +142,7 @@ func (s *PaymentOrderExpiryService) runOnce() {
 	}
 	defer release()
 
-	recoveryCtx, recoveryCancel := context.WithTimeout(context.Background(), expiryCheckTimeout)
+	recoveryCtx, recoveryCancel := context.WithTimeout(s.ctx, expiryCheckTimeout)
 	if n, err := s.paymentSvc.RecoverUSDTFulfillment(recoveryCtx); err != nil {
 		slog.Warn("[PaymentOrderExpiry] USDT fulfillment recovery failed", "error", err)
 	} else if n > 0 {
@@ -104,17 +150,12 @@ func (s *PaymentOrderExpiryService) runOnce() {
 	}
 	recoveryCancel()
 
-	binanceCtx, binanceCancel := context.WithTimeout(context.Background(), expiryCheckTimeout)
+	binanceCtx, binanceCancel := context.WithTimeout(s.ctx, expiryCheckTimeout)
 	if _, err := s.paymentSvc.ReconcileBinancePaymentOrders(binanceCtx); err != nil {
 		slog.Warn("[PaymentOrderExpiry] Binance Pay reconciliation failed", "error", err)
 	}
 	binanceCancel()
-	usdtCtx, usdtCancel := context.WithTimeout(context.Background(), expiryCheckTimeout)
-	if _, err := s.paymentSvc.ReconcileUSDTOrders(usdtCtx); err != nil {
-		slog.Warn("[PaymentOrderExpiry] USDT reconciliation failed", "error", err)
-	}
-	usdtCancel()
-	reconcileCtx, cancel := context.WithTimeout(context.Background(), expiryCheckTimeout)
+	reconcileCtx, cancel := context.WithTimeout(s.ctx, expiryCheckTimeout)
 	recovered, err := s.paymentSvc.ReconcilePendingPaymentOrders(reconcileCtx)
 	cancel()
 	if err != nil {
@@ -123,7 +164,7 @@ func (s *PaymentOrderExpiryService) runOnce() {
 		slog.Info("[PaymentOrderExpiry] reconciled paid orders", "count", recovered)
 	}
 
-	expireCtx, cancel := context.WithTimeout(context.Background(), expiryCheckTimeout)
+	expireCtx, cancel := context.WithTimeout(s.ctx, expiryCheckTimeout)
 	defer cancel()
 	expired, err := s.paymentSvc.ExpireTimedOutOrders(expireCtx)
 	if err != nil {

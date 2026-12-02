@@ -200,6 +200,11 @@ func (s *PaymentService) checkPaidWithOptions(ctx context.Context, o *dbent.Paym
 		if usdt.ReviewRequired {
 			return usdtReviewReason
 		}
+		if o.PaidAt == nil && (o.Status == OrderStatusCancelled || usdtOrderExpired(o, time.Now())) {
+			// Closed checkouts are never revived by a later deposit. Their amount
+			// remains reserved until the allocation cooldown ends.
+			return ""
+		}
 		if opts.freshUSDTRead && usdt.DepositDetected {
 			return usdtConfirmingReason
 		}
@@ -236,7 +241,7 @@ func (s *PaymentService) checkPaidWithOptions(ctx context.Context, o *dbent.Paym
 		return ""
 	}
 	if usdt != nil && prov.ProviderKey() == payment.TypeBinanceUSDT {
-		if usdtOrderExpired(o, time.Now()) {
+		if usdtOrderExpired(o, time.Now()) || (o.PaidAt == nil && o.Status == OrderStatusCancelled) {
 			current, err := s.expireUSDTOrder(ctx, o)
 			if err != nil {
 				return ""

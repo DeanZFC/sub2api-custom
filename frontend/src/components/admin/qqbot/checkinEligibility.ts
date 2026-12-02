@@ -2,14 +2,16 @@ import type { QQCheckinCondition, QQCheckinConditionKind, QQCheckinConfig, QQChe
 
 export const maxEligibilityGroups = 8
 export const maxEligibilityConditions = 32
-export const checkinConditionKinds: QQCheckinConditionKind[] = ['usage_amount', 'usage_tokens', 'usage_count', 'recharge_total', 'recharge_recent', 'usage_amount_days', 'usage_amount_streak', 'recharge_days', 'recharge_streak']
+export const checkinConditionKinds: QQCheckinConditionKind[] = ['usage_amount', 'usage_tokens', 'usage_count', 'usage_count_24h', 'usage_amount_24h', 'usage_tokens_24h', 'recharge_total', 'recharge_recent', 'usage_amount_days', 'usage_amount_streak', 'recharge_days', 'recharge_streak']
 export const isAmountDayCondition = (kind: QQCheckinConditionKind) => ['usage_amount_days', 'usage_amount_streak', 'recharge_days', 'recharge_streak'].includes(kind)
-export const isMoneyCondition = (kind: QQCheckinConditionKind) => ['usage_amount', 'recharge_total', 'recharge_recent'].includes(kind)
+export const rollingUsageKinds = { usage_count_24h: 'usage_count', usage_amount_24h: 'usage_amount', usage_tokens_24h: 'usage_tokens' } as const
+export const isRollingUsageCondition = (kind: QQCheckinConditionKind): kind is keyof typeof rollingUsageKinds => kind in rollingUsageKinds
+export const isMoneyCondition = (kind: QQCheckinConditionKind) => ['usage_amount', 'usage_amount_24h', 'recharge_total', 'recharge_recent'].includes(kind)
 
 export function conditionLimit(kind: QQCheckinConditionKind): number {
   if (isMoneyCondition(kind)) return 1_000_000_000
-  if (kind === 'usage_count') return 1_000_000
-  if (kind === 'usage_tokens') return 1e15
+  if (kind === 'usage_count' || kind === 'usage_count_24h') return 1_000_000
+  if (kind === 'usage_tokens' || kind === 'usage_tokens_24h') return 1e15
   return 3650
 }
 
@@ -17,8 +19,12 @@ export function newCheckinCondition(kind: QQCheckinConditionKind = 'usage_count'
   return { kind, target: 1, ...(isAmountDayCondition(kind) ? { daily_amount: 1 } : {}), ...(kind === 'recharge_recent' ? { window_days: 30 } : {}) }
 }
 
+export function copyCheckinEligibility(rules?: QQCheckinEligibility): QQCheckinEligibility {
+  return rules ? { ...rules, groups: rules.groups.map(group => ({ ...group, conditions: group.conditions.map(condition => ({ ...condition })) })) } : { operator: 'or', groups: [] }
+}
+
 export function normalizeCheckinEligibility(config: Pick<QQCheckinConfig, 'eligibility' | 'min_recharge_total' | 'min_recharge_30d' | 'recharge_window_days'>): QQCheckinEligibility {
-  if (config.eligibility) return { ...config.eligibility, groups: config.eligibility.groups.map(group => ({ ...group, conditions: group.conditions.map(condition => ({ ...condition })) })) }
+  if (config.eligibility) return copyCheckinEligibility(config.eligibility)
   const conditions: QQCheckinCondition[] = []
   if (config.min_recharge_total > 0) conditions.push({ kind: 'recharge_total', target: config.min_recharge_total })
   if (config.min_recharge_30d > 0) conditions.push({ kind: 'recharge_recent', target: config.min_recharge_30d, window_days: config.recharge_window_days || 30 })

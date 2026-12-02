@@ -419,7 +419,7 @@ const routes: RouteRecordRaw[] = [
     path: '/payment/binance',
     name: 'BinancePayment',
     component: () => import('@/views/user/BinancePaymentView.vue'),
-    meta: { requiresAuth: true, requiresAdmin: false, title: 'Binance USDT', titleKey: 'payment.methods.binance_pay', requiresPayment: false }
+    meta: { requiresAuth: true, requiresAdmin: false, title: 'USDT', titleKey: 'payment.methods.binance_pay', requiresPayment: false }
   },
   {
     path: '/payment/airwallex',

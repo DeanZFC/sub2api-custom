@@ -148,6 +148,8 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 		}
 	}
 	response.Success(c, checkoutInfoResponse{
+		MinAmount:                     cfg.MinAmount,
+		MaxAmount:                     cfg.MaxAmount,
 		USDTOptions:                   usdtOptions,
 		Methods:                       limitsResp.Methods,
 		GlobalMin:                     limitsResp.GlobalMin,
@@ -169,6 +171,8 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 }
 
 type checkoutInfoResponse struct {
+	MinAmount                     float64                         `json:"min_amount"`
+	MaxAmount                     float64                         `json:"max_amount"`
 	USDTOptions                   []service.USDTCheckoutOption    `json:"usdt_options,omitempty"`
 	Methods                       map[string]service.MethodLimits `json:"methods"`
 	GlobalMin                     float64                         `json:"global_min"`
@@ -230,6 +234,22 @@ func parseFeatures(raw string) []string {
 	return out
 }
 
+// GetBinancePayRate returns the current USDT/CNY buy reference used for balance orders.
+func (h *PaymentHandler) GetBinancePayRate(c *gin.Context) {
+	h.GetUSDTRate(c)
+}
+
+// GetUSDTRate returns the current Binance USDT/CNY buy reference for chain checkout.
+func (h *PaymentHandler) GetUSDTRate(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	quote, err := h.paymentService.GetUSDTRate(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, quote)
+}
+
 // GetLimits returns per-payment-type limits derived from enabled provider instances.
 // GET /api/v1/payment/limits
 func (h *PaymentHandler) GetLimits(c *gin.Context) {
@@ -243,8 +263,10 @@ func (h *PaymentHandler) GetLimits(c *gin.Context) {
 
 // CreateOrderRequest is the request body for creating a payment order.
 type CreateOrderRequest struct {
+	BinancePayRate    string  `json:"binance_pay_rate"`
 	USDTProviderID    int64   `json:"usdt_provider_id"`
 	USDTNetwork       string  `json:"usdt_network"`
+	USDTRate          string  `json:"usdt_rate"`
 	CouponID          int64   `json:"coupon_id"`
 	Amount            float64 `json:"amount"`
 	PaymentType       string  `json:"payment_type" binding:"required"`
@@ -290,8 +312,10 @@ func (h *PaymentHandler) CreateOrder(c *gin.Context) {
 		mobile = *req.IsMobile
 	}
 	result, err := h.paymentService.CreateOrder(c.Request.Context(), service.CreateOrderRequest{
+		BinancePayRate:  req.BinancePayRate,
 		USDTProviderID:  req.USDTProviderID,
 		USDTNetwork:     req.USDTNetwork,
+		USDTRate:        req.USDTRate,
 		UserID:          subject.UserID,
 		CouponID:        req.CouponID,
 		Amount:          req.Amount,
@@ -499,6 +523,7 @@ func (h *PaymentHandler) VerifyOrder(c *gin.Context) {
 // proves possession of the checkout session, so the result keeps the legacy
 // frontend contract needed by payment result pages.
 type PublicOrderResult struct {
+	CNYPayAmount        string     `json:"cny_pay_amount,omitempty"`
 	ID                  int64      `json:"id"`
 	OutTradeNo          string     `json:"out_trade_no"`
 	Amount              float64    `json:"amount"`
@@ -534,7 +559,12 @@ type PublicOrderVerifyResult struct {
 }
 
 func buildPublicOrderResult(order *dbent.PaymentOrder) PublicOrderResult {
+	var cnyPayAmount string
+	if details := service.PaymentOrderBinanceDetails(order); details != nil {
+		cnyPayAmount = details.CNYPayAmount
+	}
 	return PublicOrderResult{
+		CNYPayAmount:        cnyPayAmount,
 		ID:                  order.ID,
 		OutTradeNo:          order.OutTradeNo,
 		Amount:              order.Amount,

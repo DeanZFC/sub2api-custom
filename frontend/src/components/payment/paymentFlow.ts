@@ -6,6 +6,7 @@ import type {
   WechatJSAPIPayload,
   WechatOAuthInfo,
 } from '@/types/payment'
+import { isUSDTMethod } from './usdt'
 
 export const PAYMENT_RECOVERY_STORAGE_KEY = 'payment.recovery.current'
 
@@ -21,6 +22,7 @@ const VISIBLE_METHOD_ALIASES = {
 export type VisiblePaymentMethod = 'alipay' | 'wxpay' | 'stripe' | 'airwallex'
 export type StripeVisibleMethod = 'alipay' | 'wechat_pay'
 export type PaymentLaunchKind =
+  | 'usdt_dialog'
   | 'qr_waiting'
   | 'alipay_deep_link'
   | 'redirect_waiting'
@@ -171,6 +173,11 @@ export function decidePaymentLaunch(
     alipayMobilePrecreateDeepLink: result.alipay_mobile_precreate_deep_link === true,
   }, context.now)
 
+  if (isUSDTMethod(visibleMethod)) {
+    const kind = Number.isSafeInteger(baseState.orderId) && baseState.orderId > 0 ? 'usdt_dialog' : 'unhandled'
+    return { kind, paymentState: baseState, recovery: baseState }
+  }
+
   if (visibleMethod === 'airwallex' && baseState.clientSecret && baseState.intentId) {
     if (!context.airwallexRouteUrl) {
       return { kind: 'unhandled', paymentState: baseState, recovery: baseState }
@@ -269,6 +276,11 @@ export function clearPaymentRecoverySnapshot(
   key = PAYMENT_RECOVERY_STORAGE_KEY,
 ): void {
   storage.removeItem(key)
+}
+
+export function clearRecoveryForOrder(storage: Storage, orderId: number): void {
+  const saved = readPaymentRecoverySnapshot(storage.getItem(PAYMENT_RECOVERY_STORAGE_KEY), { now: 0 })
+  if (saved?.orderId === orderId) clearPaymentRecoverySnapshot(storage)
 }
 
 export function readPaymentRecoverySnapshot(

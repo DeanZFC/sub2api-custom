@@ -12669,7 +12669,6 @@ const allPaymentTypes = computed(() => [
   { value: "stripe", label: t("payment.methods.stripe") },
   { value: "airwallex", label: t("payment.methods.airwallex") },
   { value: "binance_usdt", label: t("payment.methods.binance_usdt") },
-  { value: "binance_pay", label: t("payment.methods.binance_pay") },
 ]);
 
 function isPaymentTypeEnabled(type: string): boolean {
@@ -12677,7 +12676,7 @@ function isPaymentTypeEnabled(type: string): boolean {
 }
 
 const hasAnyPaymentTypeEnabled = computed(
-  () => form.payment_enabled_types.length > 0,
+  () => allPaymentTypes.value.some((type) => form.payment_enabled_types.includes(type.value)),
 );
 
 function togglePaymentType(type: string) {
@@ -12733,7 +12732,9 @@ const providerKeyOptions = computed(() => [
 
 const enabledProviderKeyOptions = computed(() => {
   const enabled = form.payment_enabled_types;
-  return providerKeyOptions.value.filter((opt) => enabled.includes(opt.value));
+  return providerKeyOptions.value.filter(
+    (opt) => opt.value !== "binance_pay" && enabled.includes(opt.value),
+  );
 });
 
 const loadBalanceOptions = computed(() => [

@@ -124,7 +124,7 @@ func TestCouponPostgresLifecycle(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			o, _, e := s.createOrderInTx(ctx, req, user, nil, cfg, q.Credited, q.PayBase, 0, q.PayAmount, q.BonusAmount, nil)
+			o, e := s.createOrderInTx(ctx, req, user, nil, cfg, q.Credited, q.PayBase, 0, q.PayAmount, q.BonusAmount, nil)
 			results <- o
 			failures <- e
 		}()
@@ -158,7 +158,7 @@ func TestCouponPostgresLifecycle(t *testing.T) {
 	c, err = coupon.ReadOwned(ctx, s.entClient, c.ID, u.ID, false)
 	require.NoError(t, err)
 	require.Equal(t, "available", c.Status)
-	next, _, err := s.createOrderInTx(ctx, req, user, nil, cfg, q.Credited, q.PayBase, 0, q.PayAmount, q.BonusAmount, nil)
+	next, err := s.createOrderInTx(ctx, req, user, nil, cfg, q.Credited, q.PayBase, 0, q.PayAmount, q.BonusAmount, nil)
 	require.NoError(t, err)
 	tx, err = s.entClient.Tx(ctx)
 	require.NoError(t, err)
@@ -259,7 +259,7 @@ func TestCouponPaymentFulfillmentAndManualReview(t *testing.T) {
 		require.NoError(t, e)
 		q, e := couponRechargeQuote(c, cfg, 100, "CNY")
 		require.NoError(t, e)
-		o, _, e := s.createOrderInTx(ctx, CreateOrderRequest{UserID: u.ID, CouponID: id, Amount: 100, OrderType: payment.OrderTypeBalance, couponQuote: q}, &User{ID: u.ID, Email: u.Email}, nil, cfg, q.Credited, q.PayBase, 0, q.PayAmount, q.BonusAmount, nil)
+		o, e := s.createOrderInTx(ctx, CreateOrderRequest{UserID: u.ID, CouponID: id, Amount: 100, OrderType: payment.OrderTypeBalance, couponQuote: q}, &User{ID: u.ID, Email: u.Email}, nil, cfg, q.Credited, q.PayBase, 0, q.PayAmount, q.BonusAmount, nil)
 		require.NoError(t, e)
 		return o
 	}
@@ -345,7 +345,7 @@ func TestCouponCancellationPaymentRaceAndExpiredReservation(t *testing.T) {
 		require.NoError(t, e)
 		q, e := couponRechargeQuote(c, cfg, 100, "CNY")
 		require.NoError(t, e)
-		o, _, e := s.createOrderInTx(ctx, CreateOrderRequest{UserID: u.ID, CouponID: id, Amount: 100, OrderType: payment.OrderTypeBalance, couponQuote: q}, &User{ID: u.ID, Email: u.Email}, nil, cfg, q.Credited, q.PayBase, 0, q.PayAmount, q.BonusAmount, nil)
+		o, e := s.createOrderInTx(ctx, CreateOrderRequest{UserID: u.ID, CouponID: id, Amount: 100, OrderType: payment.OrderTypeBalance, couponQuote: q}, &User{ID: u.ID, Email: u.Email}, nil, cfg, q.Credited, q.PayBase, 0, q.PayAmount, q.BonusAmount, nil)
 		require.NoError(t, e)
 		if i == 0 {
 			_, e = db.Exec(`UPDATE user_recharge_coupons SET expires_at=NOW()-INTERVAL '1 second' WHERE id=$1`, id)

@@ -153,6 +153,9 @@
         <p v-if="paymentGuide" class="mb-3 text-xs text-gray-500 dark:text-gray-400">
           {{ paymentGuide.summary }}
         </p>
+        <p v-if="form.provider_key === 'binance_usdt'" class="mb-3 text-sm text-gray-600 dark:text-gray-300">
+          {{ t('admin.settings.payment.usdtRateHint') }}
+        </p>
         <div class="space-y-3">
           <div v-for="field in resolvedFields" :key="field.key">
             <label class="input-label">
@@ -160,8 +163,14 @@
               <span v-if="field.optional" class="text-xs text-gray-400">({{ t('common.optional') }})</span>
               <span v-else class="text-red-500"> *</span>
             </label>
+            <div v-if="form.provider_key === 'binance_usdt' && field.key === 'networks'" class="grid gap-2 sm:grid-cols-2">
+              <label v-for="network in USDT_NETWORK_OPTIONS" :key="network.value" class="flex items-center gap-2 rounded-lg border border-gray-200 p-3 text-sm dark:border-dark-600">
+                <input v-model="selectedUSDTNetworks" type="checkbox" :value="network.value" class="rounded border-gray-300 text-primary-600 focus:ring-primary-500" />
+                {{ network.label }}
+              </label>
+            </div>
             <textarea
-              v-if="field.sensitive && field.key.toLowerCase().includes('key') && field.key !== 'pkey'"
+              v-else-if="field.sensitive && field.key.toLowerCase().includes('key') && field.key !== 'pkey'"
               v-model="config[field.key]"
               rows="3"
               class="input font-mono text-xs"
@@ -324,6 +333,7 @@ import {
   PAYMENT_MODE_POPUP,
   PAYMENT_MODE_REDIRECT,
   STRIPE_SDK_API_VERSION,
+  USDT_NETWORK_OPTIONS,
   getAvailableTypes,
   extractBaseUrl,
   parseEasyPayCustomMethods,
@@ -406,6 +416,10 @@ const form = reactive({
   allow_user_refund: false,
 })
 const config = reactive<Record<string, string>>({})
+const selectedUSDTNetworks = computed({
+  get: () => (config.networks || '').split(',').map(network => network.trim()).filter(Boolean),
+  set: (networks: string[]) => { config.networks = networks.join(',') },
+})
 const limits = reactive<Record<string, Record<string, number>>>({})
 const notifyBaseUrl = ref('')
 const returnBaseUrl = ref('')
@@ -822,6 +836,7 @@ function loadProvider(provider: ProviderInstance) {
     for (const [k, v] of Object.entries(provider.config)) {
       // Skip notifyUrl/returnUrl — they are derived from callbackBaseUrl
       if (k === 'notifyUrl' || k === 'returnUrl') continue
+      if (k === 'usdtCnyRate' && provider.provider_key === 'binance_usdt') continue
       if (k === 'customMethods' && provider.provider_key === 'easypay') {
         easyPayCustomMethods.push(...parseEasyPayCustomMethods(v))
         continue

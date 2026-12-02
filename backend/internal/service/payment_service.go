@@ -71,8 +71,11 @@ func generateRandomString(n int) string {
 }
 
 type CreateOrderRequest struct {
+	BinancePayRate  string
+	binancePayQuote *BinancePaymentDetails
 	USDTProviderID  int64
 	USDTNetwork     string
+	USDTRate        string
 	usdtQuote       *USDTOrderDetails
 	CouponID        int64
 	couponQuote     *CouponQuote
@@ -194,6 +197,7 @@ type TopUsersByCurrency map[string][]TopUserStat
 // --- Service ---
 
 type PaymentService struct {
+	binanceRate              binancePayRateCache
 	providerMu               sync.Mutex
 	providersLoaded          bool
 	entClient                *dbent.Client

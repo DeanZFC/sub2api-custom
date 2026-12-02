@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,26 +16,118 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestUSDTConcurrentOrdersShareHistoryCache(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		name := "success"
+		if fail {
+			name = "upstream_failure"
+		}
+		t.Run(name, func(t *testing.T) {
+			var historyReads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/v3/time":
+					_ = json.NewEncoder(w).Encode(map[string]any{"serverTime": time.Now().UnixMilli()})
+				case "/sapi/v1/account/apiRestrictions":
+					_, _ = w.Write([]byte(`{"enableReading":true}`))
+				case "/api/v3/account":
+					_, _ = w.Write([]byte(`{"uid":123}`))
+				case "/sapi/v1/capital/deposit/hisrec":
+					historyReads.Add(1)
+					if fail {
+						w.WriteHeader(http.StatusTooManyRequests)
+						return
+					}
+					_, _ = w.Write([]byte(`[]`))
+				default:
+					t.Errorf("unexpected request: %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			start, results := make(chan struct{}), make(chan error, 20)
+			for i := range 20 {
+				b, err := NewBinanceUSDT("instance", usdtTestConfig())
+				require.NoError(t, err)
+				b.apiBase = server.URL
+				order, _ := usdtFixture()
+				if i%2 == 0 {
+					order.Network = "ETH"
+				}
+				go func() {
+					<-start
+					_, err := b.QueryPaymentOrder(context.Background(), order)
+					results <- err
+				}()
+			}
+			close(start)
+			for range 20 {
+				err := <-results
+				if fail {
+					require.Error(t, err)
+				} else {
+					require.NoError(t, err)
+				}
+			}
+			require.EqualValues(t, 1, historyReads.Load(), "orders sharing credentials reuse successful and failed history reads")
+		})
+	}
+}
+
 func usdtTestConfig() map[string]string {
-	return map[string]string{"apiKey": "test-key", "secretKey": "test-secret", "receiverId": "123", "usdtCnyRate": "6.62", "networks": "BSC,MATIC,TRX,ETH"}
+	return map[string]string{"apiKey": "test-key", "secretKey": "test-secret", "receiverId": "123", "networks": "BSC,MATIC,TRX,ETH"}
 }
 func TestUSDTProviderConfiguration(t *testing.T) {
-	for _, field := range []string{"apiKey", "secretKey", "receiverId", "usdtCnyRate", "networks"} {
+	for _, field := range []string{"apiKey", "secretKey", "receiverId"} {
 		cfg := usdtTestConfig()
 		cfg[field] = ""
 		_, err := NewBinanceUSDT("1", cfg)
 		require.Error(t, err, field)
 	}
-	for _, rate := range []string{"0", "-1", "NaN", "0.000000001", "1000001"} {
-		cfg := usdtTestConfig()
-		cfg["usdtCnyRate"] = rate
-		_, err := NewBinanceUSDT("1", cfg)
-		require.Error(t, err)
-	}
 	cfg := usdtTestConfig()
+	delete(cfg, "networks")
+	provider, err := NewBinanceUSDT("1", cfg)
+	require.NoError(t, err)
+	require.Equal(t, []string{"BSC", "MATIC", "TRX", "ETH"}, provider.networks)
+	// Legacy manual rates do not affect the wallet or prevent old-order reconciliation.
+	cfg["usdtCnyRate"] = "obsolete"
+	_, err = NewBinanceUSDT("1", cfg)
+	require.NoError(t, err)
 	cfg["networks"] = "BTC"
-	_, err := NewBinanceUSDT("1", cfg)
+	_, err = NewBinanceUSDT("1", cfg)
 	require.Error(t, err)
+}
+
+func TestUSDTMultipleNetworksFollowBinanceAvailability(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v3/time":
+			_ = json.NewEncoder(w).Encode(map[string]any{"serverTime": time.Now().UnixMilli()})
+		case "/sapi/v1/capital/config/getall":
+			_, _ = w.Write([]byte(`[{"coin":"USDT","networkList":[
+				{"coin":"USDT","network":"ETH","depositEnable":true,"depositDust":"0.01"},
+				{"coin":"USDT","network":"BSC","depositEnable":true,"depositDust":"0.1"},
+				{"coin":"USDT","network":"MATIC","depositEnable":true,"depositDust":"0.1"},
+				{"coin":"USDT","network":"TRX","depositEnable":false,"depositDust":"0.1"},
+				{"coin":"USDT","network":"SOL","depositEnable":true,"depositDust":"0.1"}
+			]}]`))
+		default:
+			t.Errorf("unexpected path: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	b, err := NewBinanceUSDT("1", usdtTestConfig())
+	require.NoError(t, err)
+	b.apiBase = server.URL
+	networks, err := b.Networks(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, []USDTNetwork{
+		{Network: "BSC", Name: "BNB Smart Chain (BEP20)", DepositDust: "0.1"},
+		{Network: "MATIC", Name: "Polygon", DepositDust: "0.1"},
+		{Network: "ETH", Name: "Ethereum (ERC20)", DepositDust: "0.01"},
+	}, networks)
 }
 func usdtInt(n int) *int { return &n }
 func usdtFixture() (payment.OrderQueryRequest, binanceDeposit) {
@@ -182,4 +275,9 @@ func TestUSDTReadOnlyAddressAndHistory(t *testing.T) {
 	got, err = b.QueryPaymentOrder(context.Background(), order)
 	require.NoError(t, err)
 	require.Equal(t, BinanceUSDTReview, got.Status)
+	// A longer configured checkout remains payable after the recent cache window.
+	order.ExpiresAt = time.Now().Add(2 * time.Hour)
+	got, err = b.QueryPaymentOrder(context.Background(), order)
+	require.NoError(t, err)
+	require.Equal(t, payment.ProviderStatusPaid, got.Status)
 }

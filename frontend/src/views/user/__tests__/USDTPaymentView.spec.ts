@@ -1,20 +1,128 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { reactive } from 'vue'
 import USDTPaymentView from '../USDTPaymentView.vue'
 const mocks = vi.hoisted(() => ({ getOrder: vi.fn(), verifyOrder: vi.fn(), cancelOrder: vi.fn(), qr: vi.fn(), copy: vi.fn() }))
 vi.mock('@/api/payment', () => ({ paymentAPI: mocks }))
 vi.mock('qrcode', () => ({ default: { toDataURL: mocks.qr } }))
-vi.mock('vue-router', () => ({ useRoute: () => ({ query: { order_id: '42' } }) }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+const query = reactive({ order_id: '42' })
+vi.mock('vue-router', () => ({ useRoute: () => ({ query }) }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string, args?: Record<string, string>) => args ? [key, ...Object.values(args)].join(' ') : key }) }))
 const makeOrder = (status = 'PENDING') => ({
   id: 42, out_trade_no: 'sub2_usdt_42', status, amount: 1.5, payment_type: 'binance_usdt', expires_at: new Date(Date.now() + 60_000).toISOString(),
   usdt: { network: 'BSC', address: '0x' + 'a'.repeat(40), exact_amount: '1.52', cny_amount: '10.00', cny_pay_amount: '10.00', rate: '6.62', review_required: false }
 })
 let wrapper: ReturnType<typeof mount> | undefined
-const open = () => { wrapper = mount(USDTPaymentView, { global: { stubs: { RouterLink: { template: '<a><slot /></a>' } } } }); return wrapper }
+const open = (orderId?: number) => {
+  wrapper = mount(USDTPaymentView, {
+    props: { orderId },
+    global: { stubs: { teleport: true, RouterLink: { template: '<a><slot /></a>' } } },
+  })
+  return wrapper
+}
 beforeEach(() => { vi.useFakeTimers(); vi.resetAllMocks(); mocks.getOrder.mockResolvedValue({ data: makeOrder() }); mocks.qr.mockResolvedValue('data:image/png;base64,dGVzdA=='); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: mocks.copy } }) })
-afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.useRealTimers() })
+afterEach(() => { wrapper?.unmount(); wrapper = undefined; query.order_id = '42'; vi.useRealTimers() })
 describe('USDT checkout', () => {
+  it('opens the given order in a modal and closes without cancelling it', async () => {
+    const order = { ...makeOrder(), id: 58 }
+    mocks.getOrder.mockResolvedValue({ data: order })
+    const view = open(order.id)
+    await flushPromises()
+    const dialog = view.get('[role="dialog"][aria-modal="true"]')
+    expect(mocks.getOrder).toHaveBeenCalledWith(58)
+    expect(dialog.get('[role="timer"]').text()).toBe('01:00')
+    expect(dialog.text()).toContain('BNB Smart Chain / BSC (BEP20)')
+    expect(dialog.text()).toContain('payment.usdt.expectedCredit 1.50')
+    expect(dialog.text()).toContain(order.out_trade_no)
+    await dialog.findAll('button').find(b => b.text() === 'payment.usdt.copyAddress')!.trigger('click')
+    expect(mocks.copy).toHaveBeenCalledWith(order.usdt.address)
+    await dialog.findAll('button').find(b => b.text() === 'common.close')!.trigger('click')
+    expect(view.emitted('close')).toEqual([[]])
+    expect(view.emitted('settled')).toBeUndefined()
+    expect(mocks.cancelOrder).not.toHaveBeenCalled()
+  })
+  it('shows and copies the reserved discounted amount, with the original account credit', async () => {
+    const order = { ...makeOrder(), usdt: { ...makeOrder().usdt, exact_amount: '1.51', base_amount: '1.52', discount_amount: '0.01' } }
+    mocks.getOrder.mockResolvedValue({ data: order })
+    const view = open(order.id)
+    await flushPromises()
+    expect(view.get('[data-testid="usdt-amount"]').text()).toBe('1.51 USDT')
+    expect(view.get('[data-testid="usdt-discount"]').text()).toContain('1.52 USDT')
+    expect(view.get('[data-testid="usdt-discount"]').text()).toContain('−0.01 USDT')
+    expect(view.text()).toContain('payment.usdt.expectedCredit 1.50')
+    expect(view.text()).toContain('1 USDT = ¥6.62')
+    expect(view.text()).toContain('¥10.00')
+    await view.findAll('button').find(b => b.text() === 'payment.usdt.copy')!.trigger('click')
+    expect(mocks.copy).toHaveBeenCalledWith('1.51')
+  })
+  it('shows the selected network and retries the same order when the initial request fails', async () => {
+    const order = makeOrder()
+    order.usdt = { ...order.usdt, network: 'TRX', address: 'T' + 'a'.repeat(33) }
+    mocks.getOrder.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ data: order })
+    const view = open(order.id)
+    await flushPromises()
+    await view.findAll('button').find(b => b.text() === 'common.retry')!.trigger('click')
+    await flushPromises()
+    expect(mocks.getOrder.mock.calls).toEqual([[42], [42]])
+    expect(view.text()).toContain('TRON (TRC20)')
+    expect(view.text()).not.toContain('BEP20')
+    expect(mocks.qr).toHaveBeenCalledWith(order.usdt.address, expect.any(Object))
+  })
+  it('keeps payment instructions hidden when an acknowledged cancellation is followed by a stale read', async () => {
+    const order = makeOrder()
+    mocks.cancelOrder.mockResolvedValue({ data: { message: 'cancelled' } })
+    const view = open(order.id)
+    await flushPromises()
+    await view.findAll('button').find(b => b.text() === 'payment.usdt.cancel')!.trigger('click')
+    await flushPromises()
+    expect(view.find('[data-testid="usdt-address"]').exists()).toBe(false)
+    expect(view.emitted('settled')).toEqual([[expect.objectContaining({ id: 42, status: 'CANCELLED' })]])
+  })
+  it('loads a changed route order and ignores the late response to the old order', async () => {
+    let resolveFirst!: (v: unknown) => void
+    const current = { ...makeOrder(), id: 55, out_trade_no: 'sub2_usdt_55' }
+    mocks.getOrder.mockReturnValueOnce(new Promise(r => { resolveFirst = r }))
+    mocks.getOrder.mockResolvedValue({ data: current })
+    const view = open()
+    query.order_id = '55'
+    await flushPromises()
+    resolveFirst({ data: makeOrder('COMPLETED') })
+    await flushPromises()
+    expect(mocks.getOrder.mock.calls).toEqual([[42], [55]])
+    expect(view.text()).toContain(current.out_trade_no)
+    expect(view.get('[data-testid="usdt-address"]').text()).toBe(current.usdt.address)
+    expect(view.emitted('settled')).toBeUndefined()
+  })
+  it.each(['review', 'paid'])('keeps the QR hidden on a stale pending refresh after %s', async (evidence) => {
+    const order = makeOrder()
+    const first = evidence === 'review'
+      ? { ...order, usdt: { ...order.usdt, review_required: true } }
+      : { ...order, status: 'PAID', paid_at: new Date().toISOString() }
+    mocks.getOrder.mockResolvedValue({ data: first })
+    mocks.verifyOrder.mockResolvedValue({ data: order })
+    const view = open(order.id)
+    await flushPromises()
+    await view.findAll('button').find(b => b.text() === 'payment.usdt.check')!.trigger('click')
+    await flushPromises()
+    expect(mocks.verifyOrder).toHaveBeenCalledWith(order.out_trade_no)
+    expect(mocks.qr).not.toHaveBeenCalled()
+    expect(view.find('[data-testid="usdt-address"]').exists()).toBe(false)
+    expect(view.text()).toContain(evidence === 'review' ? 'payment.usdt.review' : 'payment.usdt.creditPending')
+  })
+  it('can refresh a persisted expired order after manual fulfillment', async () => {
+    mocks.getOrder.mockResolvedValue({ data: makeOrder('EXPIRED') })
+    const completed = makeOrder('COMPLETED')
+    mocks.verifyOrder.mockResolvedValue({ data: completed })
+    const view = open(completed.id)
+    await flushPromises()
+    await view.findAll('button').find(b => b.text() === 'payment.usdt.check')!.trigger('click')
+    await flushPromises()
+    expect(view.text()).toContain('payment.usdt.success')
+    expect(view.emitted('settled')).toEqual([
+      [expect.objectContaining({ status: 'EXPIRED' })],
+      [expect.objectContaining({ status: 'COMPLETED' })],
+    ])
+  })
   it('renders CNY and exact USDT and encodes only the real address', async () => {
     const view = open(); await flushPromises(); expect(view.get('[data-testid="usdt-amount"]').text()).toContain('1.52'); expect(view.text()).toContain('¥10.00'); expect(view.text()).toContain('1 USDT = ¥6.62')
     expect(mocks.qr).toHaveBeenCalledWith(makeOrder().usdt.address, expect.any(Object)); expect(view.get('[data-testid="usdt-address"]').text()).toBe(makeOrder().usdt.address)
@@ -22,6 +130,7 @@ describe('USDT checkout', () => {
   })
   it('polls and stops after balance fulfillment', async () => {
     const view = open(); await flushPromises(); mocks.verifyOrder.mockResolvedValue({ data: makeOrder('COMPLETED') }); await vi.advanceTimersByTimeAsync(10_000)
+    expect(view.emitted('settled')).toEqual([[expect.objectContaining({ id: 42, status: 'COMPLETED' })]])
     expect(mocks.verifyOrder).toHaveBeenCalledWith('sub2_usdt_42'); expect(view.find('[data-testid="usdt-qr"]').exists()).toBe(false); expect(view.text()).toContain('payment.usdt.success')
     await vi.advanceTimersByTimeAsync(30_000); expect(mocks.verifyOrder).toHaveBeenCalledOnce()
   })

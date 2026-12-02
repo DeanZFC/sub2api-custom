@@ -35,6 +35,26 @@ type CheckinEligibilityCondition struct {
 	WindowDays  int     `json:"window_days,omitempty"`
 }
 
+// Rolling usage has the same targets and billing semantics as lifetime usage.
+func checkinUsageBaseKind(kind string) string {
+	switch kind {
+	case "usage_count_24h":
+		return "usage_count"
+	case "usage_amount_24h":
+		return "usage_amount"
+	case "usage_tokens_24h":
+		return "usage_tokens"
+	default:
+		return kind
+	}
+}
+
+type checkinEligibilityProgress struct {
+	lifetime       growthProgress
+	usage24h       growthProgress
+	recentRecharge map[int]decimal.Decimal
+}
+
 func validCheckinOperator(operator string) bool { return operator == "and" || operator == "or" }
 
 func validateCheckinEligibility(r *CheckinEligibilityRules) error {
@@ -47,27 +67,28 @@ func validateCheckinEligibility(r *CheckinEligibilityRules) error {
 	count := 0
 	for _, group := range r.Groups {
 		if !validCheckinOperator(group.Operator) || len(group.Conditions) == 0 {
-			return errors.New("签到条件组须选择且/或关系，每组至少一个条件；不限制参与时请删除全部条件组")
+			return errors.New("签到条件组须选择且/或关系，每组至少一个条件；不限制时请删除全部条件组")
 		}
 		count += len(group.Conditions)
 		if count > maxCheckinEligibilityConditions {
-			return errors.New("签到参与条件总计最多 32 项")
+			return errors.New("签到条件总计最多 32 项")
 		}
 		for _, condition := range group.Conditions {
 			if math.IsNaN(condition.Target) || math.IsInf(condition.Target, 0) || condition.Target <= 0 {
 				return errors.New("签到条件目标须为有效正数")
 			}
-			switch condition.Kind {
+			baseKind := checkinUsageBaseKind(condition.Kind)
+			switch baseKind {
 			case "usage_amount", "recharge_total", "recharge_recent":
 				if !validRechargeThreshold(condition.Target) {
 					return errors.New("签到金额目标须为 0.01～1000000000 USD，最多两位小数")
 				}
 			case "usage_count", "usage_tokens", "usage_amount_days", "usage_amount_streak", "recharge_days", "recharge_streak":
 				limit := float64(3650)
-				if condition.Kind == "usage_count" {
+				if baseKind == "usage_count" {
 					limit = 1000000
 				}
-				if condition.Kind == "usage_tokens" {
+				if baseKind == "usage_tokens" {
 					limit = 1e15
 				}
 				if math.Trunc(condition.Target) != condition.Target || condition.Target > limit {
@@ -97,6 +118,12 @@ func validateCheckinEligibility(r *CheckinEligibilityRules) error {
 
 func checkinConditionLabel(c CheckinEligibilityCondition) string {
 	switch c.Kind {
+	case "usage_count_24h":
+		return "最近 24 小时成功 API 调用"
+	case "usage_amount_24h":
+		return "最近 24 小时消费金额"
+	case "usage_tokens_24h":
+		return "最近 24 小时消耗 Token"
 	case "usage_amount":
 		return "累计消费金额"
 	case "usage_tokens":
@@ -122,20 +149,25 @@ func checkinConditionLabel(c CheckinEligibilityCondition) string {
 
 func (c CheckinEligibilityCondition) describe() string {
 	label := checkinConditionLabel(c)
+	baseKind := checkinUsageBaseKind(c.Kind)
+	suffix := ""
+	if baseKind != c.Kind {
+		suffix = "（从检查时刻向前滚动 24 小时）"
+	}
 	if isGrowthAmountDayKind(c.Kind) {
 		return fmt.Sprintf("%s满 %.0f 天（每日满 %s）", label, c.Target, money(c.DailyAmount))
 	}
-	if c.Kind == "usage_amount" || c.Kind == "recharge_total" || c.Kind == "recharge_recent" {
-		return label + "满 " + money(c.Target)
+	if baseKind == "usage_amount" || c.Kind == "recharge_total" || c.Kind == "recharge_recent" {
+		return label + "满 " + money(c.Target) + suffix
 	}
-	if c.Kind == "usage_count" {
-		return fmt.Sprintf("%s满 %.0f 次（%s）", label, c.Target, qualifyingUsageDescription)
+	if baseKind == "usage_count" {
+		return fmt.Sprintf("%s满 %.0f 次（%s）", label, c.Target, qualifyingUsageDescription) + suffix
 	}
 	unit := " 次"
-	if c.Kind == "usage_tokens" {
+	if baseKind == "usage_tokens" {
 		unit = ""
 	}
-	return fmt.Sprintf("%s满 %.0f%s", label, c.Target, unit)
+	return fmt.Sprintf("%s满 %.0f%s", label, c.Target, unit) + suffix
 }
 
 func checkinJoin(operator string) string {
@@ -149,11 +181,15 @@ func (c CheckinConfig) describe() string {
 	if c.Eligibility == nil {
 		return c.RechargeRequirement.describe()
 	}
-	if len(c.Eligibility.Groups) == 0 {
-		return "无参与门槛"
+	return c.Eligibility.describe("无参与门槛")
+}
+
+func (r *CheckinEligibilityRules) describe(unrestricted string) string {
+	if r == nil || len(r.Groups) == 0 {
+		return unrestricted
 	}
-	groups := make([]string, 0, len(c.Eligibility.Groups))
-	for _, group := range c.Eligibility.Groups {
+	groups := make([]string, 0, len(r.Groups))
+	for _, group := range r.Groups {
 		conditions := make([]string, 0, len(group.Conditions))
 		for _, condition := range group.Conditions {
 			conditions = append(conditions, condition.describe())
@@ -164,13 +200,17 @@ func (c CheckinConfig) describe() string {
 		}
 		groups = append(groups, text)
 	}
-	return strings.Join(groups, checkinJoin(c.Eligibility.Operator))
+	return strings.Join(groups, checkinJoin(r.Operator))
 }
 
-func checkinConditionValue(c CheckinEligibilityCondition, p growthProgress, recent map[int]decimal.Decimal) decimal.Decimal {
+func checkinConditionValue(c CheckinEligibilityCondition, progress checkinEligibilityProgress) decimal.Decimal {
 	if c.Kind == "recharge_recent" {
-		return recent[c.WindowDays]
+		return progress.recentRecharge[c.WindowDays]
 	}
+	if baseKind := checkinUsageBaseKind(c.Kind); baseKind != c.Kind {
+		return progress.usage24h.value(baseKind)
+	}
+	p := progress.lifetime
 	if !isGrowthAmountDayKind(c.Kind) {
 		return p.value(c.Kind)
 	}
@@ -184,7 +224,7 @@ func checkinConditionValue(c CheckinEligibilityCondition, p growthProgress, rece
 	return decimal.NewFromInt(int64(count))
 }
 
-func (r CheckinEligibilityRules) evaluate(p growthProgress, recent map[int]decimal.Decimal) (bool, []string) {
+func (r CheckinEligibilityRules) evaluate(p checkinEligibilityProgress) (bool, []string) {
 	if len(r.Groups) == 0 {
 		return true, nil
 	}
@@ -193,7 +233,7 @@ func (r CheckinEligibilityRules) evaluate(p growthProgress, recent map[int]decim
 	for i, group := range r.Groups {
 		groupOK := group.Operator == "and"
 		for _, condition := range group.Conditions {
-			current := checkinConditionValue(condition, p, recent)
+			current := checkinConditionValue(condition, p)
 			ok := current.GreaterThanOrEqual(decimal.NewFromFloat(condition.Target))
 			status := "未达标"
 			if ok {
@@ -231,13 +271,47 @@ func (c CheckinConfig) checkEligibility(ctx context.Context, db queryRower, uid 
 		}
 		return false, c.failure("签到", state), nil
 	}
-	if err := validateCheckinEligibility(c.Eligibility); err != nil {
-		return false, "", err
+	eligible, details, err := c.Eligibility.check(ctx, db, uid, at, lockSources)
+	if err != nil || eligible {
+		return eligible, "", err
+	}
+	return false, "签到暂不满足：\n" + c.describe() + "\n\n" + strings.Join(details, "\n"), nil
+}
+
+// Counting uses the same metrics and AND/OR semantics as participation, but an
+// absent rule has no legacy recharge fallback. Its result is saved at check-in.
+func (c CheckinConfig) checkCountingEligibility(ctx context.Context, db queryRower, uid int64, at time.Time, lockSources bool) (bool, string, error) {
+	eligible, details, err := c.CountingEligibility.check(ctx, db, uid, at, lockSources)
+	if err != nil || eligible {
+		return eligible, "", err
+	}
+	return false, "签到天数计入条件未满足：\n" + strings.Join(details, "\n"), nil
+}
+
+func (c CheckinConfig) countingDescription() string {
+	text := "天数计入条件：" + c.CountingEligibility.describe("无限制，成功签到即计入累计和连续签到天数")
+	if c.CountingEligibility != nil && len(c.CountingEligibility.Groups) > 0 {
+		text += "\n签到成功时满足条件才计入累计和连续签到天数；未达标仍发放普通签到奖励，但当天不计入且中断连签，当天不再补计。"
+	}
+	return text + "\n条件变更仅影响之后的签到，历史计入结果保留。"
+}
+
+func (r *CheckinEligibilityRules) check(ctx context.Context, db queryRower, uid int64, at time.Time, lockSources bool) (bool, []string, error) {
+	if err := validateCheckinEligibility(r); err != nil {
+		return false, nil, err
+	}
+	if r == nil || len(r.Groups) == 0 {
+		return true, nil, nil
 	}
 	tasks := []GrowthTask{}
 	recent := map[int]decimal.Decimal{}
-	for _, group := range c.Eligibility.Groups {
+	needsUsage24h := false
+	for _, group := range r.Groups {
 		for _, condition := range group.Conditions {
+			if checkinUsageBaseKind(condition.Kind) != condition.Kind {
+				needsUsage24h = true
+				continue
+			}
 			if condition.Kind == "recharge_recent" {
 				if _, found := recent[condition.WindowDays]; found {
 					continue
@@ -245,7 +319,7 @@ func (c CheckinConfig) checkEligibility(ctx context.Context, db queryRower, uid 
 				cutoff := at.Add(-time.Duration(condition.WindowDays) * 24 * time.Hour)
 				amount, err := rechargeSum(ctx, db, uid, &cutoff, lockSources)
 				if err != nil {
-					return false, "", err
+					return false, nil, err
 				}
 				recent[condition.WindowDays] = amount
 			} else {
@@ -255,11 +329,20 @@ func (c CheckinConfig) checkEligibility(ctx context.Context, db queryRower, uid 
 	}
 	progress, err := loadGrowthProgress(ctx, db, uid, tasks, at, lockSources)
 	if err != nil {
-		return false, "", err
+		return false, nil, err
 	}
-	eligible, details := c.Eligibility.evaluate(progress["once"], recent)
-	if eligible {
-		return true, "", nil
+	p := checkinEligibilityProgress{lifetime: progress["once"], recentRecharge: recent}
+	if needsUsage24h {
+		// Load all three metrics in one bounded scan, independent of lifetime
+		// thresholds. Include both endpoints and exclude future/other-user rows.
+		err := db.QueryRowContext(ctx, `SELECT `+qualifyingUsageCountSQL+`,
+ COALESCE(SUM(COALESCE(input_tokens,0)::numeric+COALESCE(output_tokens,0)::numeric+COALESCE(cache_creation_tokens,0)::numeric+COALESCE(cache_read_tokens,0)::numeric),0),
+ COALESCE(SUM(actual_cost),0)
+ FROM usage_logs WHERE user_id=$1 AND created_at >= $2 AND created_at <= $3`, uid, at.Add(-24*time.Hour), at).Scan(&p.usage24h.usage, &p.usage24h.tokens, &p.usage24h.spent)
+		if err != nil {
+			return false, nil, err
+		}
 	}
-	return false, "签到暂不满足：\n" + c.describe() + "\n\n" + strings.Join(details, "\n"), nil
+	eligible, details := r.evaluate(p)
+	return eligible, details, nil
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strconv"
 	"testing"
+	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
@@ -112,4 +113,45 @@ func TestUSDTCheckPaidRequiresCommittedReceipt(t *testing.T) {
 	require.NotNil(t, reloaded.PaidAt)
 	require.Equal(t, OrderStatusFailed, reloaded.Status)
 	require.Zero(t, client.User.GetX(ctx, o.UserID).Balance)
+}
+
+func TestUSDTCancelledOrderNeverClaimsReceipt(t *testing.T) {
+	for _, cancelDuringQuery := range []bool{false, true} {
+		name := "already_cancelled"
+		if cancelDuringQuery {
+			name = "cancelled_during_query"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			client, db, o := USDTLedgerTestOrder(t)
+			s := &PaymentService{entClient: client, loadBalancer: payment.NewDefaultLoadBalancer(client, nil)}
+			metadata := usdtExpiryReceipt(o)
+			require.True(t, o.ExpiresAt.After(time.Now()))
+			if !cancelDuringQuery {
+				client.PaymentOrder.UpdateOneID(o.ID).SetStatus(OrderStatusCancelled).ExecX(ctx)
+				err := s.confirmPayment(ctx, o.ID, "cancelled-tx", o.PayAmount, payment.TypeBinanceUSDT, metadata)
+				require.Equal(t, "USDT_ORDER_CANCELLED", infraerrors.Reason(err))
+			}
+			stub := &usdtCancelQueryStub{paymentOrderLifecycleQueryProvider: paymentOrderLifecycleQueryProvider{key: payment.TypeBinanceUSDT}}
+			stub.query = func(payment.OrderQueryRequest) (*payment.QueryOrderResponse, error) {
+				if cancelDuringQuery {
+					client.PaymentOrder.UpdateOneID(o.ID).SetStatus(OrderStatusCancelled).ExecX(ctx)
+				}
+				return &payment.QueryOrderResponse{Status: payment.ProviderStatusPaid, TradeNo: "cancelled-tx", Amount: o.PayAmount, Metadata: metadata}, nil
+			}
+			t.Cleanup(replacePaymentProviderFactoryForTest(t, stub))
+			for range 2 {
+				current, err := s.VerifyOrderByOutTradeNo(ctx, o.OutTradeNo, o.UserID)
+				require.NoError(t, err)
+				require.Equal(t, OrderStatusCancelled, current.Status)
+				require.Nil(t, current.PaidAt)
+				require.Empty(t, current.PaymentTradeNo)
+				require.Error(t, s.RetryFulfillment(ctx, o.ID))
+			}
+			var receipts int
+			require.NoError(t, db.QueryRow(`SELECT count(*) FROM binance_usdt_receipts WHERE order_id=$1`, o.ID).Scan(&receipts))
+			require.Zero(t, receipts)
+			require.Zero(t, client.User.GetX(ctx, o.UserID).Balance)
+		})
+	}
 }

@@ -20,6 +20,19 @@ describe('check-in draft revision protection', () => {
     await saveCheckinSettings(config)
     expect(api.saveCheckin.mock.lastCall![0]).toEqual(expect.objectContaining({ coupon_template_id: 12, coupon_quantity: 3 }))
   })
+  it('clones counting rules and preserves saved conditions when an unrelated growth draft is saved', async () => {
+    const counting_eligibility = { operator: 'and', groups: [{ operator: 'or', conditions: [{ kind: 'usage_count', target: 10 }] }] }
+    api.checkinConfig.mockResolvedValue({ ...draft(), counting_eligibility })
+    const config = await loadCheckinConfig()
+    config.counting_eligibility!.groups[0]!.conditions[0]!.target = 20
+    await saveGrowthSettings(config)
+    expect(api.saveCheckin.mock.lastCall![0].counting_eligibility).toEqual(counting_eligibility)
+    await saveCheckinSettings(config)
+    expect(api.saveCheckin.mock.lastCall![0].counting_eligibility.groups[0].conditions[0].target).toBe(20)
+    config.counting_eligibility!.groups = []
+    await saveCheckinSettings(config)
+    expect(api.saveCheckin.mock.lastCall![0].counting_eligibility.groups).toEqual([])
+  })
   it('keeps the original section revision while refreshing unrelated fields', async () => {
     await saveCheckinSettings({ ...draft(), _version: 'old-whole-config', _sections: { checkin: 'old-checkin' } })
     expect(api.saveCheckin).toHaveBeenCalledWith(expect.objectContaining({ _version: 'old-checkin', _section: 'checkin' }))
@@ -27,6 +40,7 @@ describe('check-in draft revision protection', () => {
   it('defaults older configurations and saves edited probabilities with the draft revision', async () => {
     const config = await loadCheckinConfig()
     expect(config.milestones).toEqual([])
+    expect(config.counting_eligibility).toEqual({ operator: 'or', groups: [] })
     expect(config.reward_distribution).toEqual({ bands: [{ end_bps: 5000, probability_bps: 7000 }, { end_bps: 7500, probability_bps: 2000 }, { end_bps: 10000, probability_bps: 1000 }] })
     config.reward_distribution = { bands: [{ end_bps: 1200, probability_bps: 1234 }, { end_bps: 6789, probability_bps: 4321 }, { end_bps: 10000, probability_bps: 4445 }] }
     await saveCheckinSettings(config)

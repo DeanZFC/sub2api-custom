@@ -33,6 +33,9 @@
         </template>
         <!-- Tab content (select phase) -->
         <template v-else>
+          <button v-if="isUSDTMethod(paymentState.paymentType) && !usdtDialog" type="button" class="btn btn-secondary" @click="usdtDialog = paymentState">
+            {{ t('payment.usdt.openOrder') }} #{{ paymentState.orderId }}
+          </button>
           <!-- Neither top-up nor subscriptions available (balance recharge disabled via API while subscriptions are off) -->
           <div v-if="tabs.length === 0" class="card py-16 text-center">
             <p class="text-gray-500 dark:text-gray-400">{{ t('payment.billingUnavailable') }}</p>
@@ -65,12 +68,12 @@
                 :bonus-tiers="rechargeBonusTiers"
                 :bonus-mode="rechargeBonusMode"
                 :multiplier="balanceRechargeMultiplier"
-                :currency="selectedCurrency"
+                :currency="rechargeCurrency"
+                :denomination-symbol="isOnchainUSDT ? '¥' : undefined"
               />
               <p v-if="amountError" class="mt-2 text-xs text-amber-600 dark:text-amber-300">{{ amountError }}</p>
             </div>
             <div v-if="enabledMethods.length >= 1" class="card p-6">
-              <p v-if="selectedCurrency === 'USDT'" class="mb-3 text-sm text-amber-700 dark:text-amber-300">{{ t('payment.binancePay.quoteNotice') }}</p>
               <PaymentMethodSelector
                 :methods="methodOptions"
                 :selected="selectedMethod"
@@ -82,13 +85,20 @@
               <select id="usdt-network" v-model="selectedUSDTChannel" class="input" :disabled="submitting">
                 <option v-for="option in usdtOptions" :key="`${option.provider_id}:${option.network}`" :value="`${option.provider_id}:${option.network}`">{{ option.name }} · {{ option.provider_name }}</option>
               </select>
-              <p v-if="usdtOption" class="text-sm text-gray-500 dark:text-gray-400">{{ t('payment.usdt.ratePreview', { rate: usdtOption.rate }) }}</p>
-              <p v-if="usdtPreview" class="text-2xl font-semibold" data-testid="usdt-preview">{{ usdtPreview }} USDT</p>
               <p class="text-sm text-amber-700 dark:text-amber-300">{{ t('payment.usdt.quoteNotice') }}</p>
               <p v-if="usdtPreview && !usdtAboveMinimum" role="alert" class="text-sm text-red-600 dark:text-red-400">{{ t('payment.usdt.minimum', { amount: usdtOption?.deposit_dust }) }}</p>
             </div>
             <RechargeCouponPicker v-if="selectedCurrency !== 'USDT' && !isOnchainUSDT" :amount="validAmount" :method="selectedMethod" :currency="selectedCurrency" :disabled="submitting" :initial-id="Number(route.query.coupon) || undefined" @change="onCouponChange" />
-            <div v-if="validAmount > 0 && (!selectedCouponId || couponQuote)" class="card p-6">
+            <div v-if="isOnchainUSDT && validAmount > 0" class="card p-6" aria-live="polite" data-testid="usdt-quote">
+              <p v-if="usdtRate && usdtPreview" class="text-sm text-gray-500 dark:text-gray-400">{{ t('payment.usdt.allocateOnConfirm') }}</p>
+              <p v-else-if="usdtRateLoading" class="text-sm text-gray-500 dark:text-gray-400">{{ t('payment.usdt.rateLoading') }}</p>
+              <p v-else-if="usdtRate" class="text-sm text-amber-700 dark:text-amber-300">{{ t('payment.amountNoMethod') }}</p>
+              <div v-else class="flex items-center justify-between gap-4 text-sm">
+                <span>{{ t('payment.usdt.rateUnavailable') }}</span>
+                <button type="button" class="btn btn-secondary btn-sm" @click="refreshUSDTRate">{{ t('common.retry') }}</button>
+              </div>
+            </div>
+            <div v-else-if="validAmount > 0 && (!selectedCouponId || couponQuote)" class="card p-6">
               <div class="space-y-2 text-sm">
                 <div class="flex justify-between">
                   <span class="text-gray-500 dark:text-gray-400">{{ t('payment.paymentAmount') }}</span>
@@ -126,7 +136,7 @@
                 <span class="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent"></span>
                 {{ t('common.processing') }}
               </span>
-              <span v-else>{{ t('payment.createOrder') }} {{ formatSelectedPaymentAmount(totalAmount) }}</span>
+              <span v-else>{{ t('payment.createOrder') }} {{ rechargeButtonAmount }}</span>
             </button>
             </template>
           </template>
@@ -264,6 +274,13 @@
         </div>
       </template>
     </div>
+    <USDTPaymentDialog
+      v-if="usdtDialog && isUSDTMethod(usdtDialog.paymentType)"
+      :order-id="usdtDialog.orderId"
+      :payment-type="usdtDialog.paymentType"
+      @close="usdtDialog = null"
+      @settled="onUSDTOrderSettled"
+    />
     <!-- Renewal Plan Selection Modal -->
     <Teleport to="body">
       <Transition name="modal">
@@ -293,7 +310,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import RechargeCouponPicker from '@/components/payment/RechargeCouponPicker.vue'
 import type { CouponQuote } from '@/api/coupons'
 import { useI18n } from 'vue-i18n'
@@ -310,7 +327,7 @@ import { paymentAPI } from '@/api/payment'
 import { extractApiErrorMessage, extractI18nErrorMessage } from '@/utils/apiError'
 import { isMobileDevice } from '@/utils/device'
 import { hasPeakRate, formatPeakRateWindow, serverTimezoneLabel, type PeakRateFields } from '@/utils/peak-rate'
-import type { SubscriptionPlan, CheckoutInfoResponse, CreateOrderResult, OrderType } from '@/types/payment'
+import type { USDTRate, SubscriptionPlan, CheckoutInfoResponse, CreateOrderResult, OrderType, PaymentOrder } from '@/types/payment'
 import { formatBalanceRechargeMultiplier, formatRechargeBonusNumber, normalizeRechargeBonusMode, normalizeRechargeBonusTiers, quoteRechargeBonus } from '@/utils/rechargeBonus'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import AmountInput from '@/components/payment/AmountInput.vue'
@@ -320,6 +337,7 @@ import {
   PAYMENT_RECOVERY_STORAGE_KEY,
   buildCreateOrderPayload,
   clearPaymentRecoverySnapshot,
+  clearRecoveryForOrder,
   decidePaymentLaunch,
   getVisibleMethods,
   normalizeVisibleMethod,
@@ -330,8 +348,9 @@ import {
 import { platformAccentBarClass, platformBadgeLightClass, platformBadgeClass, platformTextClass, platformLabel } from '@/utils/platformColors'
 import SubscriptionPlanCard from '@/components/payment/SubscriptionPlanCard.vue'
 import PaymentStatusPanel from '@/components/payment/PaymentStatusPanel.vue'
+import USDTPaymentDialog from '@/components/payment/USDTPaymentDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
-import { quoteUSDT } from '@/components/payment/usdt'
+import { isUSDTMethod, quoteUSDT } from '@/components/payment/usdt'
 import { DEFAULT_PAYMENT_CURRENCY, formatPaymentAmount, normalizePaymentCurrency } from '@/components/payment/currency'
 import { planValiditySuffix as validitySuffixOf } from '@/components/payment/validity'
 import type { PaymentMethodOption } from '@/components/payment/PaymentMethodSelector.vue'
@@ -376,6 +395,41 @@ const selectedPlan = ref<SubscriptionPlan | null>(null)
 const previewImage = ref('')
 
 const paymentPhase = ref<'select' | 'paying'>('select')
+const usdtRate = ref<USDTRate | null>(null)
+const usdtRateLoading = ref(false)
+let rateRequest = 0
+let rateRefreshTimer: ReturnType<typeof setTimeout> | undefined
+
+function clearUSDTRate() {
+  rateRequest++
+  clearTimeout(rateRefreshTimer)
+  usdtRate.value = null
+  usdtRateLoading.value = false
+}
+
+async function refreshUSDTRate() {
+  clearUSDTRate()
+  const request = rateRequest
+  usdtRateLoading.value = true
+  try {
+    const { data } = await paymentAPI.getUSDTRate()
+    if (request !== rateRequest) return
+    const remaining = Date.parse(data.expires_at) - Date.now()
+    if (!Number.isFinite(remaining) || remaining <= 0 || !quoteUSDT(1, data.rate)) return
+    usdtRate.value = data
+    rateRefreshTimer = setTimeout(refreshUSDTRate, remaining)
+  } catch {
+    // Keep other payment methods available and let the user retry this quote.
+  } finally {
+    if (request === rateRequest) usdtRateLoading.value = false
+  }
+}
+
+watch(() => isOnchainUSDT.value && paymentPhase.value === 'select', active => {
+  if (active) void refreshUSDTRate()
+  else clearUSDTRate()
+})
+onBeforeUnmount(clearUSDTRate)
 
 interface CreateOrderOptions {
   openid?: string
@@ -452,6 +506,26 @@ async function invokeWechatJsapiPayment(payload: Record<string, unknown>): Promi
 }
 
 const paymentState = ref<PaymentRecoverySnapshot>(emptyPaymentState())
+const usdtDialog = ref<PaymentRecoverySnapshot | null>(null)
+
+function showPayment(state: PaymentRecoverySnapshot) {
+  paymentState.value = state
+  if (isUSDTMethod(state.paymentType)) {
+    usdtDialog.value = state
+  } else {
+    paymentPhase.value = 'paying'
+  }
+}
+
+function onUSDTOrderSettled(order: PaymentOrder) {
+  if (usdtDialog.value?.orderId !== order.id) return
+  clearRecoveryForOrder(window.localStorage, order.id)
+  paymentState.value = emptyPaymentState()
+  if (order.status === 'COMPLETED') {
+    authStore.refreshUser().catch(() => {})
+    if (order.order_type === 'subscription') subscriptionStore.fetchActiveSubscriptions(true).catch(() => {})
+  }
+}
 
 function persistRecoverySnapshot(snapshot: PaymentRecoverySnapshot) {
   if (typeof window === 'undefined' || !snapshot.orderId) return
@@ -584,11 +658,12 @@ watch(tabs, (available) => {
   if (leavingSubscription) selectedPlan.value = null
 })
 
-const visibleMethods = computed(() => getVisibleMethods(checkout.value.methods))
+const visibleMethods = computed(() => getVisibleMethods(Object.fromEntries(
+  Object.entries(checkout.value.methods).filter(([type]) => type !== 'binance_pay'),
+)))
 const enabledMethods = computed(() => Object.keys(visibleMethods.value))
 const validAmount = computed(() => amount.value ?? 0)
 const balanceRechargeMultiplier = computed(() => {
-  if (selectedCurrency.value === 'USDT') return 1
   const multiplier = checkout.value.balance_recharge_multiplier
   return Number.isFinite(multiplier) && multiplier > 0 ? multiplier : 1
 })
@@ -617,18 +692,20 @@ function amountFitsMethod(amt: number, methodType: string): boolean {
   return true
 }
 
-// Visible methods decide the amount range shown to users.
+// All available recharge channel limits, including on-chain USDT, use CNY.
+const inputCurrencyLimits = computed(() => Object.values(visibleMethods.value))
 const globalMinAmount = computed(() => {
-  const limits = Object.values(visibleMethods.value)
-  if (limits.length === 0) return 0
-  if (limits.some(limit => limit.single_min <= 0)) return 0
-  return Math.min(...limits.map(limit => limit.single_min))
+  const limits = inputCurrencyLimits.value
+  const configured = checkout.value.min_amount ?? 0
+  if (limits.length === 0 || limits.some(limit => limit.single_min <= 0)) return configured
+  return Math.max(configured, Math.min(...limits.map(limit => limit.single_min)))
 })
 const globalMaxAmount = computed(() => {
-  const limits = Object.values(visibleMethods.value)
-  if (limits.length === 0) return 0
-  if (limits.some(limit => limit.single_max <= 0)) return 0
-  return Math.max(...limits.map(limit => limit.single_max))
+  const limits = inputCurrencyLimits.value
+  const configured = checkout.value.max_amount ?? 0
+  if (limits.length === 0 || limits.some(limit => limit.single_max <= 0)) return configured
+  const channelMax = Math.max(...limits.map(limit => limit.single_max))
+  return configured > 0 ? Math.min(configured, channelMax) : channelMax
 })
 
 // Selected method's limits (for validation and error messages)
@@ -641,11 +718,12 @@ watch(usdtOptions, options => {
     selectedUSDTChannel.value = first ? `${first.provider_id}:${first.network}` : ''
   }
 }, { immediate: true })
-const usdtPreview = computed(() => usdtOption.value ? quoteUSDT(totalAmount.value, usdtOption.value.rate) : null)
+const usdtPreview = computed(() => usdtOption.value && usdtRate.value ? quoteUSDT(totalAmount.value, usdtRate.value.rate) : null)
 const usdtAboveMinimum = computed(() => usdtPreview.value !== null && Number(usdtPreview.value) > Number(usdtOption.value?.deposit_dust ?? Infinity))
 watch(isOnchainUSDT, () => { selectedCouponId.value = 0; couponQuote.value = null; couponPending.value = false })
 watch(activeTab, tab => { if (tab === 'subscription' && isOnchainUSDT.value) selectedMethod.value = enabledMethods.value.find(m => m !== 'binance_usdt') ?? '' })
 const selectedCurrency = computed(() => normalizePaymentCurrency(selectedLimit.value?.currency))
+const rechargeCurrency = computed(() => isOnchainUSDT.value ? 'CNY' : selectedCurrency.value)
 const localeCode = computed(() => {
   const raw = i18n.locale as unknown
   if (typeof raw === 'string') return raw
@@ -721,27 +799,43 @@ const methodOptions = computed<PaymentMethodOption[]>(() =>
 )
 
 const feeRate = computed(() => couponQuote.value?.fee_rate ?? checkout.value?.recharge_fee_rate ?? 0)
-const feeAmount = computed(() => couponQuote.value
- ? roundPaymentAmount(couponQuote.value.pay_amount - couponQuote.value.pay_base, selectedCurrency.value)
- : feeRate.value > 0 && payBaseAmount.value > 0
-    ? Math.ceil(((payBaseAmount.value * feeRate.value) / 100) * 100) / 100
-    : 0
-)
+const feeAmount = computed(() => {
+  if (couponQuote.value) return roundPaymentAmount(couponQuote.value.pay_amount - couponQuote.value.pay_base, selectedCurrency.value)
+  if (feeRate.value <= 0 || payBaseAmount.value <= 0) return 0
+  if (isOnchainUSDT.value) {
+    const cnyCents = Math.round(payBaseAmount.value * 100)
+    const basisPoints = Math.round(feeRate.value * 100)
+    return Math.ceil(cnyCents * basisPoints / 10_000) / 100
+  }
+  return Math.ceil(((payBaseAmount.value * feeRate.value) / 100) * 100) / 100
+})
 const totalAmount = computed(() => couponQuote.value?.pay_amount ?? (
   feeRate.value > 0 && payBaseAmount.value > 0
     ? Math.round((payBaseAmount.value + feeAmount.value) * 100) / 100
     : payBaseAmount.value
 ))
+const rechargeButtonAmount = computed(() => {
+  if (isOnchainUSDT.value) return ''
+  return formatSelectedPaymentAmount(totalAmount.value)
+})
 const showActualPay = computed(() => feeRate.value > 0 || discountAmount.value > 0)
 
+const rechargeRangeError = computed(() => {
+  const min = checkout.value.min_amount ?? 0
+  const max = checkout.value.max_amount ?? 0
+  if (min > 0 && validAmount.value < min) return t('payment.amountTooLow', { min: formatPaymentAmount(min, rechargeCurrency.value, localeCode.value) })
+  if (max > 0 && validAmount.value > max) return t('payment.amountTooHigh', { max: formatPaymentAmount(max, rechargeCurrency.value, localeCode.value) })
+  return ''
+})
 const amountError = computed(() => {
   if (validAmount.value <= 0) return ''
+  if (rechargeRangeError.value) return rechargeRangeError.value
+  const ml = selectedLimit.value
   // No method can handle this amount
   if (!enabledMethods.value.some((m) => amountFitsMethod(payBaseAmount.value, m))) {
     return t('payment.amountNoMethod')
   }
   // Selected method can't handle this amount (but others can)
-  const ml = selectedLimit.value
   if (ml) {
     if (ml.single_min > 0 && payBaseAmount.value < ml.single_min) return t('payment.amountTooLow', { min: formatSelectedPaymentAmount(ml.single_min) })
     if (ml.single_max > 0 && payBaseAmount.value > ml.single_max) return t('payment.amountTooHigh', { max: formatSelectedPaymentAmount(ml.single_max) })
@@ -753,6 +847,7 @@ const canSubmit = computed(() =>
   (!selectedCouponId.value || (!couponPending.value && couponQuote.value !== null))
     && (!isOnchainUSDT.value || usdtAboveMinimum.value)
     && validAmount.value > 0
+    && !rechargeRangeError.value
     && amountFitsMethod(payBaseAmount.value, selectedMethod.value)
     && selectedLimit.value?.available !== false
 )
@@ -861,12 +956,16 @@ function closeRenewalModal() {
 }
 
 async function handleSubmitRecharge() {
-  if (!canSubmit.value || submitting.value) return
+  if (!canSubmit.value || submitting.value || usdtDialog.value) return
+  if (isOnchainUSDT.value && usdtRate.value && Date.parse(usdtRate.value.expires_at) <= Date.now()) {
+    await refreshUSDTRate()
+    return
+  }
   await createOrder(validAmount.value, 'balance')
 }
 
 async function confirmSubscribe() {
-  if (!selectedPlan.value || submitting.value) return
+  if (!selectedPlan.value || submitting.value || usdtDialog.value) return
   await createOrder(selectedPlan.value.price, 'subscription', selectedPlan.value.id)
 }
 
@@ -887,7 +986,11 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
       forceQRCode: !!(checkout.value.alipay_force_qrcode && normalizeVisibleMethod(requestType) === 'alipay'),
       mobilePrecreateDeepLink: checkout.value.alipay_mobile_precreate_deep_link === true,
     })
-    if (requestType === 'binance_usdt' && usdtOption.value) { payload.usdt_provider_id = usdtOption.value.provider_id; payload.usdt_network = usdtOption.value.network }
+    if (requestType === 'binance_usdt' && usdtOption.value && usdtRate.value) {
+      payload.usdt_provider_id = usdtOption.value.provider_id
+      payload.usdt_network = usdtOption.value.network
+      payload.usdt_rate = usdtRate.value.rate
+    }
     if (orderType === 'balance' && selectedCouponId.value) payload.coupon_id = selectedCouponId.value
     if (options.openid) {
       payload.openid = options.openid
@@ -897,11 +1000,6 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
     }
 
     const result = await paymentStore.createOrder(payload) as CreateOrderResult & { resume_token?: string }
-    if (requestType === 'binance_usdt') {
-      if (result.reused_order) appStore.showInfo(t('payment.usdt.resumedOrder'))
-      await router.push({ path: '/payment/usdt', query: { order_id: String(result.order_id) } })
-      return
-    }
     const openWindow = (url: string) => {
       const win = window.open(url, 'paymentPopup', getPaymentPopupFeatures())
       if (!win || win.closed) {
@@ -961,10 +1059,13 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
       return
     }
 
-    paymentState.value = decision.paymentState
-    paymentPhase.value = 'paying'
+    showPayment(decision.paymentState)
     persistRecoverySnapshot(decision.recovery)
 
+    if (decision.kind === 'usdt_dialog') {
+      if (result.reused_order) appStore.showInfo(t('payment.usdt.resumedOrder'))
+      return
+    }
     if (decision.kind === 'stripe_popup') {
       openWindow(decision.paymentState.payUrl)
       return
@@ -1028,7 +1129,11 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
     }
   } catch (err: unknown) {
     const apiErr = err as Record<string, unknown>
-    if (['USDT_AMOUNT_OCCUPIED', 'USDT_NETWORK_UNAVAILABLE', 'USDT_NETWORK_REQUIRED'].includes(typeof apiErr.reason === 'string' ? apiErr.reason : '')) {
+    if (requestType === 'binance_usdt' && ['USDT_RATE_CHANGED', 'USDT_RATE_UNAVAILABLE', 'USDT_RATE_ABNORMAL'].includes(String(apiErr.reason))) {
+      errorMessage.value = t(apiErr.reason === 'USDT_RATE_CHANGED' ? 'payment.usdt.rateChanged' : apiErr.reason === 'USDT_RATE_ABNORMAL' ? 'payment.errors.USDT_RATE_ABNORMAL' : 'payment.usdt.rateUnavailable')
+      errorHintMessage.value = ''
+      if (isOnchainUSDT.value) void refreshUSDTRate()
+    } else if (['USDT_AMOUNT_OCCUPIED', 'USDT_NETWORK_UNAVAILABLE', 'USDT_NETWORK_REQUIRED'].includes(typeof apiErr.reason === 'string' ? apiErr.reason : '')) {
       errorMessage.value = t(`payment.usdt.errors.${apiErr.reason}`)
       errorHintMessage.value = ''
     } else if (apiErr.reason === 'TOO_MANY_PENDING') {
@@ -1237,11 +1342,10 @@ onMounted(async () => {
         { resumeToken: routeResumeToken },
       )
       if (restored) {
-        paymentState.value = restored
-        paymentPhase.value = 'paying'
+        showPayment(restored)
         const restoredMethod = normalizeVisibleMethod(restored.paymentType)
           || (visibleMethods.value[restored.paymentType] ? restored.paymentType : '')
-        if (restoredMethod) {
+        if (restoredMethod && visibleMethods.value[restoredMethod]) {
           selectedMethod.value = restoredMethod
         }
       } else {

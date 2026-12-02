@@ -274,7 +274,7 @@ func siteCheckinRules(c CheckinConfig) string {
 	if c.CouponQuantity > 0 {
 		amount += fmt.Sprintf(" + 充值优惠券 × %d", c.CouponQuantity)
 	}
-	text := "📅 **签到规则**\n每日签到一次（北京时间）\n奖励：" + amount + "\n参与条件：" + c.describe() + "\n参与：签到"
+	text := "📅 **签到规则**\n每日签到一次（北京时间）\n奖励：" + amount + "\n参与条件：" + c.describe() + "\n" + c.countingDescription() + "\n参与：签到"
 	if reward := c.streakReward(); reward.enabled() {
 		text += fmt.Sprintf("\n连续签到每 %d 天奖励：%s", c.streakDays(), reward.description())
 		text += siteRuleClaimInstructions(reward)

@@ -3,6 +3,18 @@
  * Used by AdminOrderDetail, AdminOrderTable, AdminRefundDialog, AdminOrdersView, etc.
  */
 
+import type { PaymentOrder } from '@/types/payment'
+import { currencySymbol } from './currency'
+
+export function orderCreditSymbol(_order: PaymentOrder): string {
+  return currencySymbol('USD')
+}
+
+export function orderPaymentAmount(order: PaymentOrder): string {
+  const exactAmount = order.binance_pay?.exact_amount ?? order.usdt?.exact_amount
+  return exactAmount ? exactAmount + ' USDT' : currencySymbol(order.currency) + order.pay_amount.toFixed(2)
+}
+
 const STATUS_BADGE_MAP: Record<string, string> = {
   PENDING: 'badge-warning',
   PAID: 'badge-info',

@@ -7,15 +7,38 @@ import (
 	"math/big"
 	"strconv"
 	"strings"
+	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/shopspring/decimal"
 )
 
 type BinancePaymentDetails struct {
-	ReceiverID  string `json:"receiver_id"`
-	ExactAmount string `json:"exact_amount"`
+	ReceiverID   string `json:"receiver_id"`
+	ExactAmount  string `json:"exact_amount"`
+	CNYAmount    string `json:"cny_amount,omitempty"`
+	CNYPayAmount string `json:"cny_pay_amount,omitempty"`
+	Rate         string `json:"rate,omitempty"`
+	QuotedAt     string `json:"quoted_at,omitempty"`
+}
+
+func quoteBinancePayRecharge(faceValue float64, cnyPay, previewRate string, rate *BinancePayRate) (*BinancePaymentDetails, error) {
+	if previewRate != "" && previewRate != rate.Rate {
+		return nil, infraerrors.Conflict("USDT_RATE_CHANGED", "USDT exchange rate changed; refresh the quote and confirm again")
+	}
+	base, err := quoteCNYToUSDT(cnyPay, rate.Rate)
+	if err != nil {
+		return nil, infraerrors.BadRequest("INVALID_AMOUNT", err.Error())
+	}
+	return &BinancePaymentDetails{
+		ExactAmount:  base,
+		CNYAmount:    decimal.NewFromFloat(faceValue).StringFixed(2),
+		CNYPayAmount: cnyPay,
+		Rate:         rate.Rate,
+		QuotedAt:     rate.QuotedAt.UTC().Format(time.RFC3339Nano),
+	}, nil
 }
 
 func PaymentOrderBinanceDetails(order *dbent.PaymentOrder) *BinancePaymentDetails {
@@ -23,7 +46,14 @@ func PaymentOrderBinanceDetails(order *dbent.PaymentOrder) *BinancePaymentDetail
 	if snapshot == nil || snapshot.ProviderKey != payment.TypeBinancePay {
 		return nil
 	}
-	return &BinancePaymentDetails{ReceiverID: snapshot.MerchantID, ExactAmount: payment.FormatAmountForCurrency(order.PayAmount, "USDT")}
+	return &BinancePaymentDetails{
+		ReceiverID:   snapshot.MerchantID,
+		ExactAmount:  payment.FormatAmountForCurrency(order.PayAmount, "USDT"),
+		CNYAmount:    psSnapshotStringValue(order.ProviderSnapshot["cny_amount"]),
+		CNYPayAmount: psSnapshotStringValue(order.ProviderSnapshot["cny_pay_amount"]),
+		Rate:         psSnapshotStringValue(order.ProviderSnapshot["usdt_cny_rate"]),
+		QuotedAt:     psSnapshotStringValue(order.ProviderSnapshot["rate_quoted_at"]),
+	}
 }
 
 func reserveBinancePaymentAmount(ctx context.Context, tx *dbent.Tx, order *dbent.PaymentOrder, cfg map[string]string) (*dbent.PaymentOrder, error) {
@@ -94,7 +124,7 @@ func (s *PaymentService) claimBinanceReceipt(ctx context.Context, order *dbent.P
 
 // Rotate polls fairly; a large group of unpaid orders cannot starve later ones.
 func (s *PaymentService) ReconcileBinancePaymentOrders(ctx context.Context) (int, error) {
-	rows, err := s.entClient.QueryContext(ctx, `SELECT o.id FROM payment_orders o JOIN binance_payment_allocations a ON a.order_id=o.id WHERE o.provider_key='binance_pay' AND o.status IN ('PENDING','EXPIRED','CANCELLED') AND o.created_at > NOW()-INTERVAL '23 hours' ORDER BY a.last_checked_at NULLS FIRST,o.id LIMIT 100`)
+	rows, err := s.entClient.QueryContext(ctx, `SELECT o.id FROM payment_orders o JOIN binance_payment_allocations a ON a.order_id=o.id WHERE o.provider_key='binance_pay' AND o.status IN ('PENDING','EXPIRED','CANCELLED') AND (o.created_at > NOW()-INTERVAL '23 hours' OR o.expires_at > NOW()) ORDER BY a.last_checked_at NULLS FIRST,o.id LIMIT 100`)
 	if err != nil {
 		return 0, err
 	}

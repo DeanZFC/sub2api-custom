@@ -9,6 +9,8 @@ import type {
   SubscriptionPlan,
   MethodLimitsResponse,
   CheckoutInfoResponse,
+  BinancePayRate,
+  USDTRate,
   CreateOrderRequest,
   CreateOrderResult,
   PaymentOrder
@@ -37,6 +39,15 @@ export const paymentAPI = {
   /** Get all checkout page data in a single call */
   getCheckoutInfo() {
     return apiClient.get<CheckoutInfoResponse>('/payment/checkout-info')
+  },
+
+  /** Current Binance USDT/CNY reference for on-chain recharge. */
+  getUSDTRate() {
+    return apiClient.get<USDTRate>('/payment/usdt/rate')
+  },
+
+  getBinancePayRate() {
+    return apiClient.get<BinancePayRate>('/payment/binance-pay/rate')
   },
 
   /** Get payment method limits and fee rates */

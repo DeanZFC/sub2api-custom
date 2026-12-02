@@ -17,7 +17,7 @@ import (
 // Stripe sub-types (card, link) are aggregated under "stripe".
 func (s *PaymentConfigService) GetAvailableMethodLimits(ctx context.Context) (*MethodLimitsResponse, error) {
 	instances, err := s.entClient.PaymentProviderInstance.Query().
-		Where(paymentproviderinstance.EnabledEQ(true)).All(ctx)
+		Where(paymentproviderinstance.EnabledEQ(true), paymentproviderinstance.ProviderKeyNEQ(payment.TypeBinancePay)).All(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("query provider instances: %w", err)
 	}
@@ -27,6 +27,9 @@ func (s *PaymentConfigService) GetAvailableMethodLimits(ctx context.Context) (*M
 		Methods: make(map[string]MethodLimits, len(typeInstances)),
 	}
 	for pt, insts := range typeInstances {
+		if pt == payment.TypeBinancePay {
+			continue
+		}
 		currency, ok := s.pcAggregateMethodCurrency(insts)
 		if !ok {
 			continue
@@ -78,12 +81,15 @@ func (s *PaymentConfigService) pcApplyEnabledVisibleMethodInstances(ctx context.
 // GetMethodLimits returns per-payment-type limits from enabled provider instances.
 func (s *PaymentConfigService) GetMethodLimits(ctx context.Context, types []string) ([]MethodLimits, error) {
 	instances, err := s.entClient.PaymentProviderInstance.Query().
-		Where(paymentproviderinstance.EnabledEQ(true)).All(ctx)
+		Where(paymentproviderinstance.EnabledEQ(true), paymentproviderinstance.ProviderKeyNEQ(payment.TypeBinancePay)).All(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("query provider instances: %w", err)
 	}
 	result := make([]MethodLimits, 0, len(types))
 	for _, pt := range types {
+		if pt == payment.TypeBinancePay {
+			continue
+		}
 		var matching []*dbent.PaymentProviderInstance
 		for _, inst := range instances {
 			if payment.InstanceSupportsType(inst.SupportedTypes, pt) {

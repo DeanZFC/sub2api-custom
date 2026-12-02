@@ -45,6 +45,8 @@ func RegisterPaymentRoutes(
 	{
 		authenticated.GET("/config", paymentHandler.GetPaymentConfig)
 		authenticated.GET("/checkout-info", paymentHandler.GetCheckoutInfo)
+		authenticated.GET("/binance-pay/rate", paymentHandler.GetBinancePayRate)
+		authenticated.GET("/usdt/rate", paymentHandler.GetUSDTRate)
 		authenticated.GET("/plans", paymentHandler.GetPlans)
 		authenticated.GET("/limits", paymentHandler.GetLimits)
 		authenticated.GET("/coupons", paymentHandler.ListMyCoupons)
@@ -62,7 +64,7 @@ func RegisterPaymentRoutes(
 
 		orders := authenticated.Group("/orders")
 		{
-			orders.POST("", paymentHandler.CreateOrder)
+			orders.POST("", middleware.PaymentOrderRateLimit(redisClient), paymentHandler.CreateOrder)
 			orders.POST("/verify", paymentHandler.VerifyOrder)
 			orders.GET("/my", paymentHandler.GetMyOrders)
 			orders.GET("/:id", paymentHandler.GetOrder)

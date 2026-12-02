@@ -1,14 +1,25 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import PaymentMethodSelector from '@/components/payment/PaymentMethodSelector.vue'
+import zh from '@/i18n/locales/zh'
+import en from '@/i18n/locales/en'
 
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({
-    t: (key: string, fallback?: string) => fallback ?? key,
+    t: (key: string, fallback?: string) => key === 'payment.methods.binance_pay' ? 'USDT' : fallback ?? key,
   }),
 }))
 
 describe('PaymentMethodSelector', () => {
+  it('shows USDT even when an older channel supplies a branded display name', () => {
+    const wrapper = mount(PaymentMethodSelector, {
+      props: { selected: 'binance_pay', methods: [{ type: 'binance_pay', display_name: '币安 USDT', fee_rate: 0, available: true }] },
+    })
+    expect(wrapper.get('button').attributes('title')).toBe('USDT')
+    expect(wrapper.get('[data-testid="payment-method-label"]').text()).toBe('USDT')
+    expect(zh.payment.methods.binance_pay).toBe('USDT')
+    expect(en.payment.methods.binance_pay).toBe('USDT')
+  })
   it('wraps large custom method collections without letting labels widen the selector', () => {
     const methods = Array.from({ length: 12 }, (_, index) => ({
       type: `custom_${index}`,

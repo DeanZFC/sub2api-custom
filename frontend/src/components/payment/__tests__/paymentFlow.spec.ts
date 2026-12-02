@@ -74,6 +74,15 @@ describe('getVisibleMethods', () => {
 })
 
 describe('decidePaymentLaunch', () => {
+  it.each(['binance_pay', 'binance_usdt'])('uses an in-page order dialog for %s on desktop and mobile', visibleMethod => {
+    const result = createOrderResult({ payment_mode: 'popup', pay_url: '/payment/legacy?order_id=101' })
+    for (const isMobile of [false, true]) {
+      const decision = decidePaymentLaunch(result, { visibleMethod, orderType: 'balance', isMobile })
+      expect(decision.kind).toBe('usdt_dialog')
+      expect(decision.recovery).toMatchObject({ paymentType: visibleMethod, orderId: 101 })
+    }
+  })
+
   it('uses Stripe popup waiting flow for desktop Alipay client secret', () => {
     const decision = decidePaymentLaunch(createOrderResult({
       client_secret: 'cs_test',

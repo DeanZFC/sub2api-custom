@@ -18,6 +18,10 @@ describe('check-in eligibility configuration', () => {
     for (const condition of [
       { kind: 'usage_count', target: 1.5 }, { kind: 'usage_count', target: 1000001 }, { kind: 'usage_tokens', target: 1e15 + 1 },
       { kind: 'usage_amount', target: .001 }, { kind: 'usage_amount', target: NaN },
+      { kind: 'usage_count_24h', target: 1.5 }, { kind: 'usage_count_24h', target: 1000001 },
+      { kind: 'usage_amount_24h', target: .001 }, { kind: 'usage_amount_24h', target: Infinity },
+      { kind: 'usage_tokens_24h', target: 1e15 + 1 }, { kind: 'usage_tokens_24h', target: 1.5 },
+      { kind: 'usage_count_24h', target: 1, window_days: 1 }, { kind: 'usage_amount_24h', target: 1, daily_amount: 1 },
       { kind: 'recharge_recent', target: 5, window_days: 0 }, { kind: 'recharge_recent', target: 5, window_days: 3651 },
       { kind: 'recharge_recent', target: 5, window_days: 1.5 }, { kind: 'recharge_recent', target: 5 },
       { kind: 'recharge_total', target: 5, window_days: 7 }, { kind: 'usage_count', target: 1, daily_amount: 1 },
@@ -25,6 +29,9 @@ describe('check-in eligibility configuration', () => {
       { kind: 'usage_amount_days', target: 3651, daily_amount: 1 }
     ] as QQCheckinCondition[]) expect(validCheckinEligibility(rules(condition)), JSON.stringify(condition)).toBe(false)
     expect(validCheckinEligibility(rules({ kind: 'recharge_recent', target: .01, window_days: 3650 }))).toBe(true)
+    expect(validCheckinEligibility(rules({ kind: 'usage_amount_24h', target: .01 }))).toBe(true)
+    expect(validCheckinEligibility(rules({ kind: 'usage_count_24h', target: 1000000 }))).toBe(true)
+    expect(validCheckinEligibility(rules({ kind: 'usage_tokens_24h', target: 1e15 }))).toBe(true)
     expect(validCheckinEligibility({ operator: 'and', groups: [{ operator: 'and', conditions: [] }] })).toBe(false)
     const original = rules(newCheckinCondition())
     const draft = normalizeCheckinEligibility({ min_recharge_total: 0, min_recharge_30d: 0, recharge_window_days: 30, eligibility: original })

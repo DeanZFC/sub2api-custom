@@ -12,9 +12,9 @@
         <span v-if="row.user_notes" class="ml-1 text-xs text-gray-400">({{ row.user_notes }})</span>
       </div>
     </template>
-    <template #cell-pay_amount="{ value, row }">
+    <template #cell-pay_amount="{ row }">
       <div class="text-sm">
-        <span class="font-medium text-gray-900 dark:text-white">{{ row.usdt ? row.usdt.exact_amount + ' USDT' : paymentAmountSymbol(row) + value.toFixed(2) }}</span>
+        <span class="font-medium text-gray-900 dark:text-white">{{ orderPaymentAmount(row) }}</span>
         <span v-if="row.fee_rate > 0" class="ml-1 text-xs text-gray-400" :title="t('payment.orders.fee') + ': ' + row.fee_rate + '%'">
           ({{ t('payment.orders.fee') }} {{ row.fee_rate }}%)
         </span>
@@ -23,10 +23,10 @@
           <span v-if="row.coupon.bonus_amount"> · + USD {{ row.coupon.bonus_amount.toFixed(2) }}</span>
           <p v-if="row.coupon.review_required" class="text-amber-600">{{ t('coupon.reviewRequired') }}</p>
         </div>
-        <div v-if="row.usdt || row.amount !== row.pay_amount || (row.bonus_amount ?? 0) > 0" class="text-xs text-gray-500">
-          {{ t('payment.orders.creditedAmount') }}: {{ creditedAmountSymbol }}{{ row.amount.toFixed(2) }}
+        <div v-if="row.usdt || row.binance_pay?.rate || row.amount !== row.pay_amount || (row.bonus_amount ?? 0) > 0" class="text-xs text-gray-500">
+          {{ t('payment.orders.creditedAmount') }}: {{ orderCreditSymbol(row) }}{{ row.amount.toFixed(2) }}
           <span v-if="(row.bonus_amount ?? 0) > 0" class="ml-1 text-amber-600 dark:text-amber-400">
-            ({{ t('payment.orders.bonusIncluded', { amount: creditedAmountSymbol + (row.bonus_amount ?? 0).toFixed(2) }) }})
+            ({{ t('payment.orders.bonusIncluded', { amount: orderCreditSymbol(row) + (row.bonus_amount ?? 0).toFixed(2) }) }})
           </span>
         </div>
       </div>
@@ -54,6 +54,7 @@ import type { Column } from '@/components/common/types'
 import DataTable from '@/components/common/DataTable.vue'
 import OrderStatusBadge from '@/components/payment/OrderStatusBadge.vue'
 import { currencySymbol } from '@/components/payment/currency'
+import { orderCreditSymbol, orderPaymentAmount } from '@/components/payment/orderUtils'
 import { usdtOrderProgress } from '@/components/payment/usdt'
 
 const { t } = useI18n()
@@ -65,8 +66,6 @@ const props = defineProps<{
 }>()
 
 function formatDate(dateStr: string) { return new Date(dateStr).toLocaleString() }
-
-const creditedAmountSymbol = currencySymbol('USD')
 
 function paymentAmountSymbol(order: PaymentOrder): string {
   return currencySymbol(order.currency)

@@ -542,7 +542,7 @@ export default { qqbot: {
   "title": "Growth tasks",
   "help": "Build getting-started goals, daily challenges, weekly exploration and lasting achievements. Award credit, chances or custom prizes automatically. Manage check-in rewards in Check-in.",
   "streakTitle": "Recurring check-in streak rewards",
-  "streakHelp": "Configure this interval under Check-in. Rewards are granted automatically after each interval of consecutive Beijing-day check-ins. Zero amount or quantity disables the reward. Missing a day resets the streak; interval changes do not backfill rewards.",
+  "streakHelp": "Only check-ins meeting the day-counting conditions count; an unqualified check-in ends the streak. Configure this interval under Check-in. Rewards are granted automatically after each interval of consecutive Beijing-day check-ins. Zero amount or quantity disables the reward. Missing a day resets the streak; interval changes do not backfill rewards.",
   "streakDays": "Reward interval (consecutive days)",
   "chances": "Lottery chances (0 disables)",
   "tasksTitle": "Challenges and achievements",
@@ -623,8 +623,8 @@ export default { qqbot: {
     "invite_count": "Counts distinct invitee site accounts with settled invitation rewards. Unsettled or ineligible invitations do not count, and a person counts once.",
     "binding": "Completed by binding an active website account. Rebinding does not reset claims.",
     "usage_count": "Counts a request only when its actual billed cost is strictly greater than 0.001 USD, including balance and subscription billing. Requests costing 0.001 USD or less do not count. Evaluated per retained usage record; pending, deleted and future-dated records do not count.",
-    "checkin_total": "Counts distinct Beijing dates with successful check-ins; gaps are allowed. Add separate 7-, 30- and 90-day milestones.",
-    "checkin_streak": "Uses the current consecutive check-in streak, which resets after a missed day. This one-time task is separate from recurring rewards in the Check-in tab.",
+    "checkin_total": "Counts distinct Beijing dates with successful check-ins that meet the day-counting conditions; gaps are allowed. Add separate 7-, 30- and 90-day milestones.",
+    "checkin_streak": "Uses the current streak of check-ins meeting the day-counting conditions, which resets after a missed or unqualified day. This one-time task is separate from recurring rewards in the Check-in tab.",
     "recharge_total": "Uses existing eligible-recharge rules: deducts bonuses and refunds, excludes subscription payments and admin credits, and avoids double-counting codes linked to payment orders.",
     "usage_tokens": "Sums retained input, output, cache-write and cache-read tokens for this account without calling models. Future-dated records do not count.",
     "usage_amount": "Sums retained actual API billing amounts (actual_cost, including balance and subscription billing) in USD. Uses billed costs, not recharge amounts or pre-multiplier list prices. Future-dated records do not count."
@@ -943,7 +943,18 @@ export default { qqbot: {
   "checkinDistributionTotal": "Total probability: {total}% (must be 100%)",
   "invalidCheckinDistribution": "Band endpoints must increase to 100%. Each probability must be between 0% and 100% and together they must total 100%. Use up to two decimals for both fields.",
   "checkinRangeHelp": "Draw within the amount range using the probabilities above, including endpoints with 8 decimal places. Equal endpoints give a fixed reward. Empty bands in extremely narrow ranges map to the nearest available amount. Probabilities describe long-run behavior, not guaranteed batch proportions. A zero reward still consumes the daily check-in. Each website account and QQ identity can check in once per Beijing calendar day.",
+  "countingEligibility": {
+    "title": "Conditions for counting check-in days",
+    "help": "Without conditions, every successful check-in counts toward total days and the current streak. Conditions are evaluated at successful check-in. If unmet, the ordinary reward is still issued, but the day does not count and the streak ends; the day cannot qualify later. Changes apply only to future check-ins and preserve past results. Use AND / OR within and between up to 8 groups and 32 conditions.",
+    "empty": "No counting restriction. Every successful check-in counts toward total days and the current streak."
+  },
   "eligibility": {
+    "rollingKinds": {
+      "usage_count_24h": "Successful API calls in the last 24 hours",
+      "usage_amount_24h": "Spending in the last 24 hours",
+      "usage_tokens_24h": "Tokens used in the last 24 hours"
+    },
+    "rollingHelp": "Uses the rolling 24 hours ending at the current check, including both endpoints, without a calendar-day reset. Only recorded and retained usage counts. A counted API call must cost more than USD 0.001; spending uses actual billed cost including balance and subscription usage; tokens include input, output, cache creation and cache reads.",
     "title": "Check-in eligibility",
     "help": "Combine multiple metrics using AND / OR within and between groups. Up to 8 groups and 32 conditions. Remove all groups to allow participation without a threshold.",
     "betweenGroups": "Relationship between groups",

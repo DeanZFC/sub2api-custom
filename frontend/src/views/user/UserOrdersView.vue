@@ -18,11 +18,12 @@
       <OrderTable :orders="orders" :loading="loading">
         <template #actions="{ row }">
           <div class="flex items-center gap-2">
-            <RouterLink
-              v-if="row.payment_type === 'binance_usdt'"
-              :to="{ path: '/payment/usdt', query: { order_id: String(row.id) } }"
+            <button
+              v-if="isUSDTMethod(row.payment_type)"
+              type="button"
+              @click="usdtOrder = row"
               class="inline-flex rounded-md px-2 py-1 text-xs font-medium text-primary-700 hover:bg-primary-50 dark:text-primary-300 dark:hover:bg-dark-700"
-            >{{ t('payment.usdt.openOrder') }}</RouterLink>
+            >{{ t('payment.usdt.openOrder') }}</button>
             <button v-else-if="row.status === 'PENDING'" @click="handleCancel(row.id)" class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-yellow-600 hover:bg-yellow-50 dark:text-yellow-400 dark:hover:bg-yellow-900/20">
               <Icon name="x" size="sm" />
               <span>{{ t('payment.orders.cancel') }}</span>
@@ -45,6 +46,14 @@
         @update:pageSize="handlePageSizeChange"
       />
     </div>
+
+    <USDTPaymentDialog
+      v-if="usdtOrder && isUSDTMethod(usdtOrder.payment_type)"
+      :order-id="usdtOrder.id"
+      :payment-type="usdtOrder.payment_type"
+      @close="usdtOrder = null"
+      @settled="onUSDTOrderSettled"
+    />
 
     <!-- Cancel Confirm Dialog -->
     <BaseDialog :show="!!cancelTargetId" :title="t('payment.orders.cancel')" width="narrow" @close="cancelTargetId = null">
@@ -98,6 +107,9 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
 import Icon from '@/components/icons/Icon.vue'
 import OrderTable from '@/components/payment/OrderTable.vue'
+import USDTPaymentDialog from '@/components/payment/USDTPaymentDialog.vue'
+import { isUSDTMethod } from '@/components/payment/usdt'
+import { clearRecoveryForOrder } from '@/components/payment/paymentFlow'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -106,6 +118,7 @@ const appStore = useAppStore()
 const loading = ref(false)
 const actionLoading = ref(false)
 const orders = ref<PaymentOrder[]>([])
+const usdtOrder = ref<PaymentOrder | null>(null)
 const refundEligibleProviders = ref<Set<string>>(new Set())
 const currentFilter = ref('')
 const cancelTargetId = ref<number | null>(null)
@@ -146,6 +159,11 @@ function handlePageChange(page: number) { pagination.page = page; fetchOrders() 
 function handlePageSizeChange(size: number) { pagination.page_size = size; pagination.page = 1; fetchOrders() }
 
 function handleCancel(orderId: number) { cancelTargetId.value = orderId }
+
+function onUSDTOrderSettled(order: PaymentOrder) {
+  clearRecoveryForOrder(window.localStorage, order.id)
+  void fetchOrders()
+}
 
 async function confirmCancel() {
   if (!cancelTargetId.value) return

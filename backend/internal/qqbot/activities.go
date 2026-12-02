@@ -18,18 +18,19 @@ const (
 )
 
 type CheckinConfig struct {
-	Eligibility        *CheckinEligibilityRules   `json:"eligibility,omitempty"`
-	CouponTemplateID   int64                      `json:"coupon_template_id,omitempty"`
-	CouponQuantity     int                        `json:"coupon_quantity,omitempty"`
-	Milestones         []CheckinMilestone         `json:"milestones"`
-	StreakReward       *GrowthReward              `json:"streak_reward,omitempty"`
-	StreakDays         int                        `json:"streak_days"`
-	StreakChances      int                        `json:"streak_chances"`
-	Growth             GrowthConfig               `json:"growth"`
-	Enabled            bool                       `json:"enabled"`
-	MinAmount          float64                    `json:"min_amount"`
-	MaxAmount          float64                    `json:"max_amount"`
-	RewardDistribution *CheckinRewardDistribution `json:"reward_distribution,omitempty"`
+	CountingEligibility *CheckinEligibilityRules   `json:"counting_eligibility,omitempty"`
+	Eligibility         *CheckinEligibilityRules   `json:"eligibility,omitempty"`
+	CouponTemplateID    int64                      `json:"coupon_template_id,omitempty"`
+	CouponQuantity      int                        `json:"coupon_quantity,omitempty"`
+	Milestones          []CheckinMilestone         `json:"milestones"`
+	StreakReward        *GrowthReward              `json:"streak_reward,omitempty"`
+	StreakDays          int                        `json:"streak_days"`
+	StreakChances       int                        `json:"streak_chances"`
+	Growth              GrowthConfig               `json:"growth"`
+	Enabled             bool                       `json:"enabled"`
+	MinAmount           float64                    `json:"min_amount"`
+	MaxAmount           float64                    `json:"max_amount"`
+	RewardDistribution  *CheckinRewardDistribution `json:"reward_distribution,omitempty"`
 	RechargeRequirement
 }
 type InviteConfig struct {
@@ -203,7 +204,10 @@ func validateCheckin(c CheckinConfig) error {
 	if err := validateRechargeRequirement(c.RechargeRequirement); err != nil {
 		return err
 	}
-	return validateCheckinEligibility(c.Eligibility)
+	if err := validateCheckinEligibility(c.Eligibility); err != nil {
+		return err
+	}
+	return validateCheckinEligibility(c.CountingEligibility)
 }
 func validateLottery(c LotteryConfig) error {
 	if strings.TrimSpace(c.Title) == "" || len([]rune(c.Title)) > 60 {
@@ -286,6 +290,9 @@ func (s *Service) saveActivityConfig(ctx context.Context, key string, lock int64
 		// An explicit empty group list is how new clients clear the gate.
 		if next.Eligibility == nil {
 			next.Eligibility = current.Eligibility
+		}
+		if next.CountingEligibility == nil {
+			next.CountingEligibility = current.CountingEligibility
 		}
 		switch section {
 		case "checkin":

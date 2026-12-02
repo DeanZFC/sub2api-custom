@@ -95,6 +95,7 @@ function methodIcon(type: string): string {
 }
 
 function methodLabel(method: PaymentMethodOption): string {
+  if (method.type === 'binance_pay') return t('payment.methods.binance_pay')
   return method.display_name || t(`payment.methods.${method.type}`, method.type)
 }
 

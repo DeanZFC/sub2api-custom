@@ -122,6 +122,34 @@ describe('PaymentProviderDialog callback URLs', () => {
   })
 })
 
+describe('PaymentProviderDialog on-chain USDT', () => {
+  it('edits Binance credentials and multiple deposit networks without a manual exchange rate', async () => {
+    const provider = providerFactory({
+      provider_key: 'binance_usdt', name: 'Binance wallet', supported_types: ['binance_usdt'],
+      config: { receiverId: '12345', networks: 'BSC', usdtCnyRate: '6.62' },
+    })
+    const wrapper = mountDialog({ editing: provider })
+    ;(wrapper.vm as unknown as { loadProvider: (provider: ProviderInstance) => void }).loadProvider(provider)
+    await nextTick()
+
+    expect(wrapper.text()).toContain('admin.settings.payment.usdtRateHint')
+    expect(wrapper.text()).not.toContain('admin.settings.payment.field_usdtCnyRate')
+    expect(wrapper.findAll('input[type="checkbox"]')).toHaveLength(4)
+    expect((wrapper.get('input[value="BSC"]').element as HTMLInputElement).checked).toBe(true)
+    expect((wrapper.get('input[value="TRX"]').element as HTMLInputElement).checked).toBe(false)
+    await wrapper.get('input[value="TRX"]').setValue(true)
+    await wrapper.get('input[value="ETH"]').setValue(true)
+    await wrapper.find('form').trigger('submit')
+
+    const payload = wrapper.emitted('save')?.[0]?.[0] as { config: Record<string, string> }
+    expect(payload.config.receiverId).toBe('12345')
+    expect(payload.config.networks.split(',')).toEqual(['BSC', 'TRX', 'ETH'])
+    expect(payload.config).not.toHaveProperty('usdtCnyRate')
+    expect(payload.config).not.toHaveProperty('secretKey')
+    wrapper.unmount()
+  })
+})
+
 describe('PaymentProviderDialog EasyPay refund protocol', () => {
   it.each([undefined, '1', '0'])('loads and saves the refund success code %s', async (storedCode) => {
     const provider = providerFactory({

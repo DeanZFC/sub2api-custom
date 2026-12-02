@@ -77,6 +77,14 @@ describe('recharge bonus hints on quick amounts', () => {
     expect(button.get('[data-testid="quick-amount-credited"]').text()).toContain('$182.00')
   })
 
+  it('labels the CNY payment input separately from credited USD balance', () => {
+    const wrapper = mount(AmountInput, {
+      props: { modelValue: 100, amounts: [100], bonusTiers: tiers, denominationSymbol: '¥', currency: 'CNY' },
+    })
+    expect(wrapper.get('input').element.parentElement?.textContent?.trim()).toBe('¥')
+    expect(wrapper.get('[data-testid="quick-amount-credited"]').text()).toContain('$120.00')
+  })
+
   it('discount mode: tag reads N% OFF and the second line shows the discounted payment', () => {
     const wrapper = mount(AmountInput, {
       props: { modelValue: null, amounts: [50, 500], bonusTiers: tiers, bonusMode: 'discount', currency: 'USD' },

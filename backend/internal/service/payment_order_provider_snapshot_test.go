@@ -65,7 +65,7 @@ func TestCreateOrderInTx_WritesProviderSnapshot(t *testing.T) {
 	require.NoError(t, err)
 
 	svc := &PaymentService{entClient: client}
-	order, _, err := svc.createOrderInTx(
+	order, err := svc.createOrderInTx(
 		ctx,
 		CreateOrderRequest{
 			UserID:      user.ID,

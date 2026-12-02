@@ -49,6 +49,13 @@ export const PROVIDER_SUPPORTED_TYPES: Record<string, string[]> = {
 /** Available payment modes for EasyPay providers. */
 export const EASYPAY_PAYMENT_MODES = ['qrcode', 'popup'] as const
 
+export const USDT_NETWORK_OPTIONS: TypeOption[] = [
+  { value: 'BSC', label: 'BNB Smart Chain (BEP20)' },
+  { value: 'TRX', label: 'TRON (TRC20)' },
+  { value: 'ETH', label: 'Ethereum (ERC20)' },
+  { value: 'MATIC', label: 'Polygon' },
+]
+
 /** Fixed display order for user-facing payment methods */
 export const METHOD_ORDER = ['alipay', 'alipay_direct', 'wxpay', 'wxpay_direct', 'stripe', 'airwallex', 'binance_usdt', 'binance_pay'] as const
 
@@ -131,8 +138,7 @@ export const PROVIDER_CONFIG_FIELDS: Record<string, ConfigFieldDef[]> = {
     { key: 'apiKey', label: 'API Key', sensitive: true },
     { key: 'secretKey', label: 'Secret Key', sensitive: true },
     { key: 'receiverId', label: 'Binance UID', sensitive: false },
-    { key: 'usdtCnyRate', label: '', sensitive: false, hintKey: 'admin.settings.payment.usdtRateHint' },
-    { key: 'networks', label: '', sensitive: false, defaultValue: 'BSC', hintKey: 'admin.settings.payment.usdtNetworksHint' },
+    { key: 'networks', label: '', sensitive: false, defaultValue: USDT_NETWORK_OPTIONS.map(network => network.value).join(','), hintKey: 'admin.settings.payment.usdtNetworksHint' },
   ],
   binance_pay: [
     { key: 'apiKey', label: 'API Key', sensitive: true },

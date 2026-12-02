@@ -67,6 +67,9 @@ type USDTOrderDetails struct {
 	Network         string `json:"network"`
 	Address         string `json:"address"`
 	ExactAmount     string `json:"exact_amount"`
+	BaseAmount      string `json:"base_amount,omitempty"`
+	DiscountAmount  string `json:"discount_amount,omitempty"`
+	DepositDust     string `json:"-"`
 	CNYAmount       string `json:"cny_amount"`
 	CNYPayAmount    string `json:"cny_pay_amount"`
 	Rate            string `json:"rate"`
@@ -84,34 +87,14 @@ func PaymentOrderUSDTDetails(order *dbent.PaymentOrder) *USDTOrderDetails {
 		Network:         psSnapshotStringValue(v["network"]),
 		Address:         psSnapshotStringValue(v["address"]),
 		ExactAmount:     decimal.NewFromFloat(order.PayAmount).StringFixed(2),
+		BaseAmount:      psSnapshotStringValue(v["usdt_base_amount"]),
+		DiscountAmount:  psSnapshotStringValue(v["usdt_discount_amount"]),
+		DepositDust:     psSnapshotStringValue(v["usdt_deposit_dust"]),
 		CNYAmount:       psSnapshotStringValue(v["cny_amount"]),
 		CNYPayAmount:    psSnapshotStringValue(v["cny_pay_amount"]),
 		Rate:            psSnapshotStringValue(v["usdt_cny_rate"]),
 		ReviewRequired:  psStringValue(order.FailedReason) == usdtReviewReason,
 		DepositDetected: psStringValue(order.FailedReason) == usdtConfirmingReason,
-	}
-}
-
-// Take the oldest pending order first if older versions allowed several active orders.
-func pendingUSDTOrder(ctx context.Context, client *dbent.Client, userID int64) (*dbent.PaymentOrder, error) {
-	order, err := client.PaymentOrder.Query().Where(
-		paymentorder.UserIDEQ(userID), paymentorder.PaymentTypeEQ(payment.TypeBinanceUSDT),
-		paymentorder.StatusEQ(OrderStatusPending), paymentorder.ExpiresAtGT(time.Now()),
-	).Order(dbent.Asc(paymentorder.FieldID)).First(ctx)
-	if dbent.IsNotFound(err) {
-		return nil, nil
-	}
-	return order, err
-}
-
-func resumedUSDTOrder(o *dbent.PaymentOrder) *CreateOrderResponse {
-	return &CreateOrderResponse{
-		ReusedOrder: true, OrderID: o.ID, OutTradeNo: o.OutTradeNo, PaymentType: o.PaymentType,
-		Amount: o.Amount, PayAmount: o.PayAmount, BonusAmount: o.BonusAmount, FeeRate: o.FeeRate,
-		Status: o.Status, ExpiresAt: o.ExpiresAt, Currency: PaymentOrderCurrency(o),
-		ResultType:  payment.CreatePaymentResultOrderCreated,
-		PaymentMode: psSnapshotStringValue(o.ProviderSnapshot["payment_mode"]),
-		PayURL:      provider.USDTCheckoutURL(o.ID),
 	}
 }
 
@@ -145,6 +128,13 @@ func (s *PaymentService) GetUSDTCheckoutOptions(ctx context.Context) []USDTCheck
 	if err != nil {
 		return options
 	}
+	if len(instances) == 0 {
+		return options
+	}
+	rate, err := s.GetUSDTRate(ctx)
+	if err != nil {
+		return options
+	}
 	for _, inst := range instances {
 		if !payment.InstanceSupportsType(inst.SupportedTypes, payment.TypeBinanceUSDT) {
 			continue
@@ -164,7 +154,7 @@ func (s *PaymentService) GetUSDTCheckoutOptions(ctx context.Context) []USDTCheck
 			continue
 		}
 		for _, n := range networks {
-			options = append(options, USDTCheckoutOption{ProviderID: inst.ID, ProviderName: inst.Name, Rate: b.Rate(), USDTNetwork: n})
+			options = append(options, USDTCheckoutOption{ProviderID: inst.ID, ProviderName: inst.Name, Rate: rate.Rate, USDTNetwork: n})
 		}
 	}
 	return options
@@ -183,12 +173,19 @@ func (s *PaymentService) selectUSDTInstance(ctx context.Context, req CreateOrder
 	}
 	return &payment.InstanceSelection{ConfigRevision: fmt.Sprintf("%x", sha256.Sum256([]byte(inst.Config))), InstanceID: strconv.FormatInt(inst.ID, 10), ProviderKey: inst.ProviderKey, Config: cfg, SupportedTypes: inst.SupportedTypes, PaymentMode: inst.PaymentMode}, nil
 }
-func prepareUSDTQuote(ctx context.Context, req *CreateOrderRequest, sel *payment.InstanceSelection, cnyPay string) (string, float64, error) {
+func (s *PaymentService) prepareUSDTQuote(ctx context.Context, req *CreateOrderRequest, sel *payment.InstanceSelection, cnyPay string) (string, float64, error) {
+	rate, err := s.GetUSDTRate(ctx)
+	if err != nil {
+		return "", 0, err
+	}
+	if req.USDTRate != "" && req.USDTRate != rate.Rate {
+		return "", 0, infraerrors.Conflict("USDT_RATE_CHANGED", "USDT exchange rate changed; refresh the quote and confirm again")
+	}
 	b, err := provider.NewBinanceUSDT(sel.InstanceID, sel.Config)
 	if err != nil {
 		return "", 0, err
 	}
-	amount, err := quoteCNYToUSDT(cnyPay, b.Rate())
+	amount, err := quoteCNYToUSDT(cnyPay, rate.Rate)
 	if err != nil {
 		return "", 0, err
 	}
@@ -196,48 +193,91 @@ func prepareUSDTQuote(ctx context.Context, req *CreateOrderRequest, sel *payment
 	if err != nil {
 		return "", 0, infraerrors.ServiceUnavailable("USDT_NETWORK_UNAVAILABLE", "network unavailable or payment below minimum deposit; choose another network or amount")
 	}
-	req.usdtQuote = &USDTOrderDetails{Network: target.Network, Address: target.Address, ExactAmount: amount, CNYAmount: decimal.NewFromFloat(req.Amount).StringFixed(2), CNYPayAmount: cnyPay, Rate: b.Rate()}
+	req.usdtQuote = &USDTOrderDetails{Network: target.Network, Address: target.Address, ExactAmount: amount, DepositDust: target.DepositDust, CNYAmount: decimal.NewFromFloat(req.Amount).StringFixed(2), CNYPayAmount: cnyPay, Rate: rate.Rate}
 	value, _ := decimal.NewFromString(amount)
 	return amount, value.InexactFloat64(), nil
 }
+
+// Select the smallest available discount, in cents, capped at 1% of the
+// original converted quote. Never widen the range when all amounts are held.
+func usdtDiscountBounds(base int64, depositDust string) (int64, int64, error) {
+	if base <= 0 || base > 100000000 {
+		return 0, 0, fmt.Errorf("invalid USDT base amount")
+	}
+	minimum := base - base/100
+	if depositDust != "" {
+		dust, err := decimal.NewFromString(depositDust)
+		if err != nil || dust.IsNegative() {
+			return 0, 0, fmt.Errorf("invalid USDT deposit minimum")
+		}
+		// Binance requires strictly more than depositDust, even after discount.
+		if dust.GreaterThanOrEqual(decimal.NewFromInt(base).Div(decimal.NewFromInt(100))) {
+			return 0, 0, infraerrors.BadRequest("USDT_NETWORK_UNAVAILABLE", "payment below network deposit minimum")
+		}
+		if dustMinimum := dust.Mul(decimal.NewFromInt(100)).Floor().IntPart() + 1; dustMinimum > minimum {
+			minimum = dustMinimum
+		}
+	}
+	return minimum, base - 1, nil
+}
+
 func reserveUSDTAmount(ctx context.Context, tx *dbent.Tx, order *dbent.PaymentOrder) error {
 	d := PaymentOrderUSDTDetails(order)
 	if d == nil || d.Address == "" || d.Network == "" {
 		return fmt.Errorf("USDT snapshot missing")
 	}
-	units, err := payment.AmountToMinorUnit(d.ExactAmount, "CNY")
+	base, err := payment.AmountToMinorUnit(d.ExactAmount, "CNY")
 	if err != nil {
 		return err
 	}
-	// The same receiving address can be shared by multiple provider instances.
-	// Acquire the lock in its own statement so the subsequent range check sees the
-	// previous transaction's commit under PostgreSQL READ COMMITTED.
+	minimum, candidate, err := usdtDiscountBounds(base, d.DepositDust)
+	if err != nil {
+		return err
+	}
+	// A separate statement ensures READ COMMITTED sees the previous allocator's
+	// commit after this lock is acquired, across all instances sharing an address.
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "usdt-address:"+d.Network+":"+d.Address); err != nil {
 		return fmt.Errorf("lock USDT address: %w", err)
 	}
-	const separationCents = 200
-	result, err := tx.ExecContext(ctx, `
-		INSERT INTO binance_usdt_allocations(network, address, coin, amount_cents, order_id, created_at)
-		SELECT $1, $2, 'USDT', $3, $4, $5
-		WHERE NOT EXISTS (
-			SELECT 1 FROM binance_usdt_allocations a
-			LEFT JOIN payment_orders o ON o.id = a.order_id
-			WHERE a.network = $1 AND a.address = $2 AND a.coin = 'USDT'
-			  AND a.amount_cents BETWEEN $6 AND $7
-			  AND COALESCE(o.created_at, a.created_at) > statement_timestamp() - INTERVAL '23 hours'
-		)
-		ON CONFLICT DO NOTHING`, d.Network, d.Address, units, order.ID, order.CreatedAt, units-separationCents, units+separationCents)
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT amount_cents
+		FROM binance_usdt_allocations
+		WHERE network=$1 AND address=$2 AND coin='USDT'
+		  AND amount_cents BETWEEN $3 AND $4
+		  AND (reusable_after IS NULL OR reusable_after > statement_timestamp())
+		ORDER BY amount_cents DESC`, d.Network, d.Address, minimum, candidate)
 	if err != nil {
-		return fmt.Errorf("reserve USDT amount: %w", err)
+		return fmt.Errorf("read USDT reservations: %w", err)
 	}
-	n, err := result.RowsAffected()
+	for rows.Next() {
+		var held int64
+		if err = rows.Scan(&held); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if held == candidate {
+			candidate--
+		}
+	}
+	err = rows.Err()
+	_ = rows.Close()
 	if err != nil {
 		return err
 	}
-	if n != 1 {
-		return infraerrors.Conflict("USDT_AMOUNT_OCCUPIED", "this exact USDT amount was already reserved or is within 2.00 USDT of a recent order on this receiving address and network")
+	if candidate < minimum {
+		return infraerrors.Conflict("USDT_AMOUNT_OCCUPIED", "no available two-decimal payment amount within the 1% discount limit; choose another amount or network")
 	}
-	return nil
+	_, err = tx.ExecContext(ctx, `INSERT INTO binance_usdt_allocations
+		(network, address, coin, amount_cents, order_id, created_at, reusable_after)
+		VALUES ($1,$2,'USDT',$3,$4,$5,$6)`, d.Network, d.Address, candidate, order.ID, order.CreatedAt, order.ExpiresAt.Add(24*time.Hour))
+	if err != nil {
+		return fmt.Errorf("reserve USDT amount: %w", err)
+	}
+	amount := decimal.NewFromInt(candidate).Div(decimal.NewFromInt(100))
+	snapshot := order.ProviderSnapshot
+	snapshot["usdt_base_amount"] = d.ExactAmount
+	snapshot["usdt_discount_amount"] = decimal.NewFromInt(base - candidate).Div(decimal.NewFromInt(100)).StringFixed(2)
+	_, err = tx.PaymentOrder.UpdateOneID(order.ID).SetPayAmount(amount.InexactFloat64()).SetProviderSnapshot(snapshot).Save(ctx)
+	return err
 }
 
 // Serialize per-provider capacity checks with order insertion. Limits remain CNY.
@@ -354,7 +394,9 @@ func (s *PaymentService) confirmUSDT(ctx context.Context, oid int64, tradeNo str
 		return verifyUSDTReceiptOwner(ctx, tx, o.ID, tradeNo, metadata, units)
 	}
 	switch o.Status {
-	case OrderStatusPending, OrderStatusCancelled:
+	case OrderStatusPending:
+	case OrderStatusCancelled:
+		return infraerrors.Conflict("USDT_ORDER_CANCELLED", "USDT order cancelled; payment requires manual review and will not be credited automatically")
 	default:
 		return fmt.Errorf("USDT payment cannot be confirmed in status %s", o.Status)
 	}
@@ -372,7 +414,7 @@ func (s *PaymentService) confirmUSDT(ctx context.Context, oid int64, tradeNo str
 	result, err := tx.ExecContext(ctx, `UPDATE payment_orders
 		SET status='PAID', payment_trade_no=$1, paid_at=statement_timestamp(),
 		    failed_at=NULL, failed_reason=NULL, updated_at=statement_timestamp()
-		WHERE id=$2 AND status IN ('PENDING','CANCELLED') AND paid_at IS NULL
+		WHERE id=$2 AND status='PENDING' AND paid_at IS NULL
 		  AND expires_at > statement_timestamp()`, tradeNo, oid)
 	if err != nil {
 		return fmt.Errorf("update USDT order to PAID: %w", err)
@@ -424,12 +466,22 @@ func verifyUSDTReceiptOwner(ctx context.Context, tx *dbent.Tx, oid int64, tradeN
 func (s *PaymentService) markUSDTReview(ctx context.Context, order *dbent.PaymentOrder) error {
 	changed, err := s.entClient.PaymentOrder.Update().Where(paymentorder.IDEQ(order.ID), paymentorder.Or(paymentorder.FailedReasonIsNil(), paymentorder.FailedReasonNEQ(usdtReviewReason)), paymentorder.StatusIn(OrderStatusPending, OrderStatusExpired, OrderStatusCancelled)).SetFailedReason(usdtReviewReason).Save(ctx)
 	if err == nil && changed > 0 {
-		s.writeAuditLog(ctx, order.ID, usdtReviewReason, payment.TypeBinanceUSDT, map[string]any{"reason": "late or ambiguous deposit; do not release amount reservation"})
+		s.writeAuditLog(ctx, order.ID, usdtReviewReason, payment.TypeBinanceUSDT, map[string]any{"reason": "late or ambiguous deposit; manual balance handling required"})
 	}
 	return err
 }
+
+// Match the provider's short history cache. This durable spacing also prevents
+// staggered worker instances from checking the same orders back-to-back.
+const usdtReconcileMinInterval = 10 * time.Second
+
 func (s *PaymentService) ReconcileUSDTOrders(ctx context.Context) (int, error) {
-	rows, err := s.entClient.QueryContext(ctx, `SELECT o.id FROM payment_orders o JOIN binance_usdt_allocations a ON a.order_id=o.id WHERE o.provider_key='binance_usdt' AND o.status IN ('PENDING','EXPIRED','CANCELLED') AND o.created_at>NOW()-INTERVAL '23 hours' AND COALESCE(o.failed_reason,'')<>'USDT_REVIEW_REQUIRED' ORDER BY a.last_checked_at NULLS FIRST,o.id LIMIT 100`)
+	rows, err := s.entClient.QueryContext(ctx, `SELECT o.id
+		FROM payment_orders o JOIN binance_usdt_allocations a ON a.order_id=o.id
+		WHERE o.provider_key='binance_usdt' AND o.status='PENDING' AND o.paid_at IS NULL
+		  AND o.expires_at>NOW() AND COALESCE(o.failed_reason,'')<>'USDT_REVIEW_REQUIRED'
+		  AND (a.last_checked_at IS NULL OR a.last_checked_at <= NOW() - $1 * INTERVAL '1 second')
+		ORDER BY a.last_checked_at NULLS FIRST,o.id LIMIT 100`, int64(usdtReconcileMinInterval/time.Second))
 	if err != nil {
 		return 0, err
 	}
@@ -452,12 +504,24 @@ func (s *PaymentService) ReconcileUSDTOrders(ctx context.Context) (int, error) {
 		if ctx.Err() != nil {
 			return count, ctx.Err()
 		}
+		// Claim the check atomically even if a peer selected the same row. A
+		// failed/crashed check becomes eligible again after the short interval.
+		result, err := s.entClient.ExecContext(ctx, `UPDATE binance_usdt_allocations
+			SET last_checked_at=NOW() WHERE order_id=$1
+			AND (last_checked_at IS NULL OR last_checked_at <= NOW() - $2 * INTERVAL '1 second')`, id, int64(usdtReconcileMinInterval/time.Second))
+		if err != nil {
+			return count, err
+		}
+		changed, err := result.RowsAffected()
+		if err != nil {
+			return count, err
+		}
+		if changed == 0 {
+			continue
+		}
 		o, err := s.entClient.PaymentOrder.Get(ctx, id)
 		if err != nil {
 			continue
-		}
-		if _, err = s.entClient.ExecContext(ctx, `UPDATE binance_usdt_allocations SET last_checked_at=NOW() WHERE order_id=$1`, id); err != nil {
-			return count, err
 		}
 		if s.reconcilePaid(ctx, o) == checkPaidResultAlreadyPaid {
 			count++

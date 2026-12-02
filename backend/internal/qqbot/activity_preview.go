@@ -90,7 +90,7 @@ func (s *Service) PreviewActivities(ctx context.Context, uid int64) (ActivityPre
 	if err != nil {
 		return out, err
 	}
-	out.CheckinRule = checkin.describe()
+	out.CheckinRule = checkin.describe() + "\n" + checkin.countingDescription()
 	if checkin.CouponQuantity > 0 {
 		out.CheckinRule += fmt.Sprintf("；每次签到发放充值优惠券 × %d", checkin.CouponQuantity)
 	}

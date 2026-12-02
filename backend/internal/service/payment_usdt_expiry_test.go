@@ -20,21 +20,24 @@ func usdtExpiryReceipt(o *dbent.PaymentOrder) map[string]string {
 		"deposit_id": "expiry-deposit", "deposit_time": strconv.FormatInt(o.CreatedAt.UnixMilli(), 10)}
 }
 
-func TestUSDTOrderAlwaysExpiresInFifteenMinutes(t *testing.T) {
+func TestUSDTOrderUsesConfiguredTimeout(t *testing.T) {
 	client, _, previous := USDTLedgerTestOrder(t)
 	ctx := context.Background()
 	s := &PaymentService{entClient: client}
 	user := client.User.GetX(ctx, previous.UserID)
 	sel := &payment.InstanceSelection{InstanceID: *previous.ProviderInstanceID, ProviderKey: payment.TypeBinanceUSDT, Config: map[string]string{"receiverId": "123"}}
-	for i, timeout := range []int{0, 5, 120} {
+	for i, timeout := range []int{0, 5, 30, 120} {
 		client.PaymentOrder.UpdateOneID(previous.ID).SetStatus(OrderStatusCancelled).ExecX(ctx)
 		req := CreateOrderRequest{UserID: user.ID, PaymentType: payment.TypeBinanceUSDT, OrderType: payment.OrderTypeBalance,
 			usdtQuote: &USDTOrderDetails{Network: "BSC", Address: "receiver", CNYAmount: "10.00", CNYPayAmount: "10.00", Rate: "6.62"}}
-		o, reused, err := s.createOrderInTx(ctx, req, &User{ID: user.ID, Email: user.Email}, nil,
+		o, err := s.createOrderInTx(ctx, req, &User{ID: user.ID, Email: user.Email}, nil,
 			&PaymentConfig{OrderTimeoutMin: timeout}, 7.5, 10, 0, 5+3*float64(i), 0, sel)
 		require.NoError(t, err)
-		require.False(t, reused)
-		require.WithinDuration(t, o.CreatedAt.Add(15*time.Minute), o.ExpiresAt, time.Second)
+		expected := timeout
+		if expected <= 0 {
+			expected = defaultOrderTimeoutMin
+		}
+		require.WithinDuration(t, o.CreatedAt.Add(time.Duration(expected)*time.Minute), o.ExpiresAt, time.Second)
 		previous = o
 	}
 }
@@ -116,12 +119,13 @@ func TestUSDTExpiryDoesNotDependOnUpstream(t *testing.T) {
 				current, err := s.VerifyOrderByOutTradeNo(ctx, o.OutTradeNo, o.UserID)
 				require.NoError(t, err)
 				require.Equal(t, OrderStatusExpired, current.Status)
-				require.True(t, PaymentOrderUSDTDetails(current).ReviewRequired)
+				require.Equal(t, detected, PaymentOrderUSDTDetails(current).ReviewRequired)
 				require.Nil(t, current.PaidAt)
 				n, err = s.ReconcileUSDTOrders(ctx)
 				require.NoError(t, err)
 				require.Zero(t, n)
 			}
+			require.Zero(t, queries, "closed orders must not query deposits or reopen")
 			var receipts int
 			require.NoError(t, db.QueryRow(`SELECT count(*) FROM binance_usdt_receipts`).Scan(&receipts))
 			require.Zero(t, receipts)
@@ -135,12 +139,14 @@ func TestUSDTReceiptLockCannotCrossDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	s := &PaymentService{entClient: client}
+	// Updating the deadline also updates the durable allocation cooldown, which
+	// checks receipt ownership. Set it before blocking the receipt table.
+	o = client.PaymentOrder.UpdateOneID(o.ID).SetExpiresAt(time.Now().Add(2 * time.Second)).SaveX(ctx)
 	lock, err := db.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer lock.Rollback()
 	_, err = lock.ExecContext(ctx, `LOCK TABLE binance_usdt_receipts IN ACCESS EXCLUSIVE MODE`)
 	require.NoError(t, err)
-	o = client.PaymentOrder.UpdateOneID(o.ID).SetExpiresAt(time.Now().Add(2 * time.Second)).SaveX(ctx)
 	done := make(chan error, 1)
 	go func() {
 		done <- s.confirmPayment(ctx, o.ID, "waiting-tx", o.PayAmount, payment.TypeBinanceUSDT, usdtExpiryReceipt(o))

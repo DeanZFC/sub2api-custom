@@ -17,6 +17,7 @@ import (
 	entsql "entgo.io/ent/dialect/sql"
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/migrations"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
@@ -25,9 +26,9 @@ import (
 func TestBinancePricingAndSnapshot(t *testing.T) {
 	cfg := &PaymentConfig{BalanceRechargeMultiplier: 7, RechargeBonusMode: RechargeBonusModeDiscount, RechargeBonusTiers: []RechargeBonusTier{{MinAmount: 1, BonusPercent: 12.34}}}
 	quote := quoteRechargeBonus(cfg, 10, "USDT")
-	require.Equal(t, 10.0, quote.Credited)
+	require.Equal(t, 70.0, quote.Credited)
 	require.Equal(t, 8.77, quote.PayBase)
-	amount, _, err := calculateCreateOrderPayAmountForOrderType(quote.PayBase, 2.5, "USDT", payment.OrderTypeBalance, 7.2)
+	amount, _, err := calculateCreateOrderPayAmountForOrderType(quote.PayBase, 2.5, "CNY", payment.OrderTypeBalance, 7.2)
 	require.NoError(t, err)
 	require.Equal(t, "8.99", amount)
 	_, _, err = calculateCreateOrderPayAmount(10.0001, 0, "USDT")
@@ -37,6 +38,20 @@ func TestBinancePricingAndSnapshot(t *testing.T) {
 	require.NotContains(t, fmt.Sprint(snapshot), "private-")
 	order := &dbent.PaymentOrder{ProviderSnapshot: snapshot, PayAmount: 10.00012345}
 	require.Equal(t, &BinancePaymentDetails{ReceiverID: "123", ExactAmount: "10.00012345"}, PaymentOrderBinanceDetails(order))
+	rate := &BinancePayRate{Rate: "6.610000", QuotedAt: time.Now()}
+	converted, err := quoteBinancePayRecharge(10, amount, rate.Rate, rate)
+	require.NoError(t, err)
+	require.Equal(t, "1.37", converted.ExactAmount)
+	_, err = quoteBinancePayRecharge(10, amount, "7.000000", rate)
+	require.ErrorContains(t, err, "rate changed")
+	order.ProviderSnapshot = buildPaymentOrderProviderSnapshot(sel, CreateOrderRequest{binancePayQuote: converted})
+	order.PayAmount = 1.37012345
+	details := PaymentOrderBinanceDetails(order)
+	require.Equal(t, "1.37012345", details.ExactAmount)
+	require.Equal(t, "10.00", details.CNYAmount)
+	require.Equal(t, "8.99", details.CNYPayAmount)
+	require.Equal(t, rate.Rate, details.Rate)
+	require.Equal(t, rate.QuotedAt.UTC().Format(time.RFC3339Nano), details.QuotedAt)
 	require.Error(t, validateProviderSnapshotMetadata(order, payment.TypeBinancePay, nil))
 	require.Error(t, validateProviderSnapshotMetadata(order, payment.TypeBinancePay, map[string]string{"currency": "USDT", "receiver_id": "456"}))
 	require.True(t, isSensitiveProviderConfigField(payment.TypeBinancePay, "apiKey"))
@@ -75,12 +90,35 @@ func binancePostgresTestService(t *testing.T) (*PaymentService, *sql.DB) {
 	return &PaymentService{entClient: client}, db
 }
 
+func TestBinancePayNewOrdersAreUnavailable(t *testing.T) {
+	// The retirement gate runs before touching storage or sending a provider request.
+	s := &PaymentService{}
+	for _, kind := range []string{"", payment.OrderTypeBalance, payment.OrderTypeSubscription} {
+		result, err := s.CreateOrder(context.Background(), CreateOrderRequest{PaymentType: payment.TypeBinancePay, OrderType: kind})
+		require.Nil(t, result)
+		require.Equal(t, "PAYMENT_METHOD_UNAVAILABLE", infraerrors.Reason(err))
+	}
+}
+
+func TestBinancePaySelectedAliasInstanceIsUnavailable(t *testing.T) {
+	s := &PaymentService{}
+	for _, alias := range []string{payment.TypeAlipay, payment.TypeWxpay, "custom_usdt"} {
+		t.Run(alias, func(t *testing.T) {
+			sel := &payment.InstanceSelection{ProviderKey: payment.TypeBinancePay, SupportedTypes: alias}
+			err := s.validateSelectedCreateOrderInstance(context.Background(), CreateOrderRequest{PaymentType: alias}, sel)
+			require.Equal(t, "PAYMENT_METHOD_UNAVAILABLE", infraerrors.Reason(err))
+		})
+	}
+	// Other providers still accept their advertised methods.
+	require.NoError(t, s.validateSelectedCreateOrderInstance(context.Background(), CreateOrderRequest{PaymentType: payment.TypeAlipay}, &payment.InstanceSelection{ProviderKey: payment.TypeAlipay}))
+}
+
 func TestBinancePostgresAccounting(t *testing.T) {
 	s, db := binancePostgresTestService(t)
 	ctx := context.Background()
 	user := invoiceTestUser(t, s.entClient)
 	create := func(prefix string) (*dbent.PaymentOrder, error) {
-		order, _, err := s.createOrderInTx(ctx, CreateOrderRequest{UserID: user.ID, PaymentType: payment.TypeBinancePay, OrderType: payment.OrderTypeBalance}, &User{ID: user.ID, Email: user.Email}, nil, &PaymentConfig{OrderTimeoutMin: 120, MaxPendingOrders: 64}, 10, 10, 0, 10, 0, &payment.InstanceSelection{ProviderKey: payment.TypeBinancePay, InstanceID: "1", Config: map[string]string{"receiverId": "123", "amountPrefix": prefix}})
+		order, err := s.createOrderInTx(ctx, CreateOrderRequest{UserID: user.ID, PaymentType: payment.TypeBinancePay, OrderType: payment.OrderTypeBalance}, &User{ID: user.ID, Email: user.Email}, nil, &PaymentConfig{OrderTimeoutMin: 120, MaxPendingOrders: 64}, 10, 10, 0, 10, 0, &payment.InstanceSelection{ProviderKey: payment.TypeBinancePay, InstanceID: "1", Config: map[string]string{"receiverId": "123", "amountPrefix": prefix}})
 		return order, err
 	}
 	type result struct {
@@ -105,7 +143,7 @@ func TestBinancePostgresAccounting(t *testing.T) {
 		units, err := payment.AmountToMinorUnit(amount, "USDT")
 		require.NoError(t, err)
 		require.Contains(t, []int64{1, 2}, (units%1000000)/10000)
-		require.LessOrEqual(t, r.o.ExpiresAt.Sub(r.o.CreatedAt), time.Hour)
+		require.WithinDuration(t, r.o.CreatedAt.Add(120*time.Minute), r.o.ExpiresAt, time.Second)
 		var stored string
 		require.NoError(t, db.QueryRow("SELECT pay_amount::text FROM payment_orders WHERE id=$1", r.o.ID).Scan(&stored))
 		require.Equal(t, amount, stored)

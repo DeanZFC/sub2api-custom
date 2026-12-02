@@ -60,6 +60,12 @@ func testDB(t *testing.T) *sql.DB {
 	require.NoError(t, err)
 	_, err = db.Exec(string(raw))
 	require.NoError(t, err)
+	countingSQL, err := migrations.FS.ReadFile("378_qq_bot_checkin_counting.sql")
+	require.NoError(t, err)
+	for range 2 {
+		_, err = db.Exec(string(countingSQL))
+		require.NoError(t, err)
+	}
 	querySQL, err := migrations.FS.ReadFile("327_qq_bot_site_queries.sql")
 	require.NoError(t, err)
 	for range 2 {
