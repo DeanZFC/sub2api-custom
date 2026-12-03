@@ -35,8 +35,8 @@ func TestCheckinEligibilityPayoutAndPreview(t *testing.T) {
 	require.Contains(t, preview.CheckinRule, "或 （累计成功 API 调用满 2 次（单次实际计费金额 > USD 0.001） 且 近 7 天有效充值满 USD 10.00）")
 	text, err := s.reward(ctx, c, Job{GroupID: "group", MemberID: "multi"}, "checkin")
 	require.NoError(t, err)
-	require.Contains(t, text, "签到暂不满足")
-	require.Contains(t, text, "已达标（当前 2）")
+	require.Contains(t, text, "签到未达标")
+	require.Contains(t, text, "累计有效调用 2/2 次")
 	var count int
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM qq_bot_rewards WHERE user_id=$1`, uid).Scan(&count))
 	require.Zero(t, count)
@@ -159,7 +159,7 @@ func TestCheckinEligibilityRecentRechargeWaitsForRefund(t *testing.T) {
 	select {
 	case result := <-done:
 		require.NoError(t, result.err)
-		require.Contains(t, result.text, "签到暂不满足")
+		require.Contains(t, result.text, "签到未达标")
 	case <-time.After(5 * time.Second):
 		t.Fatal("check-in did not resume")
 	}

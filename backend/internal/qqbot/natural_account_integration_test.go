@@ -57,7 +57,7 @@ func TestQQNaturalAccountQueriesBypassModelAndKeepPrivate(t *testing.T) {
 		for i, test := range []struct{ question, want string }{
 			{"帮我看一下我的余额", "余额：USD 12.50"},
 			{"看看我今天的用量", "今日用量"},
-			{"我还有多少次抽奖", "剩余抽奖次数：0 次"},
+			{"我还有多少次抽奖", "剩余抽奖：0 次"},
 		} {
 			id := fmt.Sprintf("%s-direct-%d", eventType, i)
 			e := sharedTestEvent(id, "group", "member", "<@this-bot> "+test.question)

@@ -77,12 +77,12 @@ func (s *Service) inviteInfo(ctx context.Context, c Config, j Job) (string, erro
 		return "邀请活动未开启。", nil
 	}
 	requirement := c.inviteRechargeRequirement()
-	conditions := "**参与条件**\n通过官方邀请，7 天内入群并留群。\n双方绑定账号，每位受邀账号限奖一次。"
+	conditions := "官方邀请后 7 天内入群并留群；双方绑定，每位受邀账号限奖一次。"
 	var userID int64
 	err := s.db.QueryRowContext(ctx, `SELECT b.user_id FROM qq_bot_bindings b JOIN users u ON u.id=b.user_id
  WHERE b.app_id=$1 AND b.member_id=$2 AND u.status='active' AND u.deleted_at IS NULL`, c.AppID, j.MemberID).Scan(&userID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Sprintf("🎁 **邀请奖励**\n每人奖励：%s\n每日上限：%d 人\n\n%s\n%s\n\n请先发送“绑定 邮箱或绑定码”绑定网站账号。",
+		return fmt.Sprintf("🎁 **邀请奖励**\n每人奖励：%s\n每日上限：%d 人\n%s\n%s\n请先绑定：绑定 邮箱或绑定码",
 			c.inviteRewardDescription(), c.InviteDailyLimit, conditions, requirement.invite()), nil
 	}
 	if err != nil {
@@ -101,8 +101,8 @@ func (s *Service) inviteInfo(ctx context.Context, c Config, j Job) (string, erro
 	if err != nil {
 		return "", err
 	}
-	info := fmt.Sprintf("🎁 **邀请奖励**\n每人奖励：%s\n今日入群：%d 人\n今日已奖励：%d/%d 人（北京时间）\n\n%s\n%s",
-		c.inviteRewardDescription(), joined, rewarded, c.InviteDailyLimit, conditions, requirement.invite())
+	info := fmt.Sprintf("🎁 **邀请奖励**\n每人奖励：%s\n今日入群：%d 人 · 今日已奖励：%d/%d 人（北京时间）\n%s",
+		c.inviteRewardDescription(), joined, rewarded, c.InviteDailyLimit, conditions)
 	if requirement.enabled() {
 		eligibility, eligibilityErr := requirement.eligibility(ctx, s.db, userID, false)
 		if eligibilityErr != nil {
@@ -112,7 +112,7 @@ func (s *Service) inviteInfo(ctx context.Context, c Config, j Job) (string, erro
 		if !requirement.satisfied(eligibility) {
 			status = "未满足"
 		}
-		info += fmt.Sprintf("\n\n充值资格：%s\n累计充值：USD %s\n近 %d 天充值：USD %s", status, eligibility.Total.StringFixed(2), requirement.windowDays(), eligibility.Recent.StringFixed(2))
+		info += fmt.Sprintf("\n充值资格：%s（邀请人）\n%s", status, requirement.progress(eligibility))
 	}
 	return info, nil
 }

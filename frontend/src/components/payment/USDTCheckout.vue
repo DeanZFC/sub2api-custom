@@ -28,7 +28,7 @@
                 <p class="font-mono text-2xl font-bold text-gray-900 dark:text-gray-100" data-testid="usdt-amount">{{ order.usdt.exact_amount }} <span class="text-sm">USDT</span></p>
                 <button type="button" class="btn btn-secondary btn-sm" @click="copy(order.usdt.exact_amount)">{{ t('payment.usdt.copy') }}</button>
               </div>
-              <dl v-if="order.usdt.base_amount && order.usdt.discount_amount" class="mt-3 space-y-1 text-xs text-gray-500 dark:text-gray-400" data-testid="usdt-discount">
+              <dl v-if="order.usdt.base_amount && Number(order.usdt.discount_amount) > 0" class="mt-3 space-y-1 text-xs text-gray-500 dark:text-gray-400" data-testid="usdt-discount">
                 <div class="flex justify-between gap-3"><dt>{{ t('payment.usdt.baseAmount') }}</dt><dd>{{ order.usdt.base_amount }} USDT</dd></div>
                 <div class="flex justify-between gap-3 text-emerald-700 dark:text-emerald-300"><dt>{{ t('payment.usdt.discountAmount') }}</dt><dd>−{{ order.usdt.discount_amount }} USDT</dd></div>
               </dl>

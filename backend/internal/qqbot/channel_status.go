@@ -102,7 +102,7 @@ func formatChannelStatus(report *ChannelStatusReport) []string {
 	if !report.UpdatedAt.IsZero() {
 		updated = report.UpdatedAt.In(time.FixedZone("Asia/Shanghai", 8*60*60)).Format("2006-01-02 15:04") + "（北京时间）"
 	}
-	header := "📊 **渠道状态**\n近 90 分钟\n更新：" + updated
+	header := "📊 **渠道状态** · 近 90 分钟\n更新：" + updated
 	if report.Backfilling {
 		header += "\n正在补齐数据"
 	} else if report.PartialCoverage {
@@ -133,9 +133,9 @@ func formatChannelStatusMetric(metric ChannelStatusMetric, throughput bool) stri
 	var text string
 	if !metric.InsufficientSamples {
 		// Match the web dashboard's success KPI, including ignored error categories.
-		text = fmt.Sprintf("成功率：%.2f%%\n错误率：%.2f%%", (1-metric.ErrorRate)*100, metric.ErrorRate*100)
+		text = fmt.Sprintf("成功率：%.2f%% · 错误率：%.2f%%", (1-metric.ErrorRate)*100, metric.ErrorRate*100)
 	} else {
-		text = "成功率样本不足\n错误率样本不足"
+		text = "成功率/错误率：样本不足"
 	}
 	if metric.CacheRate == nil {
 		text += "\n缓存率：-"
@@ -148,12 +148,12 @@ func formatChannelStatusMetric(metric ChannelStatusMetric, throughput bool) stri
 		text += fmt.Sprintf("\n首 Token P50：%.2f 秒", float64(*metric.TTFTP50Ms)/1000)
 	}
 	if metric.OutputTPS == nil {
-		text += "\n输出 TPS：暂无数据"
+		text += " · 输出 TPS：暂无数据"
 	} else {
-		text += fmt.Sprintf("\n输出 TPS：%.2f token/s", *metric.OutputTPS)
+		text += fmt.Sprintf(" · 输出 TPS：%.2f token/s", *metric.OutputTPS)
 	}
 	if throughput {
-		text += fmt.Sprintf("\nRPM：%.2f\n总吞吐：%.2f token/s", metric.RPM, metric.TokensPerSecond)
+		text += fmt.Sprintf("\nRPM：%.2f · 总吞吐：%.2f token/s", metric.RPM, metric.TokensPerSecond)
 	}
 	return text
 }

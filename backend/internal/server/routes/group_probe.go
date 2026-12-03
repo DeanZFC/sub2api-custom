@@ -70,6 +70,7 @@ func NewGroupProbeExecutor(gateway *handler.GatewayHandler, openai *handler.Open
 			result.Detail = w.failure(ctx, meter.CompletedForward)
 			result.Success = result.Detail == ""
 		}
+		meter.RecordUsage(result, w.status)
 		return result
 	}
 }

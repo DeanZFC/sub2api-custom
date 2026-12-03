@@ -198,7 +198,7 @@ func (s *PaymentService) prepareUSDTQuote(ctx context.Context, req *CreateOrderR
 	return amount, value.InexactFloat64(), nil
 }
 
-// Select the smallest available discount, in cents, capped at 1% of the
+// Start with zero discount, then increase in cents, capped at 1% of the
 // original converted quote. Never widen the range when all amounts are held.
 func usdtDiscountBounds(base int64, depositDust string) (int64, int64, error) {
 	if base <= 0 || base > 100000000 {
@@ -218,7 +218,7 @@ func usdtDiscountBounds(base int64, depositDust string) (int64, int64, error) {
 			minimum = dustMinimum
 		}
 	}
-	return minimum, base - 1, nil
+	return minimum, base, nil
 }
 
 func reserveUSDTAmount(ctx context.Context, tx *dbent.Tx, order *dbent.PaymentOrder) error {

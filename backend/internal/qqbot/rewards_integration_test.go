@@ -23,7 +23,7 @@ func TestQQBotMyRewardsSummarizesHistoryByCategory(t *testing.T) {
 	job := Job{MemberID: "member"}
 	info, err := s.myRewards(ctx, c, job)
 	require.NoError(t, err)
-	require.Equal(t, "🎁 **累计奖励**\n合计：USD 0.00\n\n抽奖：USD 0.00\n邀请：USD 0.00\n签到：USD 0.00\n成长：USD 0.00\n连签：USD 0.00\n排行：USD 0.00\n\n活动优惠券：累计 0 张，当前可用 0 张\n发送「我的优惠券」查看网站券包及使用规则。", info)
+	require.Equal(t, "🎁 **累计奖励**\n合计：USD 0.00", info)
 	_, err = db.Exec(`INSERT INTO qq_bot_rewards(reward_key,app_id,group_id,member_id,user_id,kind,amount,created_at) VALUES
  ('lottery-1','app','group','member',$1,'lottery',2.50,NOW()-INTERVAL '60 days'),
  ('lottery-2','app','other-group','member',$1,'lottery',0.75,NOW()),
@@ -38,7 +38,7 @@ func TestQQBotMyRewardsSummarizesHistoryByCategory(t *testing.T) {
 	require.NoError(t, err)
 	info, err = s.myRewards(ctx, c, job)
 	require.NoError(t, err)
-	require.Equal(t, "🎁 **累计奖励**\n合计：USD 8.55\n\n抽奖：USD 3.25\n邀请：USD 2.50\n签到：USD 0.30\n成长：USD 1.25\n连签：USD 0.50\n排行：USD 0.75\n\n活动优惠券：累计 0 张，当前可用 0 张\n发送「我的优惠券」查看网站券包及使用规则。", info)
+	require.Equal(t, "🎁 **累计奖励**\n合计：USD 8.55\n抽奖：USD 3.25\n邀请：USD 2.50\n签到：USD 0.30\n成长：USD 1.25\n连签：USD 0.50\n排行：USD 0.75", info)
 
 	_, err = db.Exec(`INSERT INTO qq_bot_rewards(reward_key,app_id,group_id,member_id,user_id,kind,amount) VALUES('historical','app','group','member',$1,'redemption',2)`, uid)
 	require.NoError(t, err)
@@ -49,12 +49,12 @@ func TestQQBotMyRewardsSummarizesHistoryByCategory(t *testing.T) {
 
 	info, err = s.myRewards(ctx, c, Job{MemberID: "unbound"})
 	require.NoError(t, err)
-	require.Equal(t, "请先发送“绑定 邮箱或绑定码”绑定网站账号。", info)
+	require.Equal(t, "请先绑定：绑定 邮箱或绑定码", info)
 	_, err = db.Exec(`UPDATE users SET status='disabled' WHERE id=$1`, uid)
 	require.NoError(t, err)
 	info, err = s.myRewards(ctx, c, job)
 	require.NoError(t, err)
-	require.Equal(t, "请先发送“绑定 邮箱或绑定码”绑定网站账号。", info)
+	require.Equal(t, "请先绑定：绑定 邮箱或绑定码", info)
 }
 
 func TestQQBotMyRewardsCommandSettlesInvitesWithoutDuplicatePayouts(t *testing.T) {
@@ -96,7 +96,7 @@ func TestQQBotMyRewardsCommandSettlesInvitesWithoutDuplicatePayouts(t *testing.T
 		require.Contains(t, reply, "<qqbot-at-user id=\""+member+"\" />\n🎁 **累计奖励**")
 		require.Contains(t, reply, "🎁 **累计奖励**")
 		for _, category := range []string{"抽奖", "签到", "成长", "连签", "排行"} {
-			require.Contains(t, reply, category+"：USD 0.00")
+			require.NotContains(t, reply, category+"：USD 0.00")
 		}
 	}
 	addInvite := func(group, member string) {
@@ -106,7 +106,7 @@ func TestQQBotMyRewardsCommandSettlesInvitesWithoutDuplicatePayouts(t *testing.T
 	}
 	addInvite("group", "first-invitee")
 	query("invitee-query", "first-invitee")
-	require.Contains(t, reply, "邀请：USD 0.00")
+	require.NotContains(t, reply, "邀请：USD 0.00")
 	require.Contains(t, reply, "合计：USD 0.00")
 	var balance float64
 	require.NoError(t, db.QueryRow(`SELECT balance FROM users WHERE id=$1`, inviter).Scan(&balance))

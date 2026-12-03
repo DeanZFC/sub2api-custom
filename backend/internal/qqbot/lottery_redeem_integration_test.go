@@ -46,11 +46,11 @@ func TestLotteryCountsHistoricalAndNewBalanceRedemptions(t *testing.T) {
 	require.Equal(t, int64(1), state.Remaining)
 	reply, err := s.lotteryInfo(ctx, c, Job{MemberID: "member"}, false)
 	require.NoError(t, err)
-	require.Contains(t, reply, "剩余抽奖次数：1 次")
+	require.Contains(t, reply, "剩余抽奖：1 次")
 
 	reply, err = s.drawLottery(ctx, c, Job{ID: "redeemed-draw", MemberID: "member", GroupID: "group"})
 	require.NoError(t, err)
-	require.Contains(t, reply, "奖励额度：USD 1.00")
+	require.Contains(t, reply, "到账：USD 1.00")
 	// The prize writes an admin_balance ledger row and must not create new chances.
 	state, err = s.LotteryState(ctx, uid)
 	require.NoError(t, err)
@@ -140,7 +140,7 @@ func TestLotteryConcurrentDrawsUseRedeemedChancesOnce(t *testing.T) {
 			if err != nil {
 				failed.Add(1)
 			}
-			if strings.Contains(reply, "奖励额度：USD 1.00") {
+			if strings.Contains(reply, "到账：USD 1.00") {
 				won.Add(1)
 			}
 		}(i)

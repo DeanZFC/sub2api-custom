@@ -11,7 +11,7 @@ func (s *Service) myRewards(ctx context.Context, c Config, j Job) (string, error
 	var uid int64
 	err := s.db.QueryRowContext(ctx, `SELECT b.user_id FROM qq_bot_bindings b JOIN users u ON u.id=b.user_id WHERE b.app_id=$1 AND b.member_id=$2 AND u.status='active' AND u.deleted_at IS NULL`, c.AppID, j.MemberID).Scan(&uid)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "请先发送“绑定 邮箱或绑定码”绑定网站账号。", nil
+		return bindFirst, nil
 	}
 	if err != nil {
 		return "", err
@@ -34,7 +34,15 @@ func (s *Service) myRewards(ctx context.Context, c Config, j Job) (string, error
 	if err != nil {
 		return "", err
 	}
-	text := fmt.Sprintf("🎁 **累计奖励**\n合计：USD %.2f\n\n抽奖：USD %.2f\n邀请：USD %.2f\n签到：USD %.2f\n成长：USD %.2f\n连签：USD %.2f\n排行：USD %.2f", total, lottery, invite, checkin, growth, streak, ranking)
+	text := fmt.Sprintf("🎁 **累计奖励**\n合计：USD %.2f", total)
+	for _, item := range []struct {
+		name   string
+		amount float64
+	}{{"抽奖", lottery}, {"邀请", invite}, {"签到", checkin}, {"成长", growth}, {"连签", streak}, {"排行", ranking}} {
+		if item.amount != 0 {
+			text += fmt.Sprintf("\n%s：USD %.2f", item.name, item.amount)
+		}
+	}
 	if redemption > 0 {
 		text += fmt.Sprintf("\n历史奖励：USD %.2f", redemption)
 	}
@@ -43,6 +51,8 @@ func (s *Service) myRewards(ctx context.Context, c Config, j Job) (string, error
 	if err != nil {
 		return "", err
 	}
-	text += fmt.Sprintf("\n\n活动优惠券：累计 %d 张，当前可用 %d 张\n发送「我的优惠券」查看网站券包及使用规则。", couponTotal, couponAvailable)
+	if couponTotal > 0 {
+		text += fmt.Sprintf("\n优惠券：可用 %d / 累计 %d 张 · 查看：我的优惠券", couponAvailable, couponTotal)
+	}
 	return text, nil
 }

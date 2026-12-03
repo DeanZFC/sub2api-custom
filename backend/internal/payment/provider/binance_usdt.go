@@ -293,7 +293,7 @@ func matchUSDTDeposit(rows []binanceDeposit, order payment.OrderQueryRequest) (*
 	var found *binanceDeposit
 	for i := range rows {
 		r := &rows[i]
-		if r.Coin != "USDT" || r.Network != order.Network || NormalizeUSDTAddress(r.Network, r.Address) != NormalizeUSDTAddress(order.Network, order.Address) || r.AddressTag != "" || r.InsertTime < order.CreatedAt.UnixMilli() || r.TransferType == nil || *r.TransferType != 0 {
+		if r.Coin != "USDT" || r.Network != order.Network || NormalizeUSDTAddress(r.Network, r.Address) != NormalizeUSDTAddress(order.Network, order.Address) || r.AddressTag != "" || r.InsertTime < order.CreatedAt.UnixMilli() || r.TransferType == nil || (*r.TransferType != 0 && *r.TransferType != 1) {
 			continue
 		}
 		amount, e := decimal.NewFromString(r.Amount)
@@ -321,5 +321,13 @@ func matchUSDTDeposit(rows []binanceDeposit, order payment.OrderQueryRequest) (*
 	default:
 		return &payment.QueryOrderResponse{Status: BinanceUSDTReview}, nil
 	}
-	return &payment.QueryOrderResponse{Status: payment.ProviderStatusPaid, TradeNo: found.TxID, Amount: expected.InexactFloat64(), PaidAt: time.UnixMilli(found.InsertTime).UTC().Format(time.RFC3339), Metadata: map[string]string{"receiver_id": order.ReceiverID, "currency": "USDT", "network": order.Network, "address": NormalizeUSDTAddress(order.Network, order.Address), "deposit_id": found.ID, "deposit_time": strconv.FormatInt(found.InsertTime, 10)}}, nil
+	// Binance may settle a withdrawal to another Binance deposit address
+	// internally. Its txId can be descriptive ("Off-chain transfer ..."), not a
+	// unique chain hash. Bind the receipt to the account and immutable deposit ID.
+	tradeNo := found.TxID
+	if *found.TransferType == 1 {
+		identity := sha256.Sum256([]byte(order.ReceiverID + "\x00" + found.ID))
+		tradeNo = fmt.Sprintf("binance-internal:%x", identity)
+	}
+	return &payment.QueryOrderResponse{Status: payment.ProviderStatusPaid, TradeNo: tradeNo, Amount: expected.InexactFloat64(), PaidAt: time.UnixMilli(found.InsertTime).UTC().Format(time.RFC3339), Metadata: map[string]string{"receiver_id": order.ReceiverID, "currency": "USDT", "network": order.Network, "address": NormalizeUSDTAddress(order.Network, order.Address), "deposit_id": found.ID, "deposit_time": strconv.FormatInt(found.InsertTime, 10)}}, nil
 }

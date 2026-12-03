@@ -61,7 +61,10 @@ func TestUSDTPostgresReservationAndFulfillment(t *testing.T) {
 	require.NoError(t, err)
 	require.WithinDuration(t, winner.CreatedAt.Add(120*time.Minute), winner.ExpiresAt, time.Second)
 	require.Equal(t, "USDT", PaymentOrderCurrency(winner))
-	require.Equal(t, "1.51", PaymentOrderUSDTDetails(winner).ExactAmount)
+	require.Equal(t, "1.52", PaymentOrderUSDTDetails(winner).ExactAmount)
+	second, err := create(1.52, "BSC")
+	require.NoError(t, err)
+	require.Equal(t, 1.51, second.PayAmount, "CNY 10 has one discounted candidate after the zero-discount amount")
 	require.NotContains(t, fmt.Sprint(winner.ProviderSnapshot), "secret")
 	for _, status := range []string{OrderStatusExpired, OrderStatusCancelled, OrderStatusCompleted} {
 		s.entClient.PaymentOrder.UpdateOneID(winner.ID).SetStatus(status).ExecX(ctx)
@@ -163,7 +166,7 @@ func TestUSDTConcurrentPendingLimitAndDiscountAllocation(t *testing.T) {
 			continue
 		}
 		created++
-		require.Equal(t, 9.99, r.order.PayAmount)
+		require.Equal(t, 10.0, r.order.PayAmount)
 	}
 	require.Equal(t, 1, created)
 	// Separate users/instances contend for the same exact-amount pool.
@@ -183,11 +186,11 @@ func TestUSDTConcurrentPendingLimitAndDiscountAllocation(t *testing.T) {
 		amounts[r.order.PayAmount] = true
 		require.Equal(t, 10.0, r.order.Amount, "discount must not lower account credit")
 	}
-	require.Equal(t, 2, conflicts)
-	for cents := 990; cents <= 999; cents++ {
+	require.Equal(t, 1, conflicts)
+	for cents := 990; cents <= 1000; cents++ {
 		require.True(t, amounts[float64(cents)/100])
 	}
-	require.Equal(t, 11, s.entClient.PaymentOrder.Query().CountX(ctx), "failed allocation rolls back the order")
+	require.Equal(t, 12, s.entClient.PaymentOrder.Query().CountX(ctx), "failed allocation rolls back the order")
 }
 
 // Exercise the public service path, including CNY credit, exchange-rate snapshot,
@@ -228,7 +231,7 @@ func TestUSDTCreateOrderAndLateRefresh(t *testing.T) {
 			body = `{"coin":"USDT","address":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","tag":""}`
 		case "/sapi/v1/capital/deposit/hisrec":
 			require.NotNil(t, created)
-			body = fmt.Sprintf(`[{"id":"late-create","coin":"USDT","network":"BSC","address":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","amount":"1.51","status":1,"transferType":0,"travelRuleStatus":0,"txId":"late-hash","insertTime":%d}]`, created.ExpiresAt.UnixMilli()+1)
+			body = fmt.Sprintf(`[{"id":"late-create","coin":"USDT","network":"BSC","address":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","amount":"1.52","status":1,"transferType":0,"travelRuleStatus":0,"txId":"late-hash","insertTime":%d}]`, created.ExpiresAt.UnixMilli()+1)
 		default:
 			return nil, fmt.Errorf("unexpected request")
 		}
@@ -241,7 +244,7 @@ func TestUSDTCreateOrderAndLateRefresh(t *testing.T) {
 	req := CreateOrderRequest{UserID: user.ID, Amount: 10, PaymentType: payment.TypeBinanceUSDT, USDTProviderID: inst.ID, USDTNetwork: "BSC", USDTRate: options[0].Rate, OrderType: payment.OrderTypeBalance}
 	result, err := s.CreateOrder(ctx, req)
 	require.NoError(t, err)
-	require.Equal(t, 1.51, result.PayAmount)
+	require.Equal(t, 1.52, result.PayAmount)
 	require.Equal(t, 1.5, result.Amount)
 	require.Equal(t, "USDT", result.Currency)
 	require.Equal(t, fmt.Sprintf("/payment/usdt?order_id=%d", result.OrderID), result.PayURL)

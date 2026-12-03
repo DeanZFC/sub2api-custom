@@ -25,7 +25,7 @@ func (s *Service) myCoupons(ctx context.Context, c Config, j Job, arg string) (s
 	var uid int64
 	err = s.db.QueryRowContext(ctx, `SELECT b.user_id FROM qq_bot_bindings b JOIN users u ON u.id=b.user_id WHERE b.app_id=$1 AND b.member_id=$2 AND u.status='active' AND u.deleted_at IS NULL`, c.AppID, j.MemberID).Scan(&uid)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "请先绑定网站账号。", nil
+		return bindFirst, nil
 	}
 	if err != nil {
 		return "", err
@@ -36,7 +36,7 @@ func (s *Service) myCoupons(ctx context.Context, c Config, j Job, arg string) (s
 	}
 	defer func() { _ = rows.Close() }()
 	var b strings.Builder
-	fmt.Fprintf(&b, "🎟 我的充值优惠券（第 %d 页）\n", page)
+	fmt.Fprintf(&b, "🎟 优惠券 · 第 %d 页\n", page)
 	n := 0
 	labels := map[string]string{"available": "可用", "reserved": "待支付锁定", "used": "已使用", "revoked": "已作废", "expired": "已过期"}
 	for rows.Next() {
@@ -74,7 +74,7 @@ func (s *Service) myCoupons(ctx context.Context, c Config, j Job, arg string) (s
 	if n == 0 {
 		_, _ = b.WriteString("暂无优惠券。\n")
 	}
-	_, _ = b.WriteString("在网站充值页选择可用优惠券，每单限用一张。")
+	_, _ = b.WriteString("网站充值时使用，每单一张。")
 	if n == 5 {
 		fmt.Fprintf(&b, "\n下一页：我的优惠券 %d", page+1)
 	}

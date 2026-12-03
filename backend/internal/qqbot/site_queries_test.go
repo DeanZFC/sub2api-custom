@@ -106,7 +106,7 @@ func TestSiteQueryChannelStatusPreservesSampleAndVisibilitySemantics(t *testing.
 	require.NoError(t, err)
 	require.Contains(t, text, "近 90 分钟")
 	require.Contains(t, text, "更新：2026-10-16 14:30（北京时间）")
-	require.Contains(t, text, "成功率样本不足")
+	require.Contains(t, text, "成功率/错误率：样本不足")
 	require.Contains(t, text, "缓存率：-\n首 Token 暂无数据")
 	require.Contains(t, text, "缓存率：0.00%")
 	require.NotContains(t, text, "RPM")

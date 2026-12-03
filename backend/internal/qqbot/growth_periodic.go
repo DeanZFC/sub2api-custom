@@ -55,9 +55,9 @@ func settlePeriodicGrowth(ctx context.Context, tx *sql.Tx, c Config, j Job, uid 
 		status := "未开启"
 		if task.LiveLotteryRecharge {
 			if task.Enabled {
-				status = "按累计有效充值实时计算，发「抽奖次数」查询"
+				status = "随有效充值变化 · 查询：抽奖次数"
 			}
-			text += fmt.Sprintf("\n\n**%d. %s**\n状态：%s\n每满 %s 奖励：%s", i+1, replyPlainLabel(task.Name), status, money(task.Target), reward.description())
+			text += fmt.Sprintf("\n\n**%d. %s**\n%s\n每满 %s：%s", i+1, replyPlainLabel(task.Name), status, money(task.Target), reward.description())
 			continue
 		}
 		if task.Enabled && reward.enabled() {
@@ -72,7 +72,7 @@ func settlePeriodicGrowth(ctx context.Context, tx *sql.Tx, c Config, j Job, uid 
 				if reward.Type == "physical" || reward.Type == "other" {
 					status += "\n奖品由管理员发放"
 				}
-				text += fmt.Sprintf("\n\n**%d. %s**\n状态：%s\n每轮奖励：%s", i+1, replyPlainLabel(task.Name), status, reward.description())
+				text += fmt.Sprintf("\n\n**%d. %s**\n%s · 每轮：%s", i+1, replyPlainLabel(task.Name), status, reward.description())
 				continue
 			}
 			consumed, cycles := decimal.Zero, int64(0)
@@ -111,7 +111,7 @@ func settlePeriodicGrowth(ctx context.Context, tx *sql.Tx, c Config, j Job, uid 
 					return "", 0, false, err
 				}
 			}
-			status = fmt.Sprintf("已结算 %d 轮\n本轮进度：%s", cycles, periodicProgressText(task.Kind, remaining, target))
+			status = fmt.Sprintf("已结算 %d 轮 · 本轮：%s", cycles, periodicProgressText(task.Kind, remaining, target))
 			if remaining.GreaterThanOrEqual(target) {
 				status += "\n待继续结算"
 			}
@@ -119,7 +119,7 @@ func settlePeriodicGrowth(ctx context.Context, tx *sql.Tx, c Config, j Job, uid 
 				status += "\n奖品由管理员发放"
 			}
 		}
-		text += fmt.Sprintf("\n\n**%d. %s**\n状态：%s\n每轮奖励：%s", i+1, replyPlainLabel(task.Name), status, reward.description())
+		text += fmt.Sprintf("\n\n**%d. %s**\n%s · 每轮：%s", i+1, replyPlainLabel(task.Name), status, reward.description())
 	}
 	return text, grants, balanceChanged, nil
 }

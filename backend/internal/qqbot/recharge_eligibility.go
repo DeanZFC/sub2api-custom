@@ -91,7 +91,20 @@ func (r RechargeRequirement) describe() string {
 }
 
 func (r RechargeRequirement) failure(activity string, e RechargeEligibility) string {
-	return fmt.Sprintf("%s暂不满足：\n%s\n\n累计充值：USD %s\n近 %d 天充值：USD %s", activity, r.describe(), e.Total.StringFixed(2), r.windowDays(), e.Recent.StringFixed(2))
+	return activity + "暂不满足：\n" + r.progress(e)
+}
+
+// Show only configured alternatives, with exact progress so rounding cannot
+// make an unmet threshold appear satisfied.
+func (r RechargeRequirement) progress(e RechargeEligibility) string {
+	parts := make([]string, 0, 2)
+	if r.MinRechargeTotal > 0 {
+		parts = append(parts, fmt.Sprintf("累计有效充值 USD %s/%s", e.Total.String(), decimal.NewFromFloat(r.MinRechargeTotal).String()))
+	}
+	if r.MinRecharge30d > 0 {
+		parts = append(parts, fmt.Sprintf("近 %d 天有效充值 USD %s/%s", r.windowDays(), e.Recent.String(), decimal.NewFromFloat(r.MinRecharge30d).String()))
+	}
+	return strings.Join(parts, " 或 ")
 }
 
 func (r RechargeRequirement) invite() string {

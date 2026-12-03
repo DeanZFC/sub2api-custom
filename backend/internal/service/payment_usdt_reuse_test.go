@@ -55,7 +55,7 @@ func TestUSDTAmountCooldownByState(t *testing.T) {
 			s := &PaymentService{entClient: client}
 			old, err := newUSDTDiscountOrder(t, s, previous, 10)
 			require.NoError(t, err)
-			require.Equal(t, 9.99, old.PayAmount)
+			require.Equal(t, 10.0, old.PayAmount)
 			if tc.receipt {
 				recordUSDTTestReceipt(t, db, old.ID)
 			}
@@ -67,9 +67,9 @@ func TestUSDTAmountCooldownByState(t *testing.T) {
 			client.PaymentOrder.DeleteOneID(old.ID).ExecX(context.Background())
 			current, err := newUSDTDiscountOrder(t, s, previous, 10)
 			require.NoError(t, err)
-			want := 9.98
+			want := 9.99
 			if tc.reusable {
-				want = 9.99
+				want = 10.0
 			}
 			require.Equal(t, want, current.PayAmount)
 		})
@@ -80,7 +80,7 @@ func TestUSDTDiscountExhaustionAndPreferredReuse(t *testing.T) {
 	client, db, previous := USDTLedgerTestOrder(t)
 	s := &PaymentService{entClient: client}
 	var first *dbent.PaymentOrder
-	for i := 1; i <= 10; i++ {
+	for i := 0; i <= 10; i++ {
 		o, err := newUSDTDiscountOrder(t, s, previous, 10)
 		require.NoError(t, err)
 		require.InDelta(t, 10-float64(i)/100, o.PayAmount, 1e-9)
@@ -101,7 +101,7 @@ func TestUSDTDiscountExhaustionAndPreferredReuse(t *testing.T) {
 	require.NoError(t, err)
 	reused, err := newUSDTDiscountOrder(t, s, previous, 10)
 	require.NoError(t, err)
-	require.Equal(t, 9.99, reused.PayAmount)
+	require.Equal(t, 10.0, reused.PayAmount)
 	metadata := usdtExpiryReceipt(reused)
 	metadata["deposit_id"] = fmt.Sprintf("old-%d", first.ID)
 	require.Error(t, s.confirmPayment(context.Background(), reused.ID, metadata["deposit_id"], reused.PayAmount, payment.TypeBinanceUSDT, metadata), "recycling an amount must not recycle its receipt")
@@ -135,9 +135,10 @@ func TestUSDTDiscountBounds(t *testing.T) {
 		dust     string
 		min, max int64
 	}{
-		{1000, "0.01", 990, 999}, {1099, "0", 1089, 1098}, {100, "", 99, 99},
-		{99, "", 99, 98}, // less than one cent of permitted discount: no candidate
-		{1000, "9.95", 996, 999}, {1000, "9.999", 1000, 999},
+		{1000, "0.01", 990, 1000}, {1099, "0", 1089, 1099}, {100, "", 99, 100},
+		{152, "0.01", 151, 152}, // a CNY 10 quote at 6.62 has two candidates
+		{99, "", 99, 99},        // less than one cent of permitted discount: original amount only
+		{1000, "9.95", 996, 1000}, {1000, "9.999", 1000, 1000},
 	} {
 		minimum, maximum, err := usdtDiscountBounds(tc.base, tc.dust)
 		require.NoError(t, err)

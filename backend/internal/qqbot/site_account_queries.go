@@ -34,7 +34,7 @@ func (s *Service) querySiteAccount(ctx context.Context, c Config, j Job, q siteQ
 		if errors.Is(err, sql.ErrNoRows) {
 			return siteQueryOutcome(bindFirst, "unavailable", "binding_required")
 		}
-		text = fmt.Sprintf("💳 **我的余额**\n余额：USD %.2f", balance)
+		text = fmt.Sprintf("💳 余额：USD %.2f", balance)
 	case "today_usage":
 		text, err = s.todayUsage(ctx, current, j, at)
 	case "lottery_chances":

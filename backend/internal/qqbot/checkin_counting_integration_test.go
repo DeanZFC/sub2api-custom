@@ -53,9 +53,9 @@ func TestCheckinCountingUnqualifiedStillPaysWithoutAdvancingRewards(t *testing.T
 	text, err := s.reward(ctx, c, j, "checkin")
 	require.NoError(t, err)
 	require.Contains(t, text, "签到成功")
-	require.Contains(t, text, "累计签到 7 天\n连签 0 天")
-	require.Contains(t, text, "未达标（当前 0）")
-	require.Contains(t, text, "当天不再补计")
+	require.Contains(t, text, "累计 7 天 · 连签 0 天")
+	require.Contains(t, text, "累计有效调用 0/2 次")
+	require.Contains(t, text, "今日不计天数，连签中断，不补计")
 	var balance float64
 	var counted bool
 	var grants int
@@ -140,8 +140,8 @@ func TestCheckinCountingQualifiedPayoutAtomicAndConcurrent(t *testing.T) {
 			continue
 		}
 		wins++
-		require.Contains(t, text, "累计签到 2 天\n连签 2 天")
-		require.Contains(t, text, "已满足天数计入条件")
+		require.Contains(t, text, "累计 2 天 · 连签 2 天")
+		require.NotContains(t, text, "未达计数条件")
 		require.Contains(t, text, "累计两天：3 次抽奖机会")
 		require.Contains(t, text, "连签奖励：2 次抽奖机会")
 	}

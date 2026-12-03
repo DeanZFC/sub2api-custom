@@ -85,7 +85,7 @@ func (r GrowthReward) description() string {
 func (r GrowthReward) deliveryNote() string {
 	switch r.Type {
 	case "coupon":
-		return "已发到网站券包，发送「我的优惠券」查看"
+		return "已发券 · 查看：我的优惠券"
 	case "balance":
 		return "已到账"
 	case "chances":

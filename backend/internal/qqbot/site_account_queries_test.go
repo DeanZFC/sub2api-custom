@@ -157,7 +157,7 @@ func TestSiteAccountLotteryChancesNeverSettlesEligibleRewards(t *testing.T) {
 	result, err := New(db, nil, false, nil).querySiteInfoDetailed(context.Background(), c, Job{AppID: c.AppID, GroupID: "group", MemberID: "trusted-member"}, siteQuery{Kind: "lottery_chances"})
 	require.NoError(t, err)
 	require.Equal(t, "succeeded", result.Decision.Status)
-	require.Contains(t, result.Text, "剩余抽奖次数：3 次")
+	require.Contains(t, result.Text, "剩余抽奖：3 次")
 	require.NotContains(t, result.Text, "再充值")
 	require.NoError(t, mock.ExpectationsWereMet(), "no settlement or balance mutation may occur")
 }

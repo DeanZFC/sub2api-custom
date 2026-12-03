@@ -28,6 +28,7 @@
       >
         <template #cell-user="{ row }">
           <span v-if="row.inbound_endpoint === '/internal/channel-quality' && !row.user_id" class="badge badge-primary">{{ t('admin.tests.experience.scheduled') }}</span>
+          <span v-else-if="row.inbound_endpoint === '/internal/group-probe' && !row.user_id" class="badge badge-primary">{{ t('channelMonitorV2.probes.title') }}</span>
           <div v-else class="text-sm">
             <button
               v-if="row.user?.email"

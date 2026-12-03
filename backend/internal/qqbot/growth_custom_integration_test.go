@@ -98,5 +98,5 @@ func TestGrowthCustomStreakInterval(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, text, "连签 3 天")
 	require.Contains(t, text, "连签奖励：2 次")
-	require.Contains(t, text, "距下次奖励 3 天")
+	require.Contains(t, text, "连签奖励还需 3 天")
 }

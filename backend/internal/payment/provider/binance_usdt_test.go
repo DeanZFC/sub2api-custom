@@ -144,7 +144,7 @@ func TestUSDTDepositMatching(t *testing.T) {
 	require.Equal(t, 1.52, result.Amount)
 	require.Equal(t, "deposit-1", result.Metadata["deposit_id"])
 	cases := map[string]func(*binanceDeposit){
-		"internal": func(r *binanceDeposit) { r.TransferType = usdtInt(1) }, "unknown transfer": func(r *binanceDeposit) { r.TransferType = nil },
+		"unsupported transfer": func(r *binanceDeposit) { r.TransferType = usdtInt(2) }, "unknown transfer": func(r *binanceDeposit) { r.TransferType = nil },
 		"wrong coin": func(r *binanceDeposit) { r.Coin = "USDC" }, "wrong network": func(r *binanceDeposit) { r.Network = "ETH" }, "wrong address": func(r *binanceDeposit) { r.Address = "0x" + strings.Repeat("b", 40) }, "memo": func(r *binanceDeposit) { r.AddressTag = "123" }, "short": func(r *binanceDeposit) { r.Amount = "1.51999999" }, "extra": func(r *binanceDeposit) { r.Amount = "1.52000001" }, "old": func(r *binanceDeposit) { r.InsertTime = order.CreatedAt.UnixMilli() - 1 },
 	}
 	for name, change := range cases {
@@ -197,6 +197,49 @@ func TestUSDTDepositMatching(t *testing.T) {
 	_, err = matchUSDTDeposit([]binanceDeposit{row}, order)
 	require.Error(t, err)
 }
+func TestUSDTBinanceInternalDepositMatching(t *testing.T) {
+	order, row := usdtFixture()
+	row.TransferType = usdtInt(1)
+	row.TxID = "Off-chain transfer"
+	got, err := matchUSDTDeposit([]binanceDeposit{row}, order)
+	require.NoError(t, err)
+	require.Equal(t, payment.ProviderStatusPaid, got.Status)
+	require.True(t, strings.HasPrefix(got.TradeNo, "binance-internal:"))
+	require.Equal(t, row.ID, got.Metadata["deposit_id"])
+	again, err := matchUSDTDeposit([]binanceDeposit{row, row}, order)
+	require.NoError(t, err)
+	require.Equal(t, got.TradeNo, again.TradeNo)
+	other := row
+	other.ID = "another-deposit"
+	separate, err := matchUSDTDeposit([]binanceDeposit{other}, order)
+	require.NoError(t, err)
+	require.NotEqual(t, got.TradeNo, separate.TradeNo, "descriptive txIds must not collide across deposits")
+	ambiguous, err := matchUSDTDeposit([]binanceDeposit{row, other}, order)
+	require.NoError(t, err)
+	require.Equal(t, BinanceUSDTReview, ambiguous.Status)
+	for _, change := range []func(*binanceDeposit){
+		func(r *binanceDeposit) { r.Status = usdtInt(0) },
+		func(r *binanceDeposit) { r.TravelRuleStatus = usdtInt(1) },
+	} {
+		unconfirmed := row
+		change(&unconfirmed)
+		result, err := matchUSDTDeposit([]binanceDeposit{unconfirmed}, order)
+		require.NoError(t, err)
+		require.Equal(t, BinanceUSDTConfirming, result.Status)
+	}
+	for _, change := range []func(*binanceDeposit){
+		func(r *binanceDeposit) { r.Amount = "1.53" },
+		func(r *binanceDeposit) { r.Network = "ETH" },
+		func(r *binanceDeposit) { r.Address = "0x" + strings.Repeat("b", 40) },
+	} {
+		wrong := row
+		change(&wrong)
+		result, err := matchUSDTDeposit([]binanceDeposit{wrong}, order)
+		require.NoError(t, err)
+		require.Equal(t, payment.ProviderStatusPending, result.Status)
+	}
+}
+
 func TestUSDTReadOnlyAddressAndHistory(t *testing.T) {
 	order, row := usdtFixture()
 	reads := 0

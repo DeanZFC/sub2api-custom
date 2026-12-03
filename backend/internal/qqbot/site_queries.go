@@ -164,24 +164,25 @@ func siteQueryPage(blocks []string, page int, command string) string {
 	}
 	pages := (len(blocks) + 4) / 5
 	if page < 1 || page > pages {
-		return fmt.Sprintf("查询结果共 %d 页，请指定有效页码。", pages)
+		return fmt.Sprintf("共 %d 页，请指定页码。", pages)
 	}
 	body := strings.Join(blocks[(page-1)*5:min(page*5, len(blocks))], "\n\n")
 	if utf8.RuneCountInString(body) > 5000 {
 		if command == "" {
-			return "查询结果较长，请缩小范围到具体活动后再查询。"
+			return "内容较多，请指定活动。"
 		}
 		if page > 1 {
 			command += fmt.Sprintf(" %d", page)
 		}
-		return "查询结果较长，请通过 " + command + " 查看完整内容。"
+		return "内容较多，请发送「" + command + "」查看。"
 	}
 	if pages > 1 {
 		body += fmt.Sprintf("\n\n第 %d/%d 页", page, pages)
 		if page < pages {
-			body += fmt.Sprintf("\n可继续查询第 %d 页", page+1)
 			if command != "" {
-				body += fmt.Sprintf("；指令：%s %d", command, page+1)
+				body += fmt.Sprintf("\n下一页：%s %d", command, page+1)
+			} else {
+				body += fmt.Sprintf("\n可继续查询第 %d 页", page+1)
 			}
 		}
 	}
@@ -291,7 +292,7 @@ func siteCheckinRules(c CheckinConfig) string {
 		if milestone.Repeat {
 			mode, frequency = "每累计签到", "达标可重复获得"
 		}
-		text += fmt.Sprintf("\n\n%s：%s %d 天\n奖励：%s（%s）", replyPlainLabel(milestone.Name), mode, milestone.Days, milestone.Reward.description(), frequency)
+		text += fmt.Sprintf("\n%s：%s %d 天 → %s（%s）", replyPlainLabel(milestone.Name), mode, milestone.Days, milestone.Reward.description(), frequency)
 		text += siteRuleClaimInstructions(milestone.Reward)
 	}
 	return text

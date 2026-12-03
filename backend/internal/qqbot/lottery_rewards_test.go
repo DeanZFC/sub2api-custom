@@ -38,14 +38,16 @@ func TestLotteryPrizeChancesValidationAndLegacyCompatibility(t *testing.T) {
 
 func TestLotteryPrizeDescriptionsAndReturnedChances(t *testing.T) {
 	require.Equal(t, "USD 0.00", (LotteryPrize{}).description())
+	require.Equal(t, "充值优惠券 × 2", (LotteryPrize{CouponQuantity: 2}).description())
+	require.Equal(t, "充值优惠券 × 2 + USD 1.25 + 抽奖次数 3 次", (LotteryPrize{CouponQuantity: 2, Amount: 1.25, Chances: 3}).description())
 	require.Equal(t, "抽奖次数 2 次", (LotteryPrize{Chances: 2}).description())
 	require.Equal(t, "USD 1.25 + 抽奖次数 3 次", (LotteryPrize{Amount: 1.25, Chances: 3}).description())
 	state := LotteryState{Remaining: 4, Used: 1}
 	cfg := defaultLotteryConfig()
 	cfg.GuaranteeEnabled, cfg.GuaranteeEvery = true, 3
 	result := lotteryResult(cfg, state, []lotteryOutcome{{prize: LotteryPrize{Name: "再来一次", Chances: 1}}})
-	require.Contains(t, result, "奖励抽奖次数：1 次")
-	require.Contains(t, result, "剩余抽奖次数：4 次")
+	require.Contains(t, result, "获赠抽奖：1 次")
+	require.Contains(t, result, "剩余抽奖：4 次")
 	require.Contains(t, result, "距保底 1 次")
 	result = lotteryResult(cfg, state, []lotteryOutcome{
 		{prize: LotteryPrize{Name: "双倍幸运", Amount: .125, Chances: 2}},
@@ -53,8 +55,8 @@ func TestLotteryPrizeDescriptionsAndReturnedChances(t *testing.T) {
 		{prize: LotteryPrize{Name: "谢谢参与"}},
 	})
 	require.Contains(t, result, "双倍幸运 × 2")
-	require.Contains(t, result, "合计奖励额度：USD 0.25")
-	require.Contains(t, result, "合计奖励抽奖次数：4 次")
-	require.Contains(t, result, "剩余抽奖次数：5 次")
-	require.Contains(t, result, "本次触发保底抽奖 1 次")
+	require.Contains(t, result, "合计到账：USD 0.25")
+	require.Contains(t, result, "合计获赠抽奖：4 次")
+	require.Contains(t, result, "剩余抽奖：5 次")
+	require.Contains(t, result, "触发保底 1 次")
 }

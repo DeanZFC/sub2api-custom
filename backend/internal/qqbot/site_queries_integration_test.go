@@ -131,7 +131,7 @@ func TestSiteAccountQueriesReadOnlyAndBoundToCurrentMember(t *testing.T) {
 			require.Contains(t, result.Text, "余额：USD 12.50")
 		}
 		if kind == "lottery_chances" {
-			require.Contains(t, result.Text, "剩余抽奖次数：0 次", "query must not settle the eligible binding reward")
+			require.Contains(t, result.Text, "剩余抽奖：0 次", "query must not settle the eligible binding reward")
 		}
 		require.Equal(t, before, siteQueryMutationSnapshot(t, db, first))
 	}

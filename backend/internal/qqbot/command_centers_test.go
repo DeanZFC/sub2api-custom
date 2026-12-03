@@ -22,7 +22,7 @@ func TestCommandPagesShowDirectCommandsAndPrefillButtons(t *testing.T) {
 	require.Equal(t, "成长任务 2", reply.Keyboard.Content.Rows[0].Buttons[0].Action.Data)
 
 	require.NoError(t, s.sendCommandPage(context.Background(), c, j, "成长任务", body, "bad"))
-	require.Equal(t, "用法：成长任务；翻页：成长任务 页码。", (*replies)[1].text())
+	require.Equal(t, "用法：成长任务 [页码]", (*replies)[1].text())
 	require.NoError(t, s.sendCommandPage(context.Background(), c, j, "成长任务", body, "3"))
 	require.Equal(t, "共 2 页，请发送 成长任务 页码。", (*replies)[2].text())
 }

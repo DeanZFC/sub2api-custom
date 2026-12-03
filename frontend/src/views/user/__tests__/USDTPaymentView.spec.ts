@@ -41,6 +41,16 @@ describe('USDT checkout', () => {
     expect(view.emitted('settled')).toBeUndefined()
     expect(mocks.cancelOrder).not.toHaveBeenCalled()
   })
+  it('shows the original reserved amount without a zero-discount breakdown', async () => {
+    const order = { ...makeOrder(), usdt: { ...makeOrder().usdt, base_amount: '1.52', discount_amount: '0.00' } }
+    mocks.getOrder.mockResolvedValue({ data: order })
+    const view = open(order.id)
+    await flushPromises()
+    expect(view.get('[data-testid="usdt-amount"]').text()).toBe('1.52 USDT')
+    expect(view.find('[data-testid="usdt-discount"]').exists()).toBe(false)
+    await view.findAll('button').find(b => b.text() === 'payment.usdt.copy')!.trigger('click')
+    expect(mocks.copy).toHaveBeenCalledWith('1.52')
+  })
   it('shows and copies the reserved discounted amount, with the original account credit', async () => {
     const order = { ...makeOrder(), usdt: { ...makeOrder().usdt, exact_amount: '1.51', base_amount: '1.52', discount_amount: '0.01' } }
     mocks.getOrder.mockResolvedValue({ data: order })

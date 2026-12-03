@@ -43,9 +43,9 @@ func TestCheckinRollingUsageWindowBoundariesAndBillingMetrics(t *testing.T) {
 		ok, detail, err := cfg.checkEligibility(ctx, db, uid, at, false)
 		require.NoError(t, err)
 		require.False(t, ok, conditions[i].Kind)
-		require.Contains(t, detail, "当前 3")
-		require.Contains(t, detail, "当前 6.001")
-		require.Contains(t, detail, "当前 350")
+		require.Contains(t, detail, " 3/")
+		require.Contains(t, detail, " 6.001/")
+		require.Contains(t, detail, " 350/")
 		cfg.Eligibility.Groups[0].Conditions[i].Target--
 	}
 	// Moving forward expires the lower endpoint without a calendar-day reset.
@@ -54,9 +54,9 @@ func TestCheckinRollingUsageWindowBoundariesAndBillingMetrics(t *testing.T) {
 	ok, detail, err := cfg.checkCountingEligibility(ctx, db, uid, at.Add(time.Microsecond), false)
 	require.NoError(t, err)
 	require.False(t, ok)
-	require.Contains(t, detail, "当前 2")
-	require.Contains(t, detail, "当前 5.001")
-	require.Contains(t, detail, "当前 250")
+	require.Contains(t, detail, " 2/")
+	require.Contains(t, detail, " 5.001/")
+	require.Contains(t, detail, " 250/")
 }
 
 func TestCheckinRollingUsagePersistencePreviewAndPayout(t *testing.T) {
@@ -88,7 +88,7 @@ func TestCheckinRollingUsagePersistencePreviewAndPayout(t *testing.T) {
 	j := Job{GroupID: "group", MemberID: "member"}
 	text, err := s.reward(ctx, c, j, "checkin")
 	require.NoError(t, err)
-	require.Contains(t, text, "签到暂不满足")
+	require.Contains(t, text, "签到未达标")
 	// Recent usage unlocks participation, but still fails the separate day gate.
 	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,input_tokens,actual_cost,created_at) VALUES($1,'recent',100,1,NOW()-INTERVAL '1 hour')`, uid)
 	require.NoError(t, err)
@@ -98,8 +98,8 @@ func TestCheckinRollingUsagePersistencePreviewAndPayout(t *testing.T) {
 	text, err = s.reward(ctx, c, j, "checkin")
 	require.NoError(t, err)
 	require.Contains(t, text, "签到成功")
-	require.Contains(t, text, "累计签到 0 天\n连签 0 天")
-	require.Contains(t, text, "最近 24 小时消费金额满 USD 2.00")
+	require.Contains(t, text, "累计 0 天 · 连签 0 天")
+	require.Contains(t, text, "最近 24 小时消费金额 1/2 USD")
 	// Another account meets all three rolling metrics and gets counted.
 	qualified := user(t, db)
 	bind(t, db, qualified, "qualified")
@@ -107,6 +107,6 @@ func TestCheckinRollingUsagePersistencePreviewAndPayout(t *testing.T) {
 	require.NoError(t, err)
 	text, err = s.reward(ctx, c, Job{GroupID: "group", MemberID: "qualified"}, "checkin")
 	require.NoError(t, err)
-	require.Contains(t, text, "累计签到 1 天\n连签 1 天")
-	require.Contains(t, text, "已满足天数计入条件")
+	require.Contains(t, text, "累计 1 天 · 连签 1 天")
+	require.NotContains(t, text, "未达计数条件")
 }

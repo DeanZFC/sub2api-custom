@@ -224,28 +224,47 @@ func checkinConditionValue(c CheckinEligibilityCondition, progress checkinEligib
 	return decimal.NewFromInt(int64(count))
 }
 
+func (c CheckinEligibilityCondition) progressText(current decimal.Decimal) string {
+	label := checkinConditionLabel(c)
+	baseKind := checkinUsageBaseKind(c.Kind)
+	unit, note := "", ""
+	switch baseKind {
+	case "usage_count":
+		label = strings.Replace(label, "成功 API 调用", "有效调用", 1)
+		unit, note = " 次", "（单次计费 > USD 0.001）"
+	case "usage_amount", "recharge_total", "recharge_recent":
+		unit = " USD"
+	}
+	if isGrowthAmountDayKind(c.Kind) {
+		unit, note = " 天", "（每日 ≥ "+money(c.DailyAmount)+"）"
+	}
+	return fmt.Sprintf("%s %s/%s%s%s", label, current.String(), decimal.NewFromFloat(c.Target).String(), unit, note)
+}
+
 func (r CheckinEligibilityRules) evaluate(p checkinEligibilityProgress) (bool, []string) {
 	if len(r.Groups) == 0 {
 		return true, nil
 	}
 	eligible := r.Operator == "and"
 	details := []string{}
-	for i, group := range r.Groups {
+	for _, group := range r.Groups {
 		groupOK := group.Operator == "and"
+		conditions := make([]string, 0, len(group.Conditions))
 		for _, condition := range group.Conditions {
 			current := checkinConditionValue(condition, p)
 			ok := current.GreaterThanOrEqual(decimal.NewFromFloat(condition.Target))
-			status := "未达标"
-			if ok {
-				status = "已达标"
-			}
-			details = append(details, fmt.Sprintf("条件组 %d · %s：%s（当前 %s）", i+1, condition.describe(), status, current.String()))
+			conditions = append(conditions, condition.progressText(current))
 			if group.Operator == "and" {
 				groupOK = groupOK && ok
 			} else {
 				groupOK = groupOK || ok
 			}
 		}
+		detail := strings.Join(conditions, checkinJoin(group.Operator))
+		if len(r.Groups) > 1 && len(conditions) > 1 {
+			detail = "（" + detail + "）"
+		}
+		details = append(details, detail)
 		if r.Operator == "and" {
 			eligible = eligible && groupOK
 		} else {
@@ -275,7 +294,7 @@ func (c CheckinConfig) checkEligibility(ctx context.Context, db queryRower, uid 
 	if err != nil || eligible {
 		return eligible, "", err
 	}
-	return false, "签到暂不满足：\n" + c.describe() + "\n\n" + strings.Join(details, "\n"), nil
+	return false, "签到未达标：\n" + strings.Join(details, "\n"+strings.TrimSpace(checkinJoin(c.Eligibility.Operator))+" "), nil
 }
 
 // Counting uses the same metrics and AND/OR semantics as participation, but an
@@ -285,15 +304,15 @@ func (c CheckinConfig) checkCountingEligibility(ctx context.Context, db queryRow
 	if err != nil || eligible {
 		return eligible, "", err
 	}
-	return false, "签到天数计入条件未满足：\n" + strings.Join(details, "\n"), nil
+	return false, strings.Join(details, "\n"+strings.TrimSpace(checkinJoin(c.CountingEligibility.Operator))+" "), nil
 }
 
 func (c CheckinConfig) countingDescription() string {
-	text := "天数计入条件：" + c.CountingEligibility.describe("无限制，成功签到即计入累计和连续签到天数")
+	text := "天数计入条件：" + c.CountingEligibility.describe("无限制")
 	if c.CountingEligibility != nil && len(c.CountingEligibility.Groups) > 0 {
-		text += "\n签到成功时满足条件才计入累计和连续签到天数；未达标仍发放普通签到奖励，但当天不计入且中断连签，当天不再补计。"
+		text += "\n签到时未达标仍发奖励，但不计天数、连签中断，当天不再补计。"
 	}
-	return text + "\n条件变更仅影响之后的签到，历史计入结果保留。"
+	return text
 }
 
 func (r *CheckinEligibilityRules) check(ctx context.Context, db queryRower, uid int64, at time.Time, lockSources bool) (bool, []string, error) {

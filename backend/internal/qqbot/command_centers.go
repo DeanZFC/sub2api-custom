@@ -50,7 +50,7 @@ func paginateCommand(body string) []string {
 func (s *Service) sendCommandPage(ctx context.Context, c Config, j Job, cmd, body, arg string) error {
 	page, ok := commandPageNumber(arg)
 	if !ok {
-		return s.send(ctx, c, j, "用法："+cmd+"；翻页："+cmd+" 页码。", nil, 1)
+		return s.send(ctx, c, j, "用法："+cmd+" [页码]", nil, 1)
 	}
 	pages := paginateCommand(body)
 	if len(pages) == 0 {

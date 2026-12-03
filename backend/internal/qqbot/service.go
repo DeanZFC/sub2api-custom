@@ -481,7 +481,7 @@ func (s *Service) message(ctx context.Context, c Config, j *Job, e Event) error 
 	}
 	if cmd == "成长任务" || cmd == "抽奖活动" {
 		if _, ok := commandPageNumber(arg); !ok {
-			return s.send(ctx, c, *j, "用法："+cmd+"；翻页："+cmd+" 页码。", nil, 1)
+			return s.send(ctx, c, *j, "用法："+cmd+" [页码]", nil, 1)
 		}
 	}
 	text := ""
@@ -525,7 +525,7 @@ func (s *Service) message(ctx context.Context, c Config, j *Job, e Event) error 
 		} else if err != nil {
 			text = "账户信息查询失败，请稍后重试。"
 		} else {
-			text = fmt.Sprintf("💳 **我的余额**\n余额：USD %.2f", balance)
+			text = fmt.Sprintf("💳 余额：USD %.2f", balance)
 		}
 	case "今日用量":
 		var err error
@@ -558,7 +558,7 @@ func (s *Service) message(ctx context.Context, c Config, j *Job, e Event) error 
 			text, err = s.drawLotteryCount(ctx, c, *j, count)
 		}
 		if err != nil {
-			text = "抽奖处理异常，请发送 抽奖次数 查询剩余次数。"
+			text = "抽奖异常，请发「抽奖次数」核对。"
 		}
 	case "抽奖次数", "我的抽奖", "抽奖活动":
 		var err error

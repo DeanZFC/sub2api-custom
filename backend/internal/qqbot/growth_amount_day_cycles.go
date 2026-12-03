@@ -76,7 +76,7 @@ func settlePeriodicAmountDays(ctx context.Context, tx *sql.Tx, c Config, j Job, 
 	if streak && !pending && !budgetBlocked && !previous.IsZero() && previous.Before(growthPeriodStart("daily", at).AddDate(0, 0, -1)) {
 		remaining = 0
 	}
-	status := fmt.Sprintf("已结算 %d 轮\n本轮进度：%d/%d 天（每日满 USD %.2f）", cycles, remaining, needed, task.DailyAmount)
+	status := fmt.Sprintf("已结算 %d 轮 · 本轮：%d/%d 天（每日满 USD %.2f）", cycles, remaining, needed, task.DailyAmount)
 	if pending {
 		status += "\n待继续结算"
 	}

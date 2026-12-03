@@ -75,8 +75,8 @@ func TestQualifyingUsageCountControlsCheckinAndAllGrowthRewards(t *testing.T) {
 	}
 	text, err := s.reward(ctx, c, j, "checkin")
 	require.NoError(t, err)
-	require.Contains(t, text, "签到暂不满足")
-	require.Contains(t, text, qualifyingUsageDescription)
+	require.Contains(t, text, "签到未达标")
+	require.Contains(t, text, "单次计费 > USD 0.001")
 	_, grants, err := s.processGrowthTasks(ctx, c, j, time.Now(), false)
 	require.NoError(t, err)
 	require.Zero(t, grants)
@@ -118,7 +118,7 @@ func TestTodayUsageQualifyingCountPreservesSmallRequestCosts(t *testing.T) {
 	require.Contains(t, text, "请求：0 次")
 	require.Contains(t, text, "输入：20")
 	require.Contains(t, text, "费用：USD 0.0019")
-	require.Contains(t, text, "**1. small-model**\nUSD 0.0019（0 次）")
+	require.Contains(t, text, "1. small-model：USD 0.0019（0 次）")
 	require.Contains(t, text, qualifyingUsageDescription)
 	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,input_tokens,actual_cost,billing_type,created_at) VALUES($1,'small-model',10,0.0010000001,1,$2)`, uid, at)
 	require.NoError(t, err)
@@ -127,5 +127,5 @@ func TestTodayUsageQualifyingCountPreservesSmallRequestCosts(t *testing.T) {
 	require.Contains(t, text, "请求：1 次")
 	require.Contains(t, text, "输入：30")
 	require.Contains(t, text, "套餐消耗：USD 0.0010")
-	require.Contains(t, text, "**1. small-model**\nUSD 0.0029（1 次）")
+	require.Contains(t, text, "1. small-model：USD 0.0029（1 次）")
 }

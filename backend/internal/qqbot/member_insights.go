@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const bindFirst = "请先发送“绑定 邮箱或绑定码”绑定网站账号。"
+const bindFirst = "请先绑定：绑定 邮箱或绑定码"
 
 func formatUsageTokens(tokens int64) string {
 	switch {
@@ -54,8 +54,8 @@ func (s *Service) todayUsage(ctx context.Context, c Config, j Job, now time.Time
 	if err != nil {
 		return "", err
 	}
-	text := fmt.Sprintf("📊 **今日用量**\n%s（北京时间）\n\n请求：%d 次\n费用：USD %.4f\n余额扣费：USD %.4f\n套餐消耗：USD %.4f\n\n**Token 明细**\n输入：%s\n输出：%s\n缓存读取：%s\n缓存写入：%s", local.Format("2006-01-02"), count, cost, wallet, subscription, formatUsageTokens(input), formatUsageTokens(output), formatUsageTokens(read), formatUsageTokens(write))
-	text += "\n\n请求次数仅统计" + qualifyingUsageDescription + " 的记录。"
+	text := fmt.Sprintf("📊 **今日用量** · %s（北京时间）\n请求：%d 次 · 费用：USD %.4f\n余额扣费：USD %.4f · 套餐消耗：USD %.4f\nToken 输入：%s · 输出：%s\n缓存读取：%s · 缓存写入：%s", local.Format("2006-01-02"), count, cost, wallet, subscription, formatUsageTokens(input), formatUsageTokens(output), formatUsageTokens(read), formatUsageTokens(write))
+	text += "\n请求统计：" + qualifyingUsageDescription
 	if records == 0 {
 		return text, nil
 	}
@@ -74,7 +74,7 @@ func (s *Service) todayUsage(ctx context.Context, c Config, j Job, now time.Time
 			return "", err
 		}
 		rank++
-		text += fmt.Sprintf("\n\n**%d. %s**\nUSD %.4f（%d 次）", rank, replyPlainLabel(limitText(model, 100)), amount, requests)
+		text += fmt.Sprintf("\n%d. %s：USD %.4f（%d 次）", rank, replyPlainLabel(limitText(model, 100)), amount, requests)
 	}
 	return text, rows.Err()
 }

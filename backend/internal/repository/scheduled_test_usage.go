@@ -43,7 +43,11 @@ func (r *qualityOperationsRepository) RecordScheduledTestUsage(ctx context.Conte
 	if err != nil {
 		return err
 	}
-	requestID := fmt.Sprintf("channel-quality:%d", u.ReservationID)
+	prefix, endpoint := "channel-quality", "/internal/channel-quality"
+	if u.Source == "group_probe" {
+		prefix, endpoint = "group-probe", "/internal/group-probe"
+	}
+	requestID := fmt.Sprintf("%s:%d", prefix, u.ReservationID)
 	status, detail := scheduledTestTransportStatus(a)
 	typ := service.RequestTypeFromLegacy(u.Stream, false)
 	ms := func(v *float64) *int64 {
@@ -59,11 +63,11 @@ func (r *qualityOperationsRepository) RecordScheduledTestUsage(ctx context.Conte
   quality_usage,first_token_ms,duration_ms,created_at,
   input_cost,output_cost,cache_creation_cost,cache_read_cost,total_cost,actual_cost,account_stats_cost,account_rate_multiplier,billing_mode,long_context_billing_applied,requested_reasoning_effort)
  VALUES ($1,$2,$3,$4,left($5,100),left($5,100),nullif(left($6,100),''),nullif($7,''),
- '/internal/channel-quality',$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,0,$24,$25,nullif($26,''),$27,nullif($28,''))`,
+ $29,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,0,$24,$25,nullif($26,''),$27,nullif($28,''))`,
 		u.AccountID, group, setID, requestID, u.Model, a.UpstreamModel, u.ReasoningEffort, status, typ, u.Stream, u.Tokens.InputTokens,
 		u.Tokens.OutputTokens, u.Tokens.CacheCreationTokens, u.Tokens.CacheReadTokens, string(raw), ms(a.FirstTokenMS), ms(a.DurationMS), a.StartedAt,
 		u.Cost.InputCost, u.Cost.OutputCost, u.Cost.CacheCreationCost, u.Cost.CacheReadCost, u.Cost.TotalCost, u.AccountStatsCost,
-		u.AccountRateMultiplier, u.Cost.BillingMode, u.Cost.LongContextBillingApplied, u.RequestedReasoningEffort)
+		u.AccountRateMultiplier, u.Cost.BillingMode, u.Cost.LongContextBillingApplied, u.RequestedReasoningEffort, endpoint)
 	if err != nil {
 		return err
 	}
@@ -71,9 +75,9 @@ func (r *qualityOperationsRepository) RecordScheduledTestUsage(ctx context.Conte
 		_, err = tx.ExecContext(ctx, `INSERT INTO ops_error_logs
  (account_id,group_id,quality_group_set_id,platform,request_id,model,requested_model,request_path,request_type,stream,
  error_phase,error_type,error_owner,error_source,status_code,upstream_status_code,error_message,time_to_first_token_ms,duration_ms,created_at)
- VALUES ($1,$2,$3,$4,$5,left($6,100),left($6,100),'/internal/channel-quality',$7,$8,'upstream','upstream_error','provider',
+ VALUES ($1,$2,$3,$4,$5,left($6,100),left($6,100),$15,$7,$8,'upstream','upstream_error','provider',
  'upstream_http',$9,nullif($10,0),$11,$12,$13,$14)`, u.AccountID, group, setID, u.Platform, requestID, u.Model, typ, u.Stream,
-			status, a.HTTPStatus, detail, ms(a.FirstTokenMS), ms(a.DurationMS), a.StartedAt)
+			status, a.HTTPStatus, detail, ms(a.FirstTokenMS), ms(a.DurationMS), a.StartedAt, endpoint)
 		if err != nil {
 			return err
 		}

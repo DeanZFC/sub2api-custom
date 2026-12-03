@@ -351,6 +351,7 @@ func doUpstreamRequest(client *http.Client, req *http.Request, drainTimeouts ...
 		return nil, err
 	}
 	resp, err := servertiming.Do(client, req.WithContext(ctx))
+	service.ObserveGroupProbeTransport(req.Context(), resp, err)
 	if err != nil {
 		cancel()
 		return resp, err

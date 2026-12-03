@@ -24,7 +24,7 @@ func (s *Service) SetBindingEmailDelivery(delivery BindingEmailDelivery) { s.bin
 
 var ErrEmailBindingInvalid = errors.New("绑定链接无效、已过期或已使用，请回群内重新发送绑定指令")
 
-const emailBindingAccepted = "绑定申请已受理，请查收邮件并在 10 分钟内确认。"
+const emailBindingAccepted = "绑定申请已受理，请在 10 分钟内通过邮件确认。"
 const emailBindingAlreadyBound = "该邮箱已绑定其他 QQ，请联系管理员解除绑定。"
 
 type preparedBindingEmail struct {
@@ -84,7 +84,7 @@ WHERE qq_bot_email_limits.count<$4 AND qq_bot_email_limits.last_sent_at<=NOW()-(
 // after the acknowledgement so SMTP cannot delay the reply.
 func (s *Service) prepareEmailBinding(ctx context.Context, c Config, e Event, email string) (string, *preparedBindingEmail) {
 	if !validBindingEmail(email) {
-		return "邮箱格式无效，请检查后重新提交。", nil
+		return "邮箱格式无效，请检查。", nil
 	}
 	if !c.Enabled || !c.allows(e.GroupID) || e.Author.MemberID == "" {
 		return "当前群未开放账号绑定。", nil

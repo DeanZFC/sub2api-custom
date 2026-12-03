@@ -143,8 +143,14 @@ func settleGrowthForUser(ctx context.Context, tx *sql.Tx, c Config, j Job, uid i
 	if err != nil {
 		return "", 0, false, err
 	}
-	text := "🌱 **成长任务**\n每日挑战 00:00 重置，每周挑战周一 00:00 重置（北京时间）；自动补结算上一周期。"
-	if len(tasks) == 0 {
+	text := "🌱 **成长任务**"
+	for _, task := range tasks {
+		if growthTaskPeriod(task) != "once" {
+			text += "\n日/周挑战于每日/周一 00:00 重置（北京时间），上期自动补结算。"
+			break
+		}
+	}
+	if len(tasks) == 0 && len(cfg.Growth.PeriodicTasks) == 0 {
 		text += "\n暂无任务。"
 	}
 	for i, task := range tasks {
@@ -162,7 +168,7 @@ func settleGrowthForUser(ctx context.Context, tx *sql.Tx, c Config, j Job, uid i
 			granted, e := grantActivityReward(ctx, tx, c, j, uid, growthTaskRewardKey(uid, task, at), "growth", growthTaskPeriodLabel(task)+"："+task.Name, reward, at)
 			if e != nil {
 				if errors.Is(e, ErrRewardBudget) {
-					status = "预算不足，等待后续结算"
+					status = "预算不足，待结算"
 					break
 				}
 				return "", 0, false, e
@@ -177,9 +183,11 @@ func settleGrowthForUser(ctx context.Context, tx *sql.Tx, c Config, j Job, uid i
 				status = "待管理员发放"
 			}
 		}
-		text += fmt.Sprintf("\n\n**%d. %s · %s**\n状态：%s\n奖励：%s", i+1, replyPlainLabel(task.Name), growthTaskPeriodLabel(task), status, rewards[i].description())
+		text += fmt.Sprintf("\n\n**%d. %s · %s**\n%s · 奖励：%s", i+1, replyPlainLabel(task.Name), growthTaskPeriodLabel(task), status, rewards[i].description())
 	}
-	text += "\n\n达标自动发放；成长成就每账号限一次，每日和每周挑战每个周期限一次。"
+	if len(tasks) > 0 {
+		text += "\n达标自动发放；成就限一次，日/周挑战每期一次。"
+	}
 	if len(cfg.Growth.PeriodicTasks) > 0 {
 		periodic, n, changed, e := settlePeriodicGrowth(ctx, tx, c, j, uid, cfg.Growth.PeriodicTasks, progress["once"], at)
 		if e != nil {

@@ -51,7 +51,7 @@ type LotteryDrawsPage struct {
 
 const lotteryMaxDrawCount = 10
 
-const lotteryDrawUsage = "用法：抽奖 [次数]，次数为 1–10；不填默认抽 1 次。"
+const lotteryDrawUsage = "用法：抽奖 [1–10]，默认 1 次。"
 
 func lotteryDrawCount(arg string) (int, bool) {
 	if arg == "" {
@@ -75,13 +75,13 @@ func lotteryResult(cfg LotteryConfig, state LotteryState, draws []lotteryOutcome
 	var b strings.Builder
 	if len(draws) == 1 {
 		draw := draws[0]
-		fmt.Fprintf(&b, "🎉 **抽奖结果**\n奖品：%s\n奖励额度：USD %.2f", replyPlainLabel(draw.prize.Name), draw.prize.Amount)
+		fmt.Fprintf(&b, "🎉 **抽奖结果 · %s**\n到账：USD %.2f", replyPlainLabel(draw.prize.Name), draw.prize.Amount)
 		if draw.prize.Chances > 0 {
-			fmt.Fprintf(&b, "\n奖励抽奖次数：%d 次", draw.prize.Chances)
+			fmt.Fprintf(&b, "\n获赠抽奖：%d 次", draw.prize.Chances)
 		}
-		fmt.Fprintf(&b, "\n剩余抽奖次数：%d 次", state.Remaining-1+int64(draw.prize.Chances))
+		fmt.Fprintf(&b, "\n剩余抽奖：%d 次", state.Remaining-1+int64(draw.prize.Chances))
 		if draw.guaranteed {
-			_, _ = b.WriteString("\n本次触发保底抽奖")
+			_, _ = b.WriteString("\n触发保底")
 		}
 	} else {
 		fmt.Fprintf(&b, "🎉 **连抽结果（%d次）**", len(draws))
@@ -104,13 +104,13 @@ func lotteryResult(cfg LotteryConfig, state LotteryState, draws []lotteryOutcome
 		for _, name := range names {
 			fmt.Fprintf(&b, "\n%s × %d", replyPlainLabel(name), counts[name])
 		}
-		fmt.Fprintf(&b, "\n合计奖励额度：USD %s", total.StringFixed(2))
+		fmt.Fprintf(&b, "\n合计到账：USD %s", total.StringFixed(2))
 		if bonus > 0 {
-			fmt.Fprintf(&b, "\n合计奖励抽奖次数：%d 次", bonus)
+			fmt.Fprintf(&b, "\n合计获赠抽奖：%d 次", bonus)
 		}
-		fmt.Fprintf(&b, "\n剩余抽奖次数：%d 次", state.Remaining-int64(len(draws))+bonus)
+		fmt.Fprintf(&b, "\n剩余抽奖：%d 次", state.Remaining-int64(len(draws))+bonus)
 		if guaranteed > 0 {
-			fmt.Fprintf(&b, "\n本次触发保底抽奖 %d 次", guaranteed)
+			fmt.Fprintf(&b, "\n触发保底 %d 次", guaranteed)
 		}
 	}
 	if cfg.GuaranteeEnabled {
@@ -121,7 +121,7 @@ func lotteryResult(cfg LotteryConfig, state LotteryState, draws []lotteryOutcome
 		couponCount += d.prize.CouponQuantity
 	}
 	if couponCount > 0 {
-		fmt.Fprintf(&b, "\n充值优惠券：%d 张，发送「我的优惠券」查看", couponCount)
+		fmt.Fprintf(&b, "\n优惠券 %d 张 · 查看：我的优惠券", couponCount)
 	}
 	return b.String()
 }
@@ -244,7 +244,7 @@ func (s *Service) lotteryInfo(ctx context.Context, c Config, j Job, showRules bo
 	var uid int64
 	err = tx.QueryRowContext(ctx, `SELECT b.user_id FROM qq_bot_bindings b JOIN users u ON u.id=b.user_id WHERE b.app_id=$1 AND b.member_id=$2 AND u.status='active' AND u.deleted_at IS NULL`, c.AppID, j.MemberID).Scan(&uid)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "请先发送“绑定 邮箱或绑定码”绑定网站账号。", nil
+		return bindFirst, nil
 	}
 	if err != nil {
 		return "", err
@@ -255,14 +255,14 @@ func (s *Service) lotteryInfo(ctx context.Context, c Config, j Job, showRules bo
 		if cfg.rechargeRuleEnabled() {
 			fmt.Fprintf(&b, "\n累计有效充值每满 USD %.2f 送 %d 次", cfg.RechargeStep, cfg.ChancesPerStep)
 		}
-		_, _ = b.WriteString("\n每次抽奖消耗 1 次\n\n**普通奖池**")
+		_, _ = b.WriteString("\n每抽消耗 1 次\n\n**普通奖池**")
 		for _, p := range cfg.Prizes {
-			fmt.Fprintf(&b, "\n\n%s\n%s（概率 %.2f%%）", replyPlainLabel(p.Name), p.description(), float64(p.ProbabilityBPS)/100)
+			fmt.Fprintf(&b, "\n%s：%s（概率 %.2f%%）", replyPlainLabel(p.Name), p.description(), float64(p.ProbabilityBPS)/100)
 		}
 		if cfg.GuaranteeEnabled {
-			fmt.Fprintf(&b, "\n\n**保底奖池**\n累计每抽 %d 次触发（含历史）\n普通中奖不重置保底进度", cfg.GuaranteeEvery)
+			fmt.Fprintf(&b, "\n\n**保底奖池**\n每 %d 抽保底（含历史，普通中奖不重置）", cfg.GuaranteeEvery)
 			for _, p := range cfg.GuaranteePrizes {
-				fmt.Fprintf(&b, "\n\n%s\n%s（概率 %.2f%%）", replyPlainLabel(p.Name), p.description(), float64(p.ProbabilityBPS)/100)
+				fmt.Fprintf(&b, "\n%s：%s（概率 %.2f%%）", replyPlainLabel(p.Name), p.description(), float64(p.ProbabilityBPS)/100)
 			}
 		}
 		return b.String(), tx.Commit()
@@ -271,7 +271,7 @@ func (s *Service) lotteryInfo(ctx context.Context, c Config, j Job, showRules bo
 	if err != nil {
 		return "", err
 	}
-	result := fmt.Sprintf("🎟 **抽奖次数**\n剩余抽奖次数：%d 次", state.Remaining) + state.nextRechargeHint()
+	result := fmt.Sprintf("🎟 **抽奖次数**\n剩余抽奖：%d 次", state.Remaining) + state.nextRechargeHint()
 	if state.DrawsUntilGuarantee > 0 {
 		result += fmt.Sprintf("\n距保底 %d 次", state.DrawsUntilGuarantee)
 	}
@@ -320,7 +320,7 @@ func (s *Service) drawLotteryCount(ctx context.Context, c Config, j Job, count i
 	var uid int64
 	err = tx.QueryRowContext(ctx, `SELECT b.user_id FROM qq_bot_bindings b JOIN users u ON u.id=b.user_id WHERE b.app_id=$1 AND b.member_id=$2 AND u.status='active' AND u.deleted_at IS NULL`, c.AppID, j.MemberID).Scan(&uid)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "请先发送“绑定 邮箱或绑定码”绑定网站账号。", nil
+		return bindFirst, nil
 	}
 	if err != nil {
 		return "", err
@@ -356,7 +356,7 @@ func (s *Service) drawLotteryCount(ctx context.Context, c Config, j Job, count i
 	}
 	if state.Remaining < int64(count) {
 		if count > 1 {
-			return fmt.Sprintf("抽奖次数不足，本次未抽奖\n需要抽奖次数：%d 次\n剩余抽奖次数：%d 次", count, state.Remaining) + state.nextRechargeHint(), nil
+			return fmt.Sprintf("抽奖次数不足，本次未抽奖\n需 %d 次 · 剩余 %d 次", count, state.Remaining) + state.nextRechargeHint(), nil
 		}
 		return "抽奖次数不足" + state.nextRechargeHint(), nil
 	}

@@ -94,7 +94,7 @@ export default {
     probes: {
       title: 'Group probes',
       create: 'Add group probe',
-      hint: 'Choose a Chat Completions text model. Only streaming and WebSocket user requests for this group and model count, including failures. Below the threshold, probes start immediately and repeat at the chosen interval for the full duration. After another observation window, a new round starts if traffic is still low.',
+      hint: 'Choose a Chat Completions text model. Only streaming and WebSocket user requests for this group and model count, including failures. Below the threshold, probes start immediately and repeat at the chosen interval for the full duration. After another observation window, a new round starts if traffic is still low. Probes appear in usage logs and channel monitoring without charging users or counting toward the user request threshold.',
       windowMinutes: 'Observation window (minutes)',
       minRequests: 'Probe below (requests)',
       duration: 'Probe duration (minutes)',

@@ -66,7 +66,7 @@ func TestCouponCheckinGrowthAndWallet(t *testing.T) {
 	require.Equal(t, tid, history.Items[0].CouponTemplateID)
 	totals, err := s.myRewards(ctx, c, j)
 	require.NoError(t, err)
-	require.Contains(t, totals, "累计 4 张，当前可用 4 张")
+	require.Contains(t, totals, "可用 4 / 累计 4 张")
 	require.Contains(t, siteCheckinRules(cfg), "充值优惠券 × 1")
 	preview, err := s.PreviewActivities(ctx, uid)
 	require.NoError(t, err)

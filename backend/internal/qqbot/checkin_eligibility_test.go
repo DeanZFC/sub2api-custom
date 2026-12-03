@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,7 +32,9 @@ func TestCheckinEligibilityMixedOperators(t *testing.T) {
 	} {
 		ok, details := rules.evaluate(checkinEligibilityProgress{lifetime: growthProgress{recharge: decimal.RequireFromString(tc.recharge), spent: decimal.RequireFromString(tc.spent), usage: tc.calls}})
 		require.Equal(t, tc.want, ok)
-		require.Len(t, details, 3)
+		require.Len(t, details, 2)
+		require.Contains(t, details[1], " 且 ")
+		require.True(t, strings.HasPrefix(details[1], "（"), "mixed groups must retain parentheses")
 	}
 	rules.Operator = "and"
 	rules.Groups[1].Operator = "or"
@@ -45,6 +48,8 @@ func TestCheckinEligibilityMixedOperators(t *testing.T) {
 		ok, _ := rules.evaluate(checkinEligibilityProgress{lifetime: growthProgress{recharge: decimal.NewFromInt(tc.recharge), spent: decimal.NewFromInt(tc.spent), usage: tc.calls}})
 		require.Equal(t, tc.want, ok)
 	}
+	_, details := rules.evaluate(checkinEligibilityProgress{})
+	require.Contains(t, details[1], " 或 ")
 	require.Contains(t, (CheckinConfig{Eligibility: rules}).describe(), "累计有效充值满 USD 50.00 且 （累计成功 API 调用满 100 次（单次实际计费金额 > USD 0.001） 或 累计消费金额满 USD 5.00）")
 }
 
@@ -130,9 +135,8 @@ func TestCheckinCountingRulesDefaultsValidationAndDisplay(t *testing.T) {
 	text := siteCheckinRules(c)
 	require.Contains(t, text, "参与条件：无需充值门槛")
 	require.Contains(t, text, "天数计入条件：（累计有效充值满 USD 50.00 且 累计成功 API 调用满 10 次")
-	require.Contains(t, text, "未达标仍发放普通签到奖励")
+	require.Contains(t, text, "未达标仍发奖励")
 	require.Contains(t, text, "当天不再补计")
-	require.Contains(t, text, "历史计入结果保留")
 	c.CountingEligibility.Groups[0].Conditions[0].Target = -1
 	require.Error(t, validateCheckin(c))
 }
@@ -156,7 +160,10 @@ func TestCheckinRollingUsageValidationEvaluationAndRules(t *testing.T) {
 		ok, detail := rules.evaluate(p)
 		require.Equal(t, tc.want, ok, tc.kind)
 		require.Contains(t, detail[0], "最近 24 小时")
-		require.Contains(t, detail[0], "向前滚动 24 小时")
+		require.NotContains(t, detail[0], "向前滚动 24 小时")
+		if tc.kind == "usage_amount_24h" {
+			require.Contains(t, detail[0], "1.24999999/", "display must not round an unmet threshold up")
+		}
 	}
 	for _, condition := range []CheckinEligibilityCondition{
 		{Kind: "usage_count_24h", Target: 1.5}, {Kind: "usage_count_24h", Target: 1000001},

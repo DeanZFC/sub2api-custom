@@ -114,7 +114,7 @@ func (s *Service) prepareTransfer(ctx context.Context, c Config, e Event, arg st
 		return "转账功能未启用。", nil
 	}
 	if s.bindingEmail == nil {
-		return "转账功能需要邮件服务，当前未配置。", nil
+		return "转账邮件服务未配置。", nil
 	}
 	amount, toEmail, err := parseTransferArgs(arg)
 	if err != nil {
@@ -125,12 +125,12 @@ func (s *Service) prepareTransfer(ctx context.Context, c Config, e Event, arg st
 		minAmt = decimal.NewFromFloat(0.01)
 	}
 	if amount.LessThan(minAmt) {
-		return fmt.Sprintf("最小转账金额为 **USD %s**。", minAmt.StringFixed(4)), nil
+		return fmt.Sprintf("最低转账 **USD %s**。", minAmt.StringFixed(4)), nil
 	}
 	if c.TransferMaxAmount > 0 {
 		maxAmt := decimal.NewFromFloat(c.TransferMaxAmount)
 		if amount.GreaterThan(maxAmt) {
-			return fmt.Sprintf("单笔转账上限为 **USD %s**。", maxAmt.StringFixed(4)), nil
+			return fmt.Sprintf("单笔上限 **USD %s**。", maxAmt.StringFixed(4)), nil
 		}
 	}
 
@@ -144,7 +144,7 @@ func (s *Service) prepareTransfer(ctx context.Context, c Config, e Event, arg st
 		   AND u.status='active' AND u.deleted_at IS NULL`,
 		c.AppID, e.Author.MemberID).Scan(&fromUID, &fromEmail)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "请先发送“绑定 邮箱或绑定码”绑定网站账号。", nil
+		return bindFirst, nil
 	}
 	if err != nil {
 		return "账户信息查询失败，请稍后重试。", nil
@@ -152,7 +152,7 @@ func (s *Service) prepareTransfer(ctx context.Context, c Config, e Event, arg st
 
 	// Sender must have a verified email (the confirmation link goes there).
 	if !validBindingEmail(fromEmail) {
-		return "你的账号邮箱无效，无法发起转账。", nil
+		return "账号邮箱无效，无法转账。", nil
 	}
 
 	// Recipient lookup by email — the uid/email mapping is re-verified inside the
@@ -160,7 +160,7 @@ func (s *Service) prepareTransfer(ctx context.Context, c Config, e Event, arg st
 	toUID, toEmailVerified, err := s.bindingEmail.LookupAccount(ctx, toEmail)
 	if err != nil || toUID <= 0 || !validBindingEmail(toEmailVerified) {
 		// Don't distinguish unknown vs known addresses — less information leakage.
-		return "收款方邮箱未找到对应账号，请确认邮箱是否正确。", nil
+		return "未找到收款账号，请核对邮箱。", nil
 	}
 	if toUID == fromUID {
 		return "不能向自己转账。", nil
@@ -237,7 +237,7 @@ func (s *Service) prepareTransfer(ctx context.Context, c Config, e Event, arg st
 		return "转账申请失败，请稍后重试。", nil
 	}
 
-	message := fmt.Sprintf("✉️ **转账申请已受理**\n转账金额：USD %s\n手续费：%s%%（USD %s）\n对方到账：USD %s\n\n15 分钟内邮件确认后扣款。\n手续费从转账金额中扣除。",
+	message := fmt.Sprintf("✉️ **转账申请已受理**\n转出：USD %s\n内扣手续费：%s%%（USD %s）\n到账：USD %s\n15 分钟内邮件确认后扣款。",
 		amount.StringFixed(4), decimal.NewFromFloat(c.TransferFeePercent).String(), fee.StringFixed(4), netAmount.StringFixed(4))
 	return message, &preparedTransferEmail{
 		recipient: fromEmail,

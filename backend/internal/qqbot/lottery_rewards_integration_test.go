@@ -19,8 +19,8 @@ func TestLotteryChancePrizeIsAvailableImmediatelyAndReplaysOnce(t *testing.T) {
 	j := Job{ID: "chance-prize", MessageID: "chance-prize-message", GroupID: "group", MemberID: "member"}
 	result, err := s.drawLottery(ctx, c, j)
 	require.NoError(t, err)
-	require.Contains(t, result, "奖励抽奖次数：1 次")
-	require.Contains(t, result, "剩余抽奖次数：1 次")
+	require.Contains(t, result, "获赠抽奖：1 次")
+	require.Contains(t, result, "剩余抽奖：1 次")
 	// Redelivery uses the immutable draw, even after the configured prize changes.
 	cfg.Prizes[0].Chances = 5
 	require.NoError(t, s.SaveLotteryConfig(ctx, cfg))
@@ -70,9 +70,9 @@ func TestLotteryBatchCreditsBalanceAndChancesWithPureChanceGuarantee(t *testing.
 	require.NoError(t, s.SaveLotteryConfig(ctx, cfg))
 	result, err := s.drawLotteryCount(ctx, c, Job{ID: "mixed-prize-batch", GroupID: "group", MemberID: "member"}, 3)
 	require.NoError(t, err)
-	require.Contains(t, result, "合计奖励额度：USD 0.25")
-	require.Contains(t, result, "合计奖励抽奖次数：7 次")
-	require.Contains(t, result, "剩余抽奖次数：7 次")
+	require.Contains(t, result, "合计到账：USD 0.25")
+	require.Contains(t, result, "合计获赠抽奖：7 次")
+	require.Contains(t, result, "剩余抽奖：7 次")
 	state, err := s.LotteryState(ctx, uid)
 	require.NoError(t, err)
 	require.Equal(t, int64(7), state.BonusChances)
@@ -99,7 +99,7 @@ func TestLotteryBatchCreditsBalanceAndChancesWithPureChanceGuarantee(t *testing.
 	rules, err := s.lotteryInfo(ctx, c, Job{MemberID: "member"}, true)
 	require.NoError(t, err)
 	require.Contains(t, rules, "USD 0.12 + 抽奖次数 2 次")
-	require.Contains(t, rules, "保底次数\n抽奖次数 3 次")
+	require.Contains(t, rules, "保底次数：抽奖次数 3 次")
 }
 
 func TestLotteryChancePrizeTransactionRollbackAndBudget(t *testing.T) {

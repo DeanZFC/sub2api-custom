@@ -179,7 +179,7 @@ func settleCheckinMilestones(ctx context.Context, tx *sql.Tx, c Config, j Job, u
 		if granted {
 			grants++
 			changed = changed || milestone.Reward.Type == "balance"
-			fmt.Fprintf(&text, "\n\n🎁 %s：%s\n%s", replyPlainLabel(milestone.Name), milestone.Reward.description(), milestone.Reward.deliveryNote())
+			fmt.Fprintf(&text, "\n🎁 %s：%s（%s）", replyPlainLabel(milestone.Name), milestone.Reward.description(), milestone.Reward.deliveryNote())
 		}
 	}
 	return text.String(), grants, changed, nil

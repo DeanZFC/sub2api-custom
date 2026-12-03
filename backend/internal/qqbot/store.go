@@ -479,7 +479,7 @@ func (s *Service) reward(ctx context.Context, c Config, j Job, kind string) (str
 	var userID int64
 	err = tx.QueryRowContext(ctx, `SELECT b.user_id FROM qq_bot_bindings b JOIN users u ON u.id=b.user_id WHERE b.app_id=$1 AND b.member_id=$2 AND u.status='active' AND u.deleted_at IS NULL`, c.AppID, j.MemberID).Scan(&userID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "请先发送“绑定 邮箱或绑定码”绑定网站账号。", nil
+		return bindFirst, nil
 	}
 	if err != nil {
 		return "", err
@@ -622,21 +622,19 @@ func (s *Service) reward(ctx context.Context, c Config, j Job, kind string) (str
 	if kind == "invite" {
 		return "🎁 邀请奖励已发放：" + c.inviteRewardDescription(), nil
 	}
-	text := fmt.Sprintf("✅ **签到成功**\n到账：USD %.2f\n累计签到 %d 天\n连签 %d 天", amount, checkinTotal, streak)
+	text := fmt.Sprintf("✅ **签到成功** · +USD %.2f\n累计 %d 天 · 连签 %d 天", amount, checkinTotal, streak)
 	if !checkinCounted {
-		text += "\n今日未计入签到天数，连续签到已中断。\n" + countingFailure + "\n当天不再补计，请在下次签到前满足条件。"
-	} else if checkin.CountingEligibility != nil && len(checkin.CountingEligibility.Groups) > 0 {
-		text += "\n已满足天数计入条件，今日计入累计和连续签到天数。"
+		text += "\n未达计数条件：今日不计天数，连签中断，不补计。\n" + countingFailure
 	}
 	if couponQuantity > 0 {
-		text += fmt.Sprintf("\n充值优惠券 × %d，发送「我的优惠券」查看", couponQuantity)
+		text += fmt.Sprintf("\n优惠券 × %d · 查看：我的优惠券", couponQuantity)
 	}
 	text += milestoneText
 	if bonus {
-		text += "\n\n连签奖励：" + streakReward.description() + "\n" + streakReward.deliveryNote()
+		text += "\n连签奖励：" + streakReward.description() + "（" + streakReward.deliveryNote() + "）"
 	}
 	if streakReward.enabled() {
-		text += fmt.Sprintf("\n距下次奖励 %d 天", streakDays-streak%streakDays)
+		text += fmt.Sprintf("\n连签奖励还需 %d 天", streakDays-streak%streakDays)
 	}
 	return text, nil
 }

@@ -13,6 +13,9 @@ import (
 // ScheduledTestUsage describes one admitted outbound request. The reservation
 // ID is stable across persistence retries, including failed connections.
 type ScheduledTestUsage struct {
+	// Source is group_probe for the group's active health check; empty retains
+	// the scheduled channel-quality identity.
+	Source                   string
 	ReservationID            int64
 	AccountID                int64
 	Platform                 string
