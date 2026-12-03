@@ -8,17 +8,18 @@ import (
 
 // The policy is embedded in the existing plan JSON. An absent policy retains the legacy execution contract.
 type IntelligencePolicy struct {
-	ModelDefaultEffort     bool   `json:"model_default_effort,omitempty"`
-	Version                string `json:"version,omitempty"`
-	CandyPrompt            string `json:"candy_prompt,omitempty"`
-	CandyMaxOutputTokens   int    `json:"candy_max_output_tokens,omitempty"`
-	ArtworkPrompt          string `json:"artwork_prompt,omitempty"`
-	ArtworkMaxOutputTokens int    `json:"artwork_max_output_tokens,omitempty"`
-	PauseOnAny             bool   `json:"pause_on_any,omitempty"`
-	AutoIsolate            bool   `json:"auto_isolate"`
-	IntervalMinutes        int    `json:"interval_minutes"`
-	CooldownMinutes        int    `json:"cooldown_minutes"`
-	RecoveryPasses         int    `json:"recovery_passes"`
+	Questions              []IntelligenceQuestion `json:"questions,omitempty"`
+	ModelDefaultEffort     bool                   `json:"model_default_effort,omitempty"`
+	Version                string                 `json:"version,omitempty"`
+	CandyPrompt            string                 `json:"candy_prompt,omitempty"`
+	CandyMaxOutputTokens   int                    `json:"candy_max_output_tokens,omitempty"`
+	ArtworkPrompt          string                 `json:"artwork_prompt,omitempty"`
+	ArtworkMaxOutputTokens int                    `json:"artwork_max_output_tokens,omitempty"`
+	PauseOnAny             bool                   `json:"pause_on_any,omitempty"`
+	AutoIsolate            bool                   `json:"auto_isolate"`
+	IntervalMinutes        int                    `json:"interval_minutes"`
+	CooldownMinutes        int                    `json:"cooldown_minutes"`
+	RecoveryPasses         int                    `json:"recovery_passes"`
 }
 type IntelligenceTarget struct {
 	AccountID int64
@@ -49,19 +50,35 @@ func (s *ScheduledTestService) prepareIntelligencePolicy(ctx context.Context, p 
 	if s.definitionRepo == nil {
 		return fmt.Errorf("检测题库不可用")
 	}
-	art, err := s.definitionRepo.GetByKey(ctx, "pelican")
-	if err != nil || art == nil || (p.Enabled && !art.Enabled) || art.OutputKind != "html" {
-		return fmt.Errorf("请启用内置鹈鹕 HTML 检测类型")
+	workflow, err := s.IntelligenceWorkflow(ctx)
+	if err != nil {
+		return err
 	}
-	candy, err := s.definitionRepo.GetByKey(ctx, "candy")
-	if err != nil || candy == nil || (p.Enabled && !candy.Enabled) || candy.OutputKind != "number" {
-		return fmt.Errorf("请启用内置糖果数字检测类型")
+	cfg.Questions = nil
+	if workflow.Revision == "" {
+		art, err := s.definitionRepo.GetByKey(ctx, "pelican")
+		if err != nil || art == nil || (p.Enabled && !art.Enabled) || art.OutputKind != "html" {
+			return fmt.Errorf("请启用内置鹈鹕 HTML 检测类型")
+		}
+		candy, err := s.definitionRepo.GetByKey(ctx, "candy")
+		if err != nil || candy == nil || (p.Enabled && !candy.Enabled) || candy.OutputKind != "number" {
+			return fmt.Errorf("请启用内置糖果数字检测类型")
+		}
+		cfg.CandyPrompt = candy.Prompt
+		cfg.CandyMaxOutputTokens = candy.MaxOutputTokens
+		cfg.ArtworkPrompt = art.Prompt
+		cfg.ArtworkMaxOutputTokens = art.MaxOutputTokens
+		p.TestDefinitionIDs = []int64{art.ID}
+	} else {
+		cfg.Questions = workflow.Selected()
+		anchor, err := s.definitionRepo.GetByKey(ctx, cfg.WorkflowAnchorKey())
+		if err != nil || anchor == nil {
+			return fmt.Errorf("监测结果类型不可用")
+		}
+		p.TestDefinitionIDs = []int64{anchor.ID}
+		cfg.CandyPrompt, cfg.ArtworkPrompt = "", ""
+		cfg.CandyMaxOutputTokens, cfg.ArtworkMaxOutputTokens = 0, 0
 	}
-	cfg.CandyPrompt = candy.Prompt
-	cfg.CandyMaxOutputTokens = candy.MaxOutputTokens
-	cfg.ArtworkPrompt = art.Prompt
-	cfg.ArtworkMaxOutputTokens = art.MaxOutputTokens
-	p.TestDefinitionIDs = []int64{art.ID}
 	p.Protection = ScheduledTestProtectionConfig{Intelligence: cfg}
 	p.AutoRecover = false
 	cfg.ModelDefaultEffort = p.ReasoningEffort == "default" || (p.ReasoningEffort == "" && cfg.ModelDefaultEffort)
@@ -120,7 +137,7 @@ type IntelligenceAdminOverview struct {
 type intelligenceAdminRepository interface {
 	ReleaseIntelligenceHold(context.Context, int64, int64, string, int64) error
 	IntelligenceOverview(context.Context, int64) (*IntelligenceAdminOverview, error)
-	IntelligenceArtwork(context.Context, int64) (string, error)
+	IntelligenceArtwork(context.Context, int64, int) (string, error)
 	ReviewIntelligenceArt(context.Context, int64, int64, string, string) error
 }
 
@@ -131,12 +148,12 @@ func (s *ScheduledTestService) IntelligenceOverview(ctx context.Context, plan in
 	}
 	return r.IntelligenceOverview(ctx, plan)
 }
-func (s *ScheduledTestService) IntelligenceArtwork(ctx context.Context, result int64) (string, error) {
+func (s *ScheduledTestService) IntelligenceArtwork(ctx context.Context, result int64, index int) (string, error) {
 	r, ok := s.resultRepo.(intelligenceAdminRepository)
 	if !ok {
 		return "", fmt.Errorf("intelligence repository unavailable")
 	}
-	return r.IntelligenceArtwork(ctx, result)
+	return r.IntelligenceArtwork(ctx, result, index)
 }
 func (s *ScheduledTestService) ReviewIntelligenceArt(ctx context.Context, result, admin int64, verdict, reason string) error {
 	r, ok := s.resultRepo.(intelligenceAdminRepository)

@@ -2814,7 +2814,21 @@ export interface TestAllPassProgress {
   blocked: boolean
 }
 
+export interface IntelligenceQuestion {
+  id: string
+  name: string
+  kind: 'number' | 'html'
+  prompt: string
+  answer?: number
+  enabled: boolean
+  max_output_tokens?: number
+}
+export interface IntelligenceWorkflow {
+  revision: string
+  questions: IntelligenceQuestion[]
+}
 export interface IntelligencePolicy {
+  questions?: IntelligenceQuestion[]
   version?: string
   auto_isolate: boolean
   pause_on_any?: boolean

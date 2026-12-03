@@ -14,20 +14,24 @@
           <span class="text-xs text-emerald-700 dark:text-emerald-300">{{ tr('states.pass') }}</span>
         </div>
         <TestResultOutput
+          v-if="sample.output_html && !sample.artworks?.length"
           :result="{ id: index, output_kind: 'html', output_html: sample.output_html, status: 'success' }"
           :max-preview-height="360"
           compact
         />
+        <div v-for="(art, i) in sample.artworks" :key="i" class="space-y-1">
+          <p class="text-xs">{{ art.name }}</p>
+          <TestResultOutput :result="{ id: i, output_kind: 'html', output_html: art.html, status: 'success' }" :max-preview-height="360" compact />
+        </div>
         <details class="text-xs text-gray-600 dark:text-gray-300">
           <summary class="w-fit cursor-pointer">{{ tr('checkDetails') }}</summary>
           <p class="mt-2">{{ tr('artwork') }} · {{ tr('art.' + sample.artwork_status) }}</p>
           <dl v-if="sample.checks?.length" class="mt-2 space-y-1" data-testid="intelligence-checks">
             <div v-for="check in sample.checks" :key="check.key" class="flex flex-wrap gap-x-2">
-              <dt class="font-medium">{{ tr('checks.' + check.key) }}</dt>
+              <dt class="font-medium">{{ check.name || tr('checks.' + check.key) }}</dt>
               <dd class="break-words">{{ tr('checkStates.' + check.status) }}<span v-if="check.detail"> · {{ check.detail }}</span></dd>
             </div>
           </dl>
-          <p v-else class="mt-2">{{ tr('checksUnavailable') }}</p>
         </details>
       </article>
     </div>
@@ -37,7 +41,7 @@
     <p v-else-if="samples" class="text-sm text-gray-500">{{ tr('noPassingArtworks') }}</p>
     <div v-else class="flex min-h-48 items-center justify-center rounded-lg bg-gray-50 text-sm text-gray-500 dark:bg-dark-900 sm:min-h-64">
       <span v-if="busy" role="status">{{ t('common.loading') }}</span>
-      <button v-else-if="!supportsObserver" type="button" class="btn btn-secondary btn-sm" @click="manualLoad = true">{{ tr('viewArtwork') }}</button>
+      <button v-else-if="!supportsObserver" type="button" class="btn btn-secondary btn-sm" @click="manualLoad = true">{{ tr('viewDetails') }}</button>
     </div>
   </section>
 </template>

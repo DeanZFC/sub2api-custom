@@ -1,8 +1,10 @@
+import type { IntelligenceWorkflow } from '@/types'
 import { apiClient } from '../client'
 
 export interface IntelligenceCheck {
-  key: 'fingerprint' | 'codex_state' | 'candy' | 'http_429'
-  status: 'pass' | 'fail' | 'unknown'
+  key: string
+  name?: string
+  status: 'pass' | 'fail' | 'unknown' | 'skipped'
   detail: string
 }
 
@@ -20,10 +22,13 @@ export interface IntelligenceObservation {
   account_name: string
   model: string
   verdict: 'pass' | 'suspect' | 'confirmed' | 'unknown'
-  artwork: 'default' | 'missing' | 'skipped'
+  artwork: 'default' | 'missing' | 'skipped' | 'not_selected'
   reviewed: '' | 'pass' | 'fail'
   review_reason?: string
   evidence?: {
+    ordered?: boolean
+    responses?: Record<string, string>
+    artwork_names?: string[]
     auto_verdict: IntelligenceObservation['verdict']
     checks: IntelligenceCheck[] | null
     candy_http_status?: number
@@ -52,8 +57,8 @@ export interface IntelligenceOverview {
 export async function policyOverview(id: number, signal?: AbortSignal) {
   return (await apiClient.get<IntelligenceOverview>(`/admin/test-plans/${id}/intelligence`, { signal })).data
 }
-export async function policyArtwork(id: number, signal?: AbortSignal) {
-  return (await apiClient.get<{ html: string }>(`/admin/test-results/${id}/intelligence-artwork`, { signal })).data.html
+export async function policyArtwork(id: number, signal?: AbortSignal, index?: number) {
+  return (await apiClient.get<{ html: string }>(`/admin/test-results/${id}/intelligence-artwork`, { signal, params: { index } })).data.html
 }
 export async function reviewPolicyArtwork(id: number, verdict: 'pass' | 'fail', reason: string) {
   await apiClient.post(`/admin/test-results/${id}/intelligence-review`, { verdict, reason })
@@ -89,4 +94,12 @@ export async function getIntelligenceVisibility() {
 }
 export async function setIntelligenceVisibility(enabled: boolean) {
   return (await apiClient.put<{ enabled: boolean }>(visibilityURL, { enabled })).data.enabled
+}
+
+const workflowURL = '/admin/intelligence/workflow'
+export async function getIntelligenceWorkflow() {
+  return (await apiClient.get<IntelligenceWorkflow>(workflowURL)).data
+}
+export async function setIntelligenceWorkflow(config: IntelligenceWorkflow) {
+  return (await apiClient.put<IntelligenceWorkflow>(workflowURL, config)).data
 }

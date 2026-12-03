@@ -16,8 +16,9 @@ export interface IntelligenceSample {
   model: string
   effort: string
   verdict: 'pass'
-  checks: { key: 'fingerprint' | 'codex_state' | 'candy' | 'rate_limit'; status: 'pass' | 'fail' | 'unknown'; detail: string }[]
-  artwork_status: 'default' | 'approved'
+  checks: { key: string; name?: string; status: 'pass' | 'fail' | 'unknown'; detail: string }[]
+  artwork_status: 'default' | 'approved' | 'not_selected'
+  artworks?: { name: string; html: string }[]
   output_html: string
 }
 export interface RoundDetail {

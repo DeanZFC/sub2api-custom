@@ -473,6 +473,10 @@ dispatchAccounts:
 }
 
 func (s *ScheduledTestRunnerService) resolveDefinition(ctx context.Context, plan *ScheduledTestPlan) (string, string, int, error) {
+	if p := plan.Protection.Intelligence; p != nil && len(p.Questions) > 0 {
+		q := p.resultQuestion()
+		return q.Prompt, q.Kind, q.MaxOutputTokens, nil
+	}
 	if p := plan.Protection.Intelligence; p != nil && p.ArtworkPrompt != "" {
 		return p.ArtworkPrompt, "html", p.ArtworkMaxOutputTokens, nil
 	}
@@ -1064,7 +1068,7 @@ func (s *ScheduledTestRunnerService) RetryAccount(ctx context.Context, plan *Sch
 		return nil, ErrScheduledTestResultNotFailed
 	}
 	if policy := plan.Protection.Intelligence; policy != nil && !retryableIntelligenceArtwork(previous, policy.Version) {
-		return nil, fmt.Errorf("仅可补测本策略版本缺失的鹈鹕作品；重新验证监测结果请发起新一轮检测")
+		return nil, fmt.Errorf("仅可补测本策略版本缺失的作品；重新验证监测结果请发起新一轮检测")
 	}
 	copyPlan := *plan
 	plan = &copyPlan

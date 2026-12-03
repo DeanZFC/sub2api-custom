@@ -33,7 +33,7 @@ func (r *scheduledTestResultRepository) IntelligenceOverview(ctx context.Context
  (r.status='failed' AND p.enabled AND NOT o.released AND NOT r.protection_revoked
   AND o.policy_version=p.protection->'intelligence'->>'version'
   AND r.execution_info->'intelligence'->>'artwork'='missing'),
- r.execution_info->'intelligence',COALESCE(v.reason,''),COALESCE(r.error_message,'')
+ (r.execution_info->'intelligence') - 'artwork_html',COALESCE(v.reason,''),COALESCE(r.error_message,'')
  FROM intelligence_observations o JOIN scheduled_test_plans p ON p.id=o.plan_id
  JOIN scheduled_test_results r ON r.id=o.result_id JOIN accounts a ON a.id=o.account_id
  LEFT JOIN intelligence_artwork_reviews v USING(result_id)
@@ -83,9 +83,9 @@ func (r *scheduledTestResultRepository) IntelligenceOverview(ctx context.Context
 	}
 	return out, rows.Err()
 }
-func (r *scheduledTestResultRepository) IntelligenceArtwork(ctx context.Context, id int64) (string, error) {
+func (r *scheduledTestResultRepository) IntelligenceArtwork(ctx context.Context, id int64, index int) (string, error) {
 	var html string
-	err := r.db.QueryRowContext(ctx, `SELECT r.output_html FROM scheduled_test_results r JOIN intelligence_observations o ON r.id=o.result_id WHERE r.id=$1 AND r.execution_info->'intelligence'->>'artwork'='default' AND r.output_html<>''`, id).Scan(&html)
+	err := r.db.QueryRowContext(ctx, `SELECT CASE WHEN $2::integer < 0 THEN r.output_html ELSE r.execution_info->'intelligence'->'artwork_html'->>$2::integer END FROM scheduled_test_results r JOIN intelligence_observations o ON r.id=o.result_id WHERE r.id=$1 AND r.execution_info->'intelligence'->>'artwork'='default' AND r.output_html<>'' AND ($2::integer<0 OR jsonb_array_length(r.execution_info->'intelligence'->'artwork_html')>$2)`, id, index).Scan(&html)
 	return html, err
 }
 

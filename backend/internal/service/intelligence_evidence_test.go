@@ -55,12 +55,13 @@ func TestIntelligenceCandyAndArtworkOnWire(t *testing.T) {
 			require.NotNil(t, e.CandyResponseText)
 			require.Equal(t, candyResponse, *e.CandyResponseText)
 			require.Empty(t, e.CandyErrorMessage)
-			require.Equal(t, []IntelligenceCheck{{"candy", "pass", "答案为 21"}, {"http_429", "pass", "本轮请求成功，连续限流 0/3"}}, e.Checks)
+			require.Equal(t, []IntelligenceCheck{{"", "candy", "pass", "答案为 21"}, {"", "http_429", "pass", "本轮请求成功，连续限流 0/3"}}, e.Checks)
 			require.Equal(t, contentTestHTML, result.OutputHTML)
 			require.Len(t, result.ExecutionInfo.Attempts, 2)
 			require.Len(t, up.requests, 2)
 			require.Equal(t, 2, sent)
 			require.Len(t, budgets.outcomes, 2)
+			require.Empty(t, budgets.usage)
 			for i, prompt := range []string{"candy question", "鹈鹕骑自行车"} {
 				body, err := io.ReadAll(up.requests[i].Body)
 				require.NoError(t, err)
@@ -245,6 +246,7 @@ func TestIntelligenceDueArtworkRunsInOriginalRow(t *testing.T) {
 		require.Equal(t, 2, completed.ExecutionInfo.Intelligence.ArtworkAttempts)
 		require.Len(t, up.requests, 1)
 		require.Len(t, ops.outcomes, 1)
+		require.Empty(t, ops.usage)
 	case <-time.After(2 * time.Second):
 		t.Fatal("artwork retry did not finish")
 	}

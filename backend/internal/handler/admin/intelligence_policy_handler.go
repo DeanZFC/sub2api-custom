@@ -48,6 +48,29 @@ func (h *SettingHandler) UpdateIntelligenceVisibility(c *gin.Context) {
 	response.Success(c, gin.H{"enabled": *req.Enabled})
 }
 
+func (h *ScheduledTestHandler) GetIntelligenceWorkflow(c *gin.Context) {
+	workflow, err := h.scheduledTestSvc.IntelligenceWorkflow(c.Request.Context())
+	if err != nil {
+		response.InternalError(c, "unable to read intelligence workflow")
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	response.Success(c, workflow)
+}
+
+func (h *ScheduledTestHandler) SetIntelligenceWorkflow(c *gin.Context) {
+	var req service.IntelligenceWorkflow
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "invalid workflow")
+		return
+	}
+	if err := h.scheduledTestSvc.SetIntelligenceWorkflow(c.Request.Context(), &req); err != nil {
+		response.BadRequest(c, err.Error())
+		return
+	}
+	response.Success(c, req)
+}
+
 func (h *ScheduledTestHandler) IntelligenceOverview(c *gin.Context) {
 	id, ok := intelligenceID(c)
 	if !ok {
@@ -65,7 +88,16 @@ func (h *ScheduledTestHandler) IntelligenceArtwork(c *gin.Context) {
 	if !ok {
 		return
 	}
-	html, err := h.scheduledTestSvc.IntelligenceArtwork(c.Request.Context(), id)
+	index := -1
+	if param, ok := c.GetQuery("index"); ok {
+		n, err := strconv.Atoi(param)
+		if err != nil || n < 0 {
+			response.BadRequest(c, "invalid artwork index")
+			return
+		}
+		index = n
+	}
+	html, err := h.scheduledTestSvc.IntelligenceArtwork(c.Request.Context(), id, index)
 	if errors.Is(err, sql.ErrNoRows) {
 		response.NotFound(c, "artwork unavailable")
 		return

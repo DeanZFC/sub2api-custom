@@ -63,8 +63,8 @@ func (r *scheduledTestResultRepository) finishIntelligence(ctx context.Context, 
 	if !eligible {
 		return tx.Commit()
 	}
-	verdict := ev.AutoVerdict
-	if verdict == "pass" && (ev.Artwork != "default" || res.OutputHTML == "") {
+	verdict := ev.FinalVerdict("")
+	if verdict == "pass" && ev.Artwork == "default" && res.OutputHTML == "" {
 		verdict = "unknown"
 	}
 	var deferred *time.Time

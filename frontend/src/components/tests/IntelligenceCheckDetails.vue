@@ -26,6 +26,10 @@
         </div>
       </dl>
     </details>
+    <details v-for="(text, key) in responses" :key="key">
+      <summary class="w-fit cursor-pointer">{{ checks?.find(c => c.key === key)?.name }} · {{ tr('questionResponse') }}</summary>
+      <pre class="max-h-64 overflow-y-auto whitespace-pre-wrap break-words rounded bg-gray-50 p-2 dark:bg-dark-800">{{ text || tr('candyResponseEmpty') }}</pre>
+    </details>
     <details v-if="candyResponseText !== undefined || candyErrorMessage" data-candy-response>
       <summary class="w-fit cursor-pointer text-gray-600 hover:underline dark:text-gray-300">{{ tr('candyResponse') }}</summary>
       <div class="mt-1 space-y-1.5">
@@ -47,13 +51,14 @@ const props = defineProps<{
   httpStatus?: number
   candyResponseText?: string
   candyErrorMessage?: string
+  responses?: Record<string, string>
   artworkVeto?: boolean
   artworkMissing?: boolean
   reviewReason?: string
 }>()
 const { t } = useI18n()
 const tr = (key: string, params = {}) => t('channelMonitorV2.intelligence.' + key, params)
-const checkName = (c: IntelligenceCheck) => tr('checks.' + (c.key === 'http_429' ? 'rate_limit' : c.key))
+const checkName = (c: IntelligenceCheck) => c.name || tr('checks.' + (c.key === 'http_429' ? 'rate_limit' : c.key))
 const httpError = computed(() => props.httpStatus && props.httpStatus >= 300 ? props.httpStatus : undefined)
 const passed = computed(() => props.checks?.filter(c => c.status === 'pass') || [])
 const issues = computed(() => [...(props.checks || [])].filter(c => c.status !== 'pass')

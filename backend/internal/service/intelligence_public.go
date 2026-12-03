@@ -25,18 +25,24 @@ type PublicIntelligenceRound struct {
 }
 
 type PublicIntelligenceCheck struct {
+	Name   string `json:"name,omitempty"`
 	Key    string `json:"key"`
 	Status string `json:"status"`
 	Detail string `json:"detail"`
 }
 
+type PublicIntelligenceArtwork struct {
+	Name string `json:"name"`
+	HTML string `json:"html"`
+}
 type PublicIntelligenceSample struct {
-	Model         string                    `json:"model"`
-	Effort        string                    `json:"effort"`
-	Verdict       string                    `json:"verdict"`
-	Checks        []PublicIntelligenceCheck `json:"checks"`
-	ArtworkStatus string                    `json:"artwork_status"`
-	OutputHTML    string                    `json:"output_html"`
+	Artworks      []PublicIntelligenceArtwork `json:"artworks,omitempty"`
+	Model         string                      `json:"model"`
+	Effort        string                      `json:"effort"`
+	Verdict       string                      `json:"verdict"`
+	Checks        []PublicIntelligenceCheck   `json:"checks"`
+	ArtworkStatus string                      `json:"artwork_status"`
+	OutputHTML    string                      `json:"output_html"`
 }
 
 type PublicIntelligenceRoundDetails struct {

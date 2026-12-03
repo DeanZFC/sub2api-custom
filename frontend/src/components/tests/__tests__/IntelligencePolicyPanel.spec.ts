@@ -27,6 +27,7 @@ vi.mock('@/api/admin', () => ({
 }))
 vi.mock('@/api/admin/intelligence', () => ({
   intelligenceScope: api.scope,
+  getIntelligenceWorkflow: async () => ({ revision: '', questions: [] }),
   policyOverview: api.overview,
   policyArtwork: api.art,
   releaseIntelligenceHold: api.release,

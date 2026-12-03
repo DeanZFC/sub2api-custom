@@ -183,7 +183,7 @@ describe('intelligence history', () => {
     await flushPromises()
     const row = wrapper.get(rowSelector)
     expect(row.get('time').attributes('datetime')).toBe(round.started_at)
-    expect(row.text()).toContain('本轮暂无通过的鹈鹕作品')
+    expect(row.text()).toContain('本轮暂无通过的检测样本')
     expect(row.find(sampleSelector).exists()).toBe(false)
     expect(row.find('iframe').exists()).toBe(false)
   })

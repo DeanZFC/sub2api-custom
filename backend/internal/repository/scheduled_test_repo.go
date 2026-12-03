@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -148,6 +149,9 @@ func (r *scheduledTestPlanRepository) Update(ctx context.Context, plan *service.
 	if p := plan.Protection.Intelligence; p != nil {
 		old := previous.Protection.Intelligence
 		if old != nil {
+			if p.Version != "" && p.Version != old.Version {
+				return nil, fmt.Errorf("监测策略已更新，请刷新后再保存")
+			}
 			p.Version = old.Version
 		}
 		if old == nil || !scheduledTestSameExecutionPolicy(previous, plan) {
@@ -274,6 +278,15 @@ func (r *scheduledTestPlanRepository) validateTarget(ctx context.Context, plan *
 // Recheck inside the plan-write lock: service validation may have happened
 // before another request archived one of the selected definitions.
 func validateScheduledTestDefinitionsAvailable(ctx context.Context, tx *sql.Tx, plan *service.ScheduledTestPlan) error {
+	if cfg := plan.Protection.Intelligence; cfg != nil {
+		workflow, err := readIntelligenceWorkflow(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if workflow.Revision != "" && !reflect.DeepEqual(cfg.Questions, workflow.Selected()) {
+			return fmt.Errorf("全站监测流程已更新，请刷新后重试")
+		}
+	}
 	ids := slices.Clone(plan.TestDefinitionIDs)
 	if plan.TestDefinitionID != nil {
 		ids = append(ids, *plan.TestDefinitionID)

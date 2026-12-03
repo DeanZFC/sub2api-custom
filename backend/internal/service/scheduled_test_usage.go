@@ -61,7 +61,8 @@ func scheduledTestUsageGroups(plan *ScheduledTestPlan, account *Account) []int64
 
 func (s *AccountTestService) recordScheduledTestUsage(ctx context.Context, account *Account, attempts []ScheduledTestRequestAttempt, model, effort string) {
 	plan, _ := ctx.Value(scheduledTestPlanContextKey{}).(*ScheduledTestPlan)
-	if s.qualityOperations == nil || account == nil || plan == nil {
+	// Intelligence checks keep their usage in the test result and probe budget.
+	if s.qualityOperations == nil || account == nil || plan == nil || plan.Protection.Intelligence != nil {
 		return
 	}
 	groups := scheduledTestUsageGroups(plan, account)

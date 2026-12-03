@@ -62,7 +62,7 @@
         </div>
         <details class="rounded-xl border border-gray-200 p-3 dark:border-dark-700">
           <summary class="cursor-pointer text-sm font-medium">{{ tr('advanced') }}</summary>
-          <p class="input-hint mt-2">{{ tr('rules') }}</p>
+          <p class="input-hint mt-2">{{ flowQuestions?.length ? flowQuestions.map(q => q.name).join(' → ') : tr(flowLoaded ? 'rules' : 'workflowPreviewUnavailable') }}</p>
           <label v-if="settings.auto_isolate && modelIds.length > 1" class="mt-3 flex items-center gap-2 text-sm">
             <input v-model="settings.pause_on_any" type="checkbox" data-pause-on-any :disabled="busy" />{{ tr('pauseOnAny') }}
           </label>
@@ -123,7 +123,7 @@
         <p v-if="overlap.length" class="text-xs text-amber-700 dark:text-amber-300">
           {{ tr('overlap', { plans: overlap.map((p) => p.name || '#' + p.id).join(' / ') }) }}
         </p>
-        <p v-if="coverage" class="border-t pt-2 text-xs dark:border-dark-700">{{ tr('estimate', { count: dailyEstimate }) }}</p>
+        <p v-if="coverage && flowLoaded" class="border-t pt-2 text-xs dark:border-dark-700">{{ tr('estimate', { count: dailyEstimate }) }}</p>
         <p v-if="budget" class="text-xs">
           {{
             tr('budget', {
@@ -143,10 +143,10 @@
 import { computed, ref, watch, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
-import { intelligenceScope, type IntelligenceScope } from '@/api/admin/intelligence'
+import { getIntelligenceWorkflow, intelligenceScope, type IntelligenceScope } from '@/api/admin/intelligence'
 import { qualityOperationsAPI } from '@/api/admin/qualityOperations'
 import Toggle from '@/components/common/Toggle.vue'
-import type { AdminGroup, AccountListItem, IntelligencePolicy, TestPlan, CreateTestPlanRequest } from '@/types'
+import type { AdminGroup, AccountListItem, IntelligenceQuestion, IntelligencePolicy, TestPlan, CreateTestPlanRequest } from '@/types'
 import { extractApiErrorMessage } from '@/utils/apiError'
 
 const props = defineProps<{
@@ -236,9 +236,11 @@ const overlap = computed(() =>
   ),
 )
 const targets = computed(() => coverage.value?.targets || 0)
-// One candy request also supplies the HTTP 429 signal. A passing round adds one artwork request.
+const flowQuestions = ref<IntelligenceQuestion[] | undefined>(settings.value.questions)
+const flowLoaded = ref(!!props.plan)
+const requestsPerRound = computed(() => flowQuestions.value?.length ?? 2)
 const dailyEstimate = computed(() =>
-  settings.value.interval_minutes > 0 ? Math.ceil(1440 / settings.value.interval_minutes) * targets.value * 2 : '—',
+  settings.value.interval_minutes > 0 ? Math.ceil(1440 / settings.value.interval_minutes) * targets.value * requestsPerRound.value : '—',
 )
 type Budget = { daily_requests: number; account_daily_requests: number; daily_tokens: number; account_daily_tokens: number }
 const budget = ref<Budget>()
@@ -355,7 +357,18 @@ function refresh() {
   catalogRefresh.value++
   void loadBudget()
 }
-onMounted(loadBudget)
+onMounted(async () => {
+  void loadBudget()
+  if (!props.plan) {
+    try {
+      const config = await getIntelligenceWorkflow()
+      if (config.revision) flowQuestions.value = config.questions.filter(q => q.enabled)
+      flowLoaded.value = true
+    } catch {
+      flowLoaded.value = false
+    }
+  }
+})
 defineExpose({ refresh, busy, canSave })
 </script>
 <style scoped>

@@ -61,19 +61,22 @@ const publicIntelligenceWindow = `WITH entitled AS (` + intelligenceEntitledGrou
  results AS (
  SELECT b.run_id,t.alias,t.model,t.effort,r.id AS result_id,r.status,
  r.execution_info->'intelligence'->>'auto_verdict' AS auto_verdict,
- CASE WHEN r.execution_info->'intelligence'->>'auto_verdict' IS DISTINCT FROM 'pass' THEN 'skipped'
+ CASE WHEN rv.verdict='fail' AND r.execution_info->'intelligence'->>'artwork'='default' AND r.output_kind='html' AND octet_length(r.output_html)>0 THEN 'veto'
+ WHEN r.execution_info->'intelligence'->>'auto_verdict' IS DISTINCT FROM 'pass' THEN 'skipped'
+ WHEN r.execution_info->'intelligence'->>'artwork'='not_selected' THEN 'not_selected'
  WHEN r.execution_info->'intelligence'->>'artwork' IS DISTINCT FROM 'default'
    OR r.output_kind<>'html' OR octet_length(r.output_html)=0 THEN 'missing'
- WHEN rv.verdict='fail' THEN 'veto' WHEN rv.verdict='pass' THEN 'approved' ELSE 'default' END AS artwork
+ WHEN rv.verdict='pass' THEN 'approved' ELSE 'default' END AS artwork
  FROM recent b JOIN intelligence_round_targets t ON t.run_id=b.run_id AND t.group_id=$2 AND ($3='' OR t.model=$3)
  LEFT JOIN scheduled_test_results r ON r.id=t.result_id
  LEFT JOIN intelligence_artwork_reviews rv ON rv.result_id=t.result_id),
  targets AS (
  SELECT results.*,
- CASE WHEN status IN ('failed','error') THEN 1
- WHEN auto_verdict='confirmed' OR artwork='veto' THEN 3
+ CASE WHEN artwork='veto' THEN 3
+ WHEN status IN ('failed','error') THEN 1
+ WHEN auto_verdict='confirmed' THEN 3
  WHEN auto_verdict='suspect' THEN 2
- WHEN artwork IN ('approved','default') THEN 0 ELSE 1 END AS severity
+ WHEN artwork IN ('approved','default','not_selected') THEN 0 ELSE 1 END AS severity
  FROM results)`
 
 // Each account contributes its worst conclusive result per model. A model
@@ -106,6 +109,7 @@ func (r *scheduledTestResultRepository) PublicIntelligenceRounds(ctx context.Con
 
 func publicChecks(raw []byte) ([]service.PublicIntelligenceCheck, error) {
 	var data struct {
+		Ordered        bool                              `json:"ordered"`
 		Checks         []service.PublicIntelligenceCheck `json:"checks"`
 		Consecutive429 int                               `json:"consecutive_429"`
 	}
@@ -113,6 +117,9 @@ func publicChecks(raw []byte) ([]service.PublicIntelligenceCheck, error) {
 		if err := json.Unmarshal(raw, &data); err != nil {
 			return nil, err
 		}
+	}
+	if data.Ordered {
+		return data.Checks, nil
 	}
 	recorded := make(map[string]service.PublicIntelligenceCheck, len(data.Checks))
 	for _, check := range data.Checks {
@@ -147,7 +154,7 @@ func (r *scheduledTestResultRepository) PublicIntelligenceRoundDetails(ctx conte
  FROM targets WHERE run_id=$4 AND status IN ('success','passed') AND severity=0
  ORDER BY model,md5(run_id || ':' || result_id::text),result_id),
  samples AS (SELECT * FROM model_samples ORDER BY model LIMIT 2)
- SELECT s.model,COALESCE(s.effort,''),COALESCE(s.artwork,''),r.execution_info->'intelligence',COALESCE(r.output_html,'')
+ SELECT s.model,COALESCE(s.effort,''),COALESCE(s.artwork,''),(r.execution_info->'intelligence') - 'responses' - 'candy_response_text' - 'candy_error_message',COALESCE(r.output_html,'')
  FROM recent b LEFT JOIN samples s ON s.run_id=b.run_id LEFT JOIN scheduled_test_results r ON r.id=s.result_id
  WHERE b.run_id=$4 ORDER BY s.model`, user, group, model, run)
 	if err != nil {
@@ -172,6 +179,18 @@ func (r *scheduledTestResultRepository) PublicIntelligenceRoundDetails(ctx conte
 		sample.Checks, err = publicChecks(raw)
 		if err != nil {
 			return nil, err
+		}
+		var art struct {
+			Names []string `json:"artwork_names"`
+			HTML  []string `json:"artwork_html"`
+		}
+		if err := json.Unmarshal(raw, &art); err != nil {
+			return nil, err
+		}
+		for i, name := range art.Names {
+			if i < len(art.HTML) {
+				sample.Artworks = append(sample.Artworks, service.PublicIntelligenceArtwork{Name: name, HTML: art.HTML[i]})
+			}
 		}
 		out.Samples = append(out.Samples, sample)
 	}

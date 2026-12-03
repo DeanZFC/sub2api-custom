@@ -204,7 +204,7 @@ func (s *ScheduledTestRunnerService) executePlanSnapshot(ctx context.Context, pl
 	inputs := make([]*ScheduledTestResult, 0, len(targets))
 	for _, target := range targets {
 		if cfg := plan.Protection.Intelligence; cfg != nil {
-			target.pending.ExecutionInfo = &ScheduledTestExecutionInfo{Intelligence: emptyIntelligenceEvidence(cfg.Version)}
+			target.pending.ExecutionInfo = &ScheduledTestExecutionInfo{Intelligence: cfg.emptyEvidence()}
 		}
 		inputs = append(inputs, target.pending)
 	}
@@ -382,7 +382,7 @@ func (s *ScheduledTestRunnerService) failExecutionTarget(target *scheduledTestEx
 		result.ExecutionInfo.summarize()
 	}
 	if standard := target.plan.Protection.Intelligence; standard != nil {
-		result.ExecutionInfo.Intelligence = emptyIntelligenceEvidence(standard.Version)
+		result.ExecutionInfo.Intelligence = standard.emptyEvidence()
 	}
 	result.Status, result.ErrorMessage, result.FinishedAt = "failed", err.Error(), time.Now()
 	result.LatencyMs = result.FinishedAt.Sub(result.StartedAt).Milliseconds()

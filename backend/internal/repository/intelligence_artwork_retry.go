@@ -25,7 +25,7 @@ func (r *scheduledTestResultRepository) IntelligenceTargetEligible(ctx context.C
 func (r *scheduledTestResultRepository) DueIntelligenceArtwork(ctx context.Context, now time.Time) ([]int64, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT r.id`+intelligenceEligibilityFrom+`
  AND r.status='failed' AND r.execution_info->'intelligence'->>'artwork'='missing'
- AND r.execution_info->'intelligence'->>'auto_verdict'='pass'
+ AND (r.execution_info->'intelligence'->>'auto_verdict'='pass' OR r.execution_info->'intelligence'->>'ordered'='true')
  AND r.execution_info->'intelligence'->>'policy_version'=p.protection->'intelligence'->>'version'
  AND (r.execution_info->'intelligence'->>'artwork_retry_at')::timestamptz <= $1
  AND NOT EXISTS(SELECT 1 FROM scheduled_test_execution_leases l WHERE l.plan_id=p.id AND l.expires_at>$1
@@ -50,7 +50,7 @@ func (r *scheduledTestResultRepository) DeferIntelligenceArtwork(ctx context.Con
 	_, err := r.db.ExecContext(ctx, `UPDATE scheduled_test_results
  SET execution_info=jsonb_set(execution_info, '{intelligence,artwork_retry_at}', to_jsonb($3::timestamptz), false)
  WHERE id=$1 AND status='failed'
- AND execution_info->'intelligence'->>'artwork'='missing' AND execution_info->'intelligence'->>'auto_verdict'='pass'
+ AND execution_info->'intelligence'->>'artwork'='missing' AND (execution_info->'intelligence'->>'auto_verdict'='pass' OR execution_info->'intelligence'->>'ordered'='true')
  AND (execution_info->'intelligence'->>'artwork_retry_at')::timestamptz<=$2`, id, due, next)
 	return err
 }

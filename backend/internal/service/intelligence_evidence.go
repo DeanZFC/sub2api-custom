@@ -3,17 +3,25 @@ package service
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 )
 
 type IntelligenceCheck struct {
+	Name   string `json:"name,omitempty"`
 	Key    string `json:"key"`
 	Status string `json:"status"`
 	Detail string `json:"detail"`
 }
 
 type IntelligenceEvidence struct {
+	Ordered         bool                `json:"ordered,omitempty"`
+	NextQuestion    int                 `json:"next_question,omitempty"`
+	ArtworkNames    []string            `json:"artwork_names,omitempty"`
+	ArtworkHTML     []string            `json:"artwork_html,omitempty"`
+	Responses       map[string]string   `json:"responses,omitempty"`
 	Checks          []IntelligenceCheck `json:"checks"`
 	PolicyVersion   string              `json:"policy_version"`
 	AutoVerdict     string              `json:"auto_verdict"`
@@ -31,13 +39,11 @@ func (e *IntelligenceEvidence) FinalVerdict(review string) string {
 	if e == nil {
 		return "unknown"
 	}
-	if e.AutoVerdict == "pass" {
-		if e.Artwork != "default" {
-			return "unknown"
-		}
-		if review == "fail" || review == "veto" || review == "rejected" {
-			return "confirmed"
-		}
+	if e.Artwork == "default" && (review == "fail" || review == "veto" || review == "rejected") {
+		return "confirmed"
+	}
+	if e.AutoVerdict == "pass" && e.Artwork != "default" && e.Artwork != "not_selected" {
+		return "unknown"
 	}
 	return e.AutoVerdict
 }
@@ -57,10 +63,27 @@ func emptyIntelligenceEvidence(version string) *IntelligenceEvidence {
 		Artwork:       "skipped",
 		AutoVerdict:   "unknown",
 		Checks: []IntelligenceCheck{
-			{"candy", "unknown", "未取得可判定的答案"},
-			{"http_429", "unknown", "请求未完成"},
+			{"", "candy", "unknown", "未取得可判定的答案"},
+			{"", "http_429", "unknown", "请求未完成"},
 		},
 	}
+}
+
+func (p *IntelligencePolicy) emptyEvidence() *IntelligenceEvidence {
+	e := emptyIntelligenceEvidence(p.Version)
+	if len(p.Questions) == 0 {
+		return e
+	}
+	e.Ordered = true
+	e.Checks = nil
+	e.Artwork = "not_selected"
+	for _, q := range p.Questions {
+		e.Checks = append(e.Checks, IntelligenceCheck{Key: q.ID, Name: q.Name, Status: "skipped"})
+		if q.Kind == "html" {
+			e.Artwork = "skipped"
+		}
+	}
+	return e
 }
 
 func retryableIntelligenceArtwork(result *ScheduledTestResult, version string) bool {
@@ -68,14 +91,15 @@ func retryableIntelligenceArtwork(result *ScheduledTestResult, version string) b
 		return false
 	}
 	ev := result.ExecutionInfo.Intelligence
-	return ev.PolicyVersion == version && ev.AutoVerdict == "pass" && ev.Artwork == "missing"
+	return ev.PolicyVersion == version && ev.Artwork == "missing" && (ev.AutoVerdict == "pass" || ev.Ordered)
 }
 
 type intelligenceRequest func(context.Context, string, string, int) *ScheduledTestResult
 
 func (s *ScheduledTestRunnerService) runIntelligence(ctx context.Context, plan *ScheduledTestPlan, pending *ScheduledTestResult, pelican string, execute intelligenceRequest) *ScheduledTestResult {
 	started := time.Now()
-	e := emptyIntelligenceEvidence(plan.Protection.Intelligence.Version)
+	policy := plan.Protection.Intelligence
+	e := policy.emptyEvidence()
 	info := newScheduledTestExecutionInfo()
 	// Each transport attempt uses the same account-test budget and accounting
 	// as a scheduled test. Only the designated candy outcome contributes to 429.
@@ -89,21 +113,18 @@ func (s *ScheduledTestRunnerService) runIntelligence(ctx context.Context, plan *
 		}
 		return r
 	}
-	if retryableIntelligenceArtwork(pending, e.PolicyVersion) {
+	retry := retryableIntelligenceArtwork(pending, e.PolicyVersion)
+	if retry {
 		prev := *pending.ExecutionInfo.Intelligence
+		prev.Checks = slices.Clone(prev.Checks)
+		prev.ArtworkNames, prev.ArtworkHTML = slices.Clone(prev.ArtworkNames), slices.Clone(prev.ArtworkHTML)
+		prev.Responses = maps.Clone(prev.Responses)
 		e = &prev
-	} else {
-		s.intelligenceChecks(ctx, plan, pending, e, request)
 	}
 	out := &ScheduledTestResult{Status: "success", StartedAt: started}
-	if e.AutoVerdict == "pass" {
+	artwork := func(prompt string, budget int) {
 		e.Artwork = "missing"
-		budget := accountTestOutputTokenLimit(ctx)
-		if policy := plan.Protection.Intelligence; policy.ArtworkPrompt != "" {
-			pelican = policy.ArtworkPrompt
-			budget = policy.ArtworkMaxOutputTokens
-		}
-		art := request(ctx, strings.ReplaceAll(pelican, "摩托车", "自行车"), "html", budget)
+		art := request(ctx, prompt, "html", budget)
 		e.ArtworkRetryAt = nil
 		if ctx.Err() == nil && art != nil && !QualityResultDeferred(art) {
 			e.ArtworkAttempts++
@@ -113,7 +134,7 @@ func (s *ScheduledTestRunnerService) runIntelligence(ctx context.Context, plan *
 			out.OutputHTML = art.OutputHTML
 		} else {
 			out.Status = "failed"
-			out.ErrorMessage = "鹈鹕作品生成失败，待补测"
+			out.ErrorMessage = "作品生成失败，待补测"
 			if e.ArtworkAttempts < 3 {
 				next := time.Now().Add(5 * time.Minute)
 				if e.ArtworkAttempts >= 2 {
@@ -128,22 +149,31 @@ func (s *ScheduledTestRunnerService) runIntelligence(ctx context.Context, plan *
 			}
 		}
 	}
-	if e.AutoVerdict == "unknown" {
-		out.Status = "failed"
-		out.ErrorMessage = "本轮证据不足"
+	if e.Ordered {
+		s.runOrderedQuestions(ctx, plan, pending, e, out, request, artwork)
+	} else {
+		if !retry {
+			s.intelligenceChecks(ctx, plan, pending, e, request)
+		}
+		if e.AutoVerdict == "pass" {
+			budget := accountTestOutputTokenLimit(ctx)
+			if policy.ArtworkPrompt != "" {
+				pelican, budget = policy.ArtworkPrompt, policy.ArtworkMaxOutputTokens
+			}
+			artwork(strings.ReplaceAll(pelican, "摩托车", "自行车"), budget)
+		}
+	}
+	if e.AutoVerdict == "unknown" && out.ErrorMessage == "" {
+		out.Status, out.ErrorMessage = "failed", "本轮证据不足"
 	}
 	if ctx.Err() != nil {
-		out.Status = "failed"
-		out.ErrorMessage = ctx.Err().Error()
-		out.OutputHTML = ""
-		// A cancelled artwork retry may still be retried against the original checks.
-		if e.AutoVerdict == "pass" {
+		out.Status, out.ErrorMessage = "failed", ctx.Err().Error()
+		out.OutputHTML, out.OutputNumeric = "", nil
+		if (!e.Ordered && e.AutoVerdict == "pass") || e.Artwork == "missing" {
 			e.Artwork = "missing"
 		} else {
-			cancelled := emptyIntelligenceEvidence(e.PolicyVersion)
-			cancelled.CandyResponseText = e.CandyResponseText
-			cancelled.CandyErrorMessage = e.CandyErrorMessage
-			cancelled.CandyHTTPStatus = e.CandyHTTPStatus
+			cancelled := policy.emptyEvidence()
+			cancelled.CandyResponseText, cancelled.CandyErrorMessage, cancelled.CandyHTTPStatus = e.CandyResponseText, e.CandyErrorMessage, e.CandyHTTPStatus
 			e = cancelled
 		}
 	}
@@ -166,6 +196,10 @@ func (s *ScheduledTestRunnerService) intelligenceChecks(ctx context.Context, pla
 			candy = request(ctx, def.Prompt, "number", def.MaxOutputTokens)
 		}
 	}
+	s.gradeIntelligenceNumber(ctx, pending, e, candy, 21)
+}
+
+func (s *ScheduledTestRunnerService) gradeIntelligenceNumber(ctx context.Context, pending *ScheduledTestResult, e *IntelligenceEvidence, candy *ScheduledTestResult, expected float64) {
 	if candy == nil {
 		return
 	}
@@ -214,11 +248,59 @@ func (s *ScheduledTestRunnerService) intelligenceChecks(ctx context.Context, pla
 		}
 		return
 	}
-	if *candy.OutputNumeric == 21 {
-		e.Checks[0].Status, e.Checks[0].Detail = "pass", "答案为 21"
+	if *candy.OutputNumeric == expected {
+		e.Checks[0].Status, e.Checks[0].Detail = "pass", fmt.Sprintf("答案为 %g", expected)
 		e.AutoVerdict = "pass"
 	} else {
-		e.Checks[0].Status, e.Checks[0].Detail = "fail", fmt.Sprintf("回答 %g，参考答案 21", *candy.OutputNumeric)
+		e.Checks[0].Status, e.Checks[0].Detail = "fail", fmt.Sprintf("回答 %g，参考答案 %g", *candy.OutputNumeric, expected)
 		e.AutoVerdict = "confirmed"
 	}
+}
+
+func (s *ScheduledTestRunnerService) runOrderedQuestions(ctx context.Context, plan *ScheduledTestPlan, pending *ScheduledTestResult, e *IntelligenceEvidence, out *ScheduledTestResult, request intelligenceRequest, artwork func(string, int)) {
+	questions := plan.Protection.Intelligence.Questions
+	for i := e.NextQuestion; i < len(questions); i++ {
+		q := questions[i]
+		check := &e.Checks[i]
+		e.NextQuestion = i
+		if q.Kind == "html" {
+			artwork(q.Prompt, q.MaxOutputTokens)
+			if e.Artwork == "missing" {
+				check.Status, check.Detail = "unknown", out.ErrorMessage
+				e.AutoVerdict = "unknown"
+				return
+			}
+			e.ArtworkNames = append(e.ArtworkNames, q.Name)
+			e.ArtworkHTML = append(e.ArtworkHTML, out.OutputHTML)
+			e.ArtworkAttempts = 0 // A later artwork has its own retry budget.
+			check.Status, check.Detail = "pass", ""
+			continue
+		}
+		number := request(ctx, q.Prompt, "number", q.MaxOutputTokens)
+		scored := emptyIntelligenceEvidence(e.PolicyVersion)
+		s.gradeIntelligenceNumber(ctx, pending, scored, number, *q.Answer)
+		check.Status, check.Detail = scored.Checks[0].Status, scored.Checks[0].Detail
+		e.CandyHTTPStatus, e.Consecutive429 = scored.CandyHTTPStatus, scored.Consecutive429
+		e.AutoVerdict = scored.AutoVerdict
+		if number != nil {
+			if e.Responses == nil {
+				e.Responses = make(map[string]string)
+			}
+			e.Responses[q.ID] = number.ResponseText
+			if number.ErrorMessage != "" {
+				check.Detail += " · " + number.ErrorMessage
+			}
+			if e.Artwork == "not_selected" {
+				out.OutputNumeric = number.OutputNumeric
+			}
+		}
+		if scored.CandyHTTPStatus == 429 {
+			e.Checks = append(e.Checks, scored.Checks[1])
+		}
+		if scored.AutoVerdict != "pass" {
+			return
+		}
+	}
+	e.NextQuestion = len(questions)
+	e.AutoVerdict = "pass"
 }
