@@ -11,6 +11,7 @@ export interface IntelligenceRound {
   started_at: string
   finished_at: string
   state: 'pass' | 'partial' | 'degraded' | 'unknown'
+  types?: { key: string; name?: string }[]
 }
 export interface IntelligenceSample {
   model: string
@@ -18,7 +19,7 @@ export interface IntelligenceSample {
   verdict: 'pass'
   checks: { key: string; name?: string; status: 'pass' | 'fail' | 'unknown'; detail: string }[]
   artwork_status: 'default' | 'approved' | 'not_selected'
-  artworks?: { name: string; html: string }[]
+  artworks?: { key: string; name: string; html: string }[]
   output_html: string
 }
 export interface RoundDetail {

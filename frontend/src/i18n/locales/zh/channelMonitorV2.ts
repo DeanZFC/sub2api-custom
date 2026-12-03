@@ -13,6 +13,8 @@ export default {
       moveUp: '上移', moveDown: '下移', selectQuestion: '请至少勾选一道题。',
       discardQuestions: '重新加载会丢弃当前未保存的修改，继续吗？',
       viewDetails: '查看详情',
+      monitoringType: '监测类型',
+      noTypeResult: '本轮暂无此类型的检测结果。',
       detailsTitle: '检测详情 · {group}',
       testTime: '测试时间',
       started: '开始',

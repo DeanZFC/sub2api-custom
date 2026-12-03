@@ -120,16 +120,33 @@ func TestPublicIntelligenceFrozenRounds(t *testing.T) {
 	require.NoError(t, err)
 	var roundFields map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(roundJSON, &roundFields))
-	require.Len(t, roundFields, 4)
-	for _, field := range []string{"id", "started_at", "finished_at", "state"} {
+	require.Len(t, roundFields, 5)
+	for _, field := range []string{"id", "started_at", "finished_at", "state", "types"} {
 		require.Contains(t, roundFields, field)
 	}
+	require.JSONEq(t, `[{"key":"candy"},{"key":"rate_limit"},{"key":"pelican"}]`, string(roundFields["types"]))
 	detailJSON, err := json.Marshal(d)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"samples":[{"model":"test-model","effort":"high","verdict":"pass","checks":[{"key":"candy","status":"pass","detail":"21"},{"key":"rate_limit","status":"pass","detail":""}],"artwork_status":"default","output_html":"<svg/>"}]}`, string(detailJSON))
 	setVisibility(false)
 	checkHidden()
 	setVisibility(true)
+	// Artwork and numeric questions can share a name. Only the question keys
+	// and names enter the timeline, and each preview keeps its own question key.
+	exec(`UPDATE scheduled_test_results SET execution_info='{"intelligence":{"ordered":true,
+	"auto_verdict":"pass","artwork":"default","artwork_names":["同名题","同名题"],"artwork_html":["<svg>1</svg>","<svg>2</svg>"],
+	"responses":{"number-q":"private response"},"checks":[{"key":"number-q","name":"同名题","status":"pass","detail":"答案为 21"},
+	{"key":"art-q","name":"同名题","status":"pass"},{"key":"pelican","name":"同名题","status":"pass"}]}}'
+	WHERE id=ANY($1)`, pq.Array([]int64{rows[0].ID, rows[1].ID}))
+	ordered := recent(g1)
+	require.Len(t, ordered, 1)
+	require.Equal(t, []service.PublicIntelligenceType{{Key: "number-q", Name: "同名题"}, {Key: "art-q", Name: "同名题"}, {Key: "pelican", Name: "同名题"}}, ordered[0].Types)
+	d, err = r.PublicIntelligenceRoundDetails(ctx, u, g1, "", run1)
+	require.NoError(t, err)
+	require.Len(t, d.Samples, 1)
+	require.Equal(t, []service.PublicIntelligenceArtwork{{Key: "art-q", Name: "同名题", HTML: "<svg>1</svg>"}, {Key: "pelican", Name: "同名题", HTML: "<svg>2</svg>"}}, d.Samples[0].Artworks)
+	finish(rows[0])
+	finish(rows[1])
 	// Earlier rounds keep their recorded fingerprint and Codex checks.
 	exec(`UPDATE scheduled_test_results SET execution_info=jsonb_set(execution_info,'{intelligence,checks}',
 	 '[{"key":"fingerprint","status":"unknown","detail":"insufficient"},{"key":"codex_state","status":"pass"}]'::jsonb

@@ -16,6 +16,7 @@ const round: api.IntelligenceRound = {
   started_at: '2026-10-25T12:00:00Z',
   finished_at: '2026-10-25T12:01:00Z',
   state: 'pass',
+  types: [{ key: 'candy' }, { key: 'pelican' }],
 }
 const newer: api.IntelligenceRound = {
   ...round,
@@ -35,7 +36,6 @@ const group: api.IntelligenceGroup = { id: 7, name: 'Pro', models: ['m1', 'm2'] 
 const rowSelector = '[data-testid=intelligence-round-row]'
 const sampleSelector = '[data-testid=intelligence-sample]'
 const onIntersect = new Map<Element, () => void>()
-const scrolledRows: Element[] = []
 
 function render() {
   return mount(IntelligenceRounds, {
@@ -53,7 +53,6 @@ beforeEach(() => {
   vi.mocked(api.intelligenceRounds).mockResolvedValue([round])
   vi.mocked(api.intelligenceRound).mockResolvedValue({ samples: [sample] })
   onIntersect.clear()
-  scrolledRows.length = 0
   vi.stubGlobal('IntersectionObserver', class {
     constructor(private callback: IntersectionObserverCallback) {}
     observe(target: Element) {
@@ -62,7 +61,6 @@ beforeEach(() => {
     unobserve(target: Element) { onIntersect.delete(target) }
     disconnect() {}
   })
-  HTMLElement.prototype.scrollIntoView = function () { scrolledRows.push(this) }
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () {
     this.open = false
@@ -142,7 +140,7 @@ describe('intelligence history', () => {
     await flushPromises()
     await wrapper.get('.round-cell').trigger('click')
     await flushPromises()
-    expect(scrolledRows).toContain(wrapper.get('[data-round-id="9"]').element)
+    expect(wrapper.findAll(rowSelector).map(row => row.attributes('data-round-id'))).toEqual([round.id])
     expect(api.intelligenceRound).toHaveBeenCalledTimes(1)
     const signal = vi.mocked(api.intelligenceRound).mock.calls[0][3]
     await wrapper.get('dialog button').trigger('click')
@@ -175,7 +173,7 @@ describe('intelligence history', () => {
   })
 
   it('keeps the test time when a completed round has no passing artwork', async () => {
-    vi.mocked(api.intelligenceRounds).mockResolvedValue([{ ...round, state: 'degraded' }])
+    vi.mocked(api.intelligenceRounds).mockResolvedValue([{ ...round, state: 'degraded', types: [] }])
     vi.mocked(api.intelligenceRound).mockResolvedValue({ samples: [] })
     const wrapper = render()
     await flushPromises()
@@ -197,6 +195,7 @@ describe('intelligence history', () => {
       { key: 'fingerprint', status: 'pass', detail: '' },
       { key: 'codex_state', status: 'pass', detail: '' },
     )
+    vi.mocked(api.intelligenceRounds).mockResolvedValue([{ ...round, types: [...checks, { key: 'pelican' }] }])
     vi.mocked(api.intelligenceRound).mockResolvedValue({
       samples: [{ ...sample, checks }],
     })
@@ -207,9 +206,65 @@ describe('intelligence history', () => {
     const dialog = wrapper.get('dialog')
     expect(dialog.findAll(sampleSelector)).toHaveLength(1)
     expect(dialog.get('iframe').attributes('srcdoc')).toContain('First pelican')
-    expect(dialog.findAll('dt').map(label => label.text())).toEqual(historical
-      ? ['行为指纹', 'Codex 状态探针', '糖果题', '连续三轮 HTTP 429']
-      : ['糖果题', '连续三轮 HTTP 429'])
+    const tabs = dialog.findAll('[role="tab"]')
+    expect(tabs.map(tab => tab.text())).toEqual(historical
+      ? ['鹈鹕', '行为指纹', 'Codex 状态探针', '糖果题', '连续三轮 HTTP 429']
+      : ['鹈鹕', '糖果题', '连续三轮 HTTP 429'])
+    expect(tabs[0].attributes('aria-selected')).toBe('true')
+    await tabs[tabs.length - 2].trigger('click')
+    expect(dialog.get('[role="tabpanel"]').text()).toContain('21')
+    expect(dialog.find('iframe').exists()).toBe(false)
+    expect(dialog.get('[role="tabpanel"]').text()).not.toContain('0/3')
+    await tabs[tabs.length - 2].trigger('keydown', { key: 'End' })
+    expect(dialog.get('[role="tabpanel"]').text()).toContain('0/3')
+    expect(tabs.at(-1)?.attributes('aria-selected')).toBe('true')
+    expect(api.intelligenceRound).toHaveBeenCalledTimes(1)
+  })
+
+  it('lists types from the full history immediately and shows only the matching round and artwork', async () => {
+    const sketch = { key: 'q-sketch', name: '桥梁绘图' }
+    const older = { ...round, types: [sketch, { key: 'pelican', name: '鹈鹕' }] }
+    vi.mocked(api.intelligenceRounds).mockResolvedValue([older, newer])
+    vi.mocked(api.intelligenceRound).mockImplementation(async (_group, id) => ({ samples: [id === older.id ? {
+      ...sample,
+      artworks: [
+        { ...sketch, html: '<svg><title>Bridge sketch</title></svg>' },
+        { key: 'pelican', name: '鹈鹕', html: '<svg><title>Older pelican</title></svg>' },
+      ],
+    } : sample] }))
+    const wrapper = render()
+    await flushPromises()
+    await wrapper.get('[data-testid=intelligence-details]').trigger('click')
+    await flushPromises()
+    const tabs = wrapper.findAll('[role="tab"]')
+    expect(tabs.map(tab => tab.text())).toEqual(['鹈鹕', '糖果题', sketch.name])
+    expect(api.intelligenceRound).toHaveBeenCalledTimes(1)
+    await tabs[2].trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll(rowSelector).map(row => row.attributes('data-round-id'))).toEqual([older.id])
+    const frames = wrapper.findAll('iframe')
+    expect(frames).toHaveLength(1)
+    expect(frames[0].attributes('srcdoc')).toContain('Bridge sketch')
+    await wrapper.get('dialog button').trigger('click')
+    await wrapper.findAll('.round-cell')[1].trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[role="tab"]').map(tab => tab.text())).toEqual(['鹈鹕', '糖果题'])
+    expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toBe('鹈鹕')
+  })
+
+  it('defaults to the first recorded question when the round only tested numeric questions', async () => {
+    const check = { key: 'q-count', name: '计数', status: 'pass' as const, detail: '答案为 18' }
+    vi.mocked(api.intelligenceRounds).mockResolvedValue([{ ...round, types: [check] }])
+    vi.mocked(api.intelligenceRound).mockResolvedValue({ samples: [{
+      ...sample, output_html: '', artwork_status: 'not_selected', checks: [check],
+    }] })
+    const wrapper = render()
+    await flushPromises()
+    await wrapper.get('.round-cell').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[role="tab"]').map(tab => tab.text())).toEqual(['计数'])
+    expect(wrapper.get('[role="tabpanel"]').text()).toContain(check.detail)
+    expect(wrapper.find('iframe').exists()).toBe(false)
   })
 
   it('discards the previous model filter response when it arrives after a newer one', async () => {

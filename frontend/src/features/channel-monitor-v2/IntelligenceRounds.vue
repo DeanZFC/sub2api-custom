@@ -6,10 +6,10 @@
         v-if="rounds.length"
         type="button"
         class="shrink-0 rounded text-emerald-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-500 dark:text-emerald-400"
-        :aria-expanded="selectedRoundId !== null"
+        :aria-expanded="details?.kind === 'all'"
         aria-haspopup="dialog"
         data-testid="intelligence-details"
-        @click="selectedRoundId = roundsByTestTime[0].id"
+        @click="details = { kind: 'all' }"
       >
         {{ tr('viewDetails') }} ›
       </button>
@@ -31,9 +31,9 @@
         class="monitor-status-slot round-cell"
         :data-state="r.state"
         :aria-label="time(r.started_at) + ' · ' + tr('legend.' + r.state)"
-        :aria-expanded="selectedRoundId === r.id"
+        :aria-expanded="details?.kind === 'round' && details.id === r.id"
         aria-haspopup="dialog"
-        @click="selectedRoundId = r.id"
+        @click="details = { kind: 'round', id: r.id }"
       >
         <span class="monitor-status-mark" :class="colors[r.state]" aria-hidden="true" />
       </button>
@@ -43,13 +43,12 @@
     </p>
     <p v-else-if="!rounds.length" class="mt-1 text-xs text-gray-400">{{ emptyMessage }}</p>
     <IntelligenceRoundDialog
-      v-if="selectedRoundId && group"
+      v-if="details && group"
       :group="group"
-      :rounds="roundsByTestTime"
-      :round-id="selectedRoundId"
+      :rounds="dialogRounds"
       :model="model"
       :refresh-key="refreshKey"
-      @close="selectedRoundId = null"
+      @close="details = null"
     />
   </section>
 </template>
@@ -78,11 +77,16 @@ const colors = {
 }
 const time = (stamp: string) => new Date(stamp).toLocaleString(locale.value)
 const rounds = ref<IntelligenceRound[]>([])
-const selectedRoundId = ref<string | null>(null)
+const details = ref<{ kind: 'all' } | { kind: 'round'; id: string } | null>(null)
 const busy = ref(false)
 const loadError = ref(false)
 const reload = ref(0)
-const roundsByTestTime = computed(() => [...rounds.value].reverse().sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at)))
+const dialogRounds = computed(() => {
+  const selection = details.value
+  if (!selection) return []
+  if (selection.kind === 'round') return rounds.value.filter(round => round.id === selection.id)
+  return [...rounds.value].reverse().sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at))
+})
 const emptyMessage = computed(() => {
   if (!props.group && props.directoryMessage) return props.directoryMessage
   return busy.value ? t('common.loading') : tr('noRounds')
@@ -92,7 +96,7 @@ watch(
   async ([id, model], old, cleanup) => {
     if (!old || old[0] !== id || old[1] !== model) {
       rounds.value = []
-      selectedRoundId.value = null
+      details.value = null
     }
     loadError.value = false
     busy.value = id !== undefined
@@ -103,11 +107,11 @@ watch(
       const rows = await intelligenceRounds(id, model, request.signal)
       if (request.signal.aborted) return
       rounds.value = rows.slice(-MONITOR_HISTORY_SLOTS)
-      if (!rounds.value.some((r) => r.id === selectedRoundId.value)) selectedRoundId.value = null
+      if (!dialogRounds.value.length) details.value = null
     } catch {
       if (!request.signal.aborted) {
         rounds.value = []
-        selectedRoundId.value = null
+        details.value = null
         loadError.value = true
       }
     } finally {

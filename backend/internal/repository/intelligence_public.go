@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/lib/pq"
 )
 
 var _ service.PublicIntelligenceRepository = (*scheduledTestResultRepository)(nil)
@@ -79,19 +81,30 @@ const publicIntelligenceWindow = `WITH entitled AS (` + intelligenceEntitledGrou
  WHEN artwork IN ('approved','default','not_selected') THEN 0 ELSE 1 END AS severity
  FROM results)`
 
+// Use the same two public samples for the tab names and the visible results.
+// The run ID seeds the selection so reopening a round keeps the same accounts.
+const publicIntelligenceSampleJoins = ` LEFT JOIN LATERAL (
+ SELECT DISTINCT ON (t.model) t.model,t.effort,t.result_id,t.artwork
+ FROM targets t WHERE t.run_id=b.run_id AND t.status IN ('success','passed') AND t.severity=0
+ ORDER BY t.model,md5(t.run_id || ':' || t.result_id::text),t.result_id LIMIT 2
+ ) s ON true LEFT JOIN scheduled_test_results r ON r.id=s.result_id `
+
 // Each account contributes its worst conclusive result per model. A model
-// passes if at least one account passed it. Only the round state is public.
+// passes if at least one account passed it.
 func (r *scheduledTestResultRepository) PublicIntelligenceRounds(ctx context.Context, user, group int64, model string) ([]service.PublicIntelligenceRound, error) {
 	rows, err := r.db.QueryContext(ctx, publicIntelligenceWindow+`, model_accounts AS (
  SELECT run_id,model,alias,MAX(severity) FILTER (WHERE severity IN (0,3)) AS decided
  FROM targets GROUP BY run_id,model,alias),
- models AS (SELECT run_id,model,MIN(decided) AS decided FROM model_accounts GROUP BY run_id,model)
- SELECT b.run_id,b.started_at,b.finished_at,
- CASE WHEN bool_or(m.decided=0) AND bool_or(m.decided=3) THEN 'partial'
- WHEN bool_or(m.decided IS NULL) THEN 'unknown'
- WHEN bool_or(m.decided=0) THEN 'pass' ELSE 'degraded' END
- FROM recent b JOIN models m ON m.run_id=b.run_id
- GROUP BY b.run_id,b.started_at,b.finished_at ORDER BY b.finished_at,b.run_id`, user, group, model)
+ models AS (SELECT run_id,model,MIN(decided) AS decided FROM model_accounts GROUP BY run_id,model),
+ states AS (SELECT run_id,
+ CASE WHEN bool_or(decided=0) AND bool_or(decided=3) THEN 'partial'
+ WHEN bool_or(decided IS NULL) THEN 'unknown'
+ WHEN bool_or(decided=0) THEN 'pass' ELSE 'degraded' END AS state FROM models GROUP BY run_id)
+ SELECT b.run_id,b.started_at,b.finished_at,m.state,
+ CASE WHEN s.result_id IS NOT NULL THEN jsonb_build_object('ordered',r.execution_info->'intelligence'->'ordered',
+ 'checks',r.execution_info->'intelligence'->'checks') END
+ FROM recent b JOIN states m ON m.run_id=b.run_id `+publicIntelligenceSampleJoins+`
+ ORDER BY b.finished_at,b.run_id,s.model`, user, group, model)
 	if err != nil {
 		return nil, err
 	}
@@ -99,27 +112,45 @@ func (r *scheduledTestResultRepository) PublicIntelligenceRounds(ctx context.Con
 	out := []service.PublicIntelligenceRound{}
 	for rows.Next() {
 		var round service.PublicIntelligenceRound
-		if err := rows.Scan(&round.ID, &round.StartedAt, &round.FinishedAt, &round.State); err != nil {
+		var raw []byte
+		if err := rows.Scan(&round.ID, &round.StartedAt, &round.FinishedAt, &round.State, &raw); err != nil {
 			return nil, err
 		}
-		out = append(out, round)
+		if len(out) == 0 || out[len(out)-1].ID != round.ID {
+			out = append(out, round)
+		}
+		if len(raw) > 0 {
+			var evidence publicIntelligenceEvidence
+			if err := json.Unmarshal(raw, &evidence); err != nil {
+				return nil, err
+			}
+			current := &out[len(out)-1]
+			checks := evidence.checksForDisplay()
+			// Legacy rounds stored their pelican separately from the checks.
+			if !evidence.Ordered {
+				checks = append(checks, service.PublicIntelligenceCheck{Key: "pelican"})
+			}
+			for _, check := range checks {
+				if !slices.ContainsFunc(current.Types, func(t service.PublicIntelligenceType) bool { return t.Key == check.Key }) {
+					current.Types = append(current.Types, service.PublicIntelligenceType{Key: check.Key, Name: check.Name})
+				}
+			}
+		}
 	}
 	return out, rows.Err()
 }
 
-func publicChecks(raw []byte) ([]service.PublicIntelligenceCheck, error) {
-	var data struct {
-		Ordered        bool                              `json:"ordered"`
-		Checks         []service.PublicIntelligenceCheck `json:"checks"`
-		Consecutive429 int                               `json:"consecutive_429"`
-	}
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &data); err != nil {
-			return nil, err
-		}
-	}
+type publicIntelligenceEvidence struct {
+	Ordered        bool                              `json:"ordered"`
+	Checks         []service.PublicIntelligenceCheck `json:"checks"`
+	Consecutive429 int                               `json:"consecutive_429"`
+	ArtworkNames   []string                          `json:"artwork_names"`
+	ArtworkHTML    []string                          `json:"artwork_html"`
+}
+
+func (data *publicIntelligenceEvidence) checksForDisplay() []service.PublicIntelligenceCheck {
 	if data.Ordered {
-		return data.Checks, nil
+		return data.Checks
 	}
 	recorded := make(map[string]service.PublicIntelligenceCheck, len(data.Checks))
 	for _, check := range data.Checks {
@@ -143,19 +174,14 @@ func publicChecks(raw []byte) ([]service.PublicIntelligenceCheck, error) {
 		}
 		out = append(out, c)
 	}
-	return out, nil
+	return out
 }
 
-// Randomize successful samples per model using the run ID as a seed. Reopening
-// a round or filtering it by model cannot cycle through the group's accounts.
 func (r *scheduledTestResultRepository) PublicIntelligenceRoundDetails(ctx context.Context, user, group int64, model, run string) (*service.PublicIntelligenceRoundDetails, error) {
-	rows, err := r.db.QueryContext(ctx, publicIntelligenceWindow+`, model_samples AS (
- SELECT DISTINCT ON (model) run_id,model,effort,result_id,artwork
- FROM targets WHERE run_id=$4 AND status IN ('success','passed') AND severity=0
- ORDER BY model,md5(run_id || ':' || result_id::text),result_id),
- samples AS (SELECT * FROM model_samples ORDER BY model LIMIT 2)
- SELECT s.model,COALESCE(s.effort,''),COALESCE(s.artwork,''),(r.execution_info->'intelligence') - 'responses' - 'candy_response_text' - 'candy_error_message',COALESCE(r.output_html,'')
- FROM recent b LEFT JOIN samples s ON s.run_id=b.run_id LEFT JOIN scheduled_test_results r ON r.id=s.result_id
+	rows, err := r.db.QueryContext(ctx, publicIntelligenceWindow+`
+ SELECT s.model,COALESCE(s.effort,''),COALESCE(s.artwork,''),(r.execution_info->'intelligence') - 'responses' - 'candy_response_text' - 'candy_error_message',COALESCE(r.output_html,''),
+ ARRAY(SELECT jsonb_object_keys(NULLIF(r.execution_info->'intelligence'->'responses','null'::jsonb)))
+ FROM recent b `+publicIntelligenceSampleJoins+`
  WHERE b.run_id=$4 ORDER BY s.model`, user, group, model, run)
 	if err != nil {
 		return nil, err
@@ -167,7 +193,8 @@ func (r *scheduledTestResultRepository) PublicIntelligenceRoundDetails(ctx conte
 		var sample service.PublicIntelligenceSample
 		var sampleModel sql.NullString
 		var raw []byte
-		if err := rows.Scan(&sampleModel, &sample.Effort, &sample.ArtworkStatus, &raw, &sample.OutputHTML); err != nil {
+		var numericKeys pq.StringArray
+		if err := rows.Scan(&sampleModel, &sample.Effort, &sample.ArtworkStatus, &raw, &sample.OutputHTML, &numericKeys); err != nil {
 			return nil, err
 		}
 		visible = true
@@ -176,20 +203,20 @@ func (r *scheduledTestResultRepository) PublicIntelligenceRoundDetails(ctx conte
 		}
 		sample.Model = sampleModel.String
 		sample.Verdict = "pass"
-		sample.Checks, err = publicChecks(raw)
-		if err != nil {
+		var evidence publicIntelligenceEvidence
+		if err := json.Unmarshal(raw, &evidence); err != nil {
 			return nil, err
 		}
-		var art struct {
-			Names []string `json:"artwork_names"`
-			HTML  []string `json:"artwork_html"`
-		}
-		if err := json.Unmarshal(raw, &art); err != nil {
-			return nil, err
-		}
-		for i, name := range art.Names {
-			if i < len(art.HTML) {
-				sample.Artworks = append(sample.Artworks, service.PublicIntelligenceArtwork{Name: name, HTML: art.HTML[i]})
+		sample.Checks = evidence.checksForDisplay()
+		// Every passed numeric question records a response under its key.
+		// The other ordered checks produced the artworks, in execution order.
+		for _, check := range evidence.Checks {
+			i := len(sample.Artworks)
+			if i >= len(evidence.ArtworkNames) || i >= len(evidence.ArtworkHTML) {
+				break
+			}
+			if !slices.Contains(numericKeys, check.Key) && check.Name == evidence.ArtworkNames[i] {
+				sample.Artworks = append(sample.Artworks, service.PublicIntelligenceArtwork{Key: check.Key, Name: check.Name, HTML: evidence.ArtworkHTML[i]})
 			}
 		}
 		out.Samples = append(out.Samples, sample)

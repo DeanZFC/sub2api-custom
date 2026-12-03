@@ -13,6 +13,8 @@ export default {
       moveUp: 'Move up', moveDown: 'Move down', selectQuestion: 'Select at least one question.',
       discardQuestions: 'Reload and discard your unsaved changes?',
       viewDetails: 'View details',
+      monitoringType: 'Check type',
+      noTypeResult: 'No results for this check type in this round.',
       detailsTitle: 'Check details · {group}',
       testTime: 'Test time',
       started: 'Started',

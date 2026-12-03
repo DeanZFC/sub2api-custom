@@ -18,10 +18,16 @@ type PublicIntelligenceDirectory struct {
 }
 
 type PublicIntelligenceRound struct {
-	ID         string    `json:"id"`
-	StartedAt  time.Time `json:"started_at"`
-	FinishedAt time.Time `json:"finished_at"`
-	State      string    `json:"state"`
+	ID         string                   `json:"id"`
+	StartedAt  time.Time                `json:"started_at"`
+	FinishedAt time.Time                `json:"finished_at"`
+	State      string                   `json:"state"`
+	Types      []PublicIntelligenceType `json:"types,omitempty"`
+}
+
+type PublicIntelligenceType struct {
+	Key  string `json:"key"`
+	Name string `json:"name,omitempty"`
 }
 
 type PublicIntelligenceCheck struct {
@@ -32,6 +38,7 @@ type PublicIntelligenceCheck struct {
 }
 
 type PublicIntelligenceArtwork struct {
+	Key  string `json:"key,omitempty"`
 	Name string `json:"name"`
 	HTML string `json:"html"`
 }
