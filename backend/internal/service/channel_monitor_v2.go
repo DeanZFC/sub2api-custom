@@ -43,7 +43,9 @@ type ChannelMonitorV2Config struct {
 	RefreshIntervalSeconds int                              `json:"refresh_interval_seconds"`
 	Platforms              []ChannelMonitorV2PlatformConfig `json:"platforms"`
 	GroupIDs               []int64                          `json:"group_ids"`
-	HealthThresholds       ChannelMonitorV2HealthThresholds `json:"health_thresholds"`
+	// GroupSources maps each display group to additional request groups for monitoring.
+	GroupSources     map[int64][]int64                `json:"group_sources,omitempty"`
+	HealthThresholds ChannelMonitorV2HealthThresholds `json:"health_thresholds"`
 	// IgnoredErrorCategories are excluded from error_rate / health scoring.
 	// They still appear in the error breakdown with ignored=true (greyed in UI).
 	// Unknown categories always roll into "other" via the taxonomy classifier.
@@ -468,6 +470,17 @@ func (s *ChannelMonitorV2Service) getEnabledConfig(ctx context.Context) (*Channe
 }
 
 func (s *ChannelMonitorV2Service) UpdateConfig(ctx context.Context, cfg ChannelMonitorV2Config, expectedVersion int, actorID int64) (*ChannelMonitorV2Config, error) {
+	// Older clients omit this field on save. An explicit empty object clears the mappings.
+	if cfg.GroupSources == nil {
+		current, err := s.repo.GetConfig(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if current.Version != expectedVersion {
+			return nil, ErrChannelMonitorV2ConfigConflict
+		}
+		cfg.GroupSources = current.GroupSources
+	}
 	if err := normalizeChannelMonitorV2Config(&cfg); err != nil {
 		return nil, err
 	}
@@ -654,6 +667,7 @@ func redactChannelMonitorV2PublicConfig(cfg *ChannelMonitorV2Config) {
 		return
 	}
 	cfg.GroupIDs = nil
+	cfg.GroupSources = nil
 	cfg.IgnoredErrorCategories = nil
 	cfg.UpdatedBy = nil
 	for i := range cfg.Platforms {
@@ -790,6 +804,9 @@ func normalizeChannelMonitorV2Config(cfg *ChannelMonitorV2Config) error {
 	var err error
 	cfg.GroupIDs, err = normalizeChannelMonitorV2GroupIDs(cfg.GroupIDs)
 	if err != nil {
+		return err
+	}
+	if err := normalizeChannelMonitorV2GroupSources(cfg); err != nil {
 		return err
 	}
 	cfg.IgnoredErrorCategories = normalizeChannelMonitorV2IgnoredCategories(cfg.IgnoredErrorCategories)
@@ -984,6 +1001,42 @@ func normalizeChannelMonitorV2GroupIDs(values []int64) ([]int64, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
 	return out, nil
+}
+
+func normalizeChannelMonitorV2GroupSources(cfg *ChannelMonitorV2Config) error {
+	displayed := make(map[int64]bool, len(cfg.GroupIDs))
+	for _, id := range cfg.GroupIDs {
+		displayed[id] = true
+	}
+	sources := make(map[int64]bool)
+	normalized := make(map[int64][]int64, len(cfg.GroupSources))
+	for target, ids := range cfg.GroupSources {
+		if target <= 0 {
+			return fmt.Errorf("%w: group_sources target must be positive", ErrChannelMonitorV2InvalidConfig)
+		}
+		if len(ids) == 0 {
+			continue
+		}
+		if len(displayed) > 0 && !displayed[target] {
+			return fmt.Errorf("%w: target group %d must be selected for display", ErrChannelMonitorV2InvalidConfig, target)
+		}
+		unique, err := normalizeChannelMonitorV2GroupIDs(ids)
+		if err != nil {
+			return err
+		}
+		for _, source := range unique {
+			if displayed[source] || len(cfg.GroupSources[source]) > 0 {
+				return fmt.Errorf("%w: source group %d cannot also be a display group", ErrChannelMonitorV2InvalidConfig, source)
+			}
+			if sources[source] {
+				return fmt.Errorf("%w: source group %d has multiple targets", ErrChannelMonitorV2InvalidConfig, source)
+			}
+			sources[source] = true
+		}
+		normalized[target] = unique
+	}
+	cfg.GroupSources = normalized
+	return nil
 }
 
 func ChannelMonitorV2HealthFor(metrics ChannelMonitorV2Metric) ChannelMonitorV2Health {

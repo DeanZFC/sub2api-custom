@@ -21,7 +21,7 @@ const intelligenceEntitledGroups = `SELECT g.id,g.name FROM groups g
  AND s.deleted_at IS NULL AND s.status='active' AND s.starts_at<=NOW() AND s.expires_at>NOW()))`
 
 // Read the opt-in in the same database snapshot as the result, including direct
-// requests for a previously visible artwork or round.
+// requests for a previously visible round.
 const intelligenceRoundsVisibleSQL = `EXISTS (SELECT 1 FROM settings WHERE key='` + service.SettingKeyIntelligenceRoundsVisible + `' AND value='true')`
 const intelligencePlanVisible = intelligenceRoundsVisibleSQL + ` AND p.enabled AND jsonb_typeof(p.protection->'intelligence')='object'`
 
@@ -49,10 +49,8 @@ func (r *scheduledTestResultRepository) PublicIntelligenceDirectory(ctx context.
 	return &dir, nil
 }
 
-// Selecting the run before loading the models preserves the group's completion
-// boundary even when a viewer filters down to a model that finished early.
-// For each model, an account contributes its worst conclusive result across
-// efforts. Keep the full severity separately for the account detail and summary.
+// Select completed runs before projecting their results so each model filter
+// has its own recent history and cannot expose a partially completed run.
 const publicIntelligenceWindow = `WITH entitled AS (` + intelligenceEntitledGroups + `),
  recent AS MATERIALIZED (SELECT b.run_id,b.started_at,b.finished_at
  FROM intelligence_rounds b JOIN scheduled_test_plans p ON p.id=b.plan_id
@@ -60,63 +58,48 @@ const publicIntelligenceWindow = `WITH entitled AS (` + intelligenceEntitledGrou
  WHERE ` + intelligencePlanVisible + ` AND b.finished_at IS NOT NULL
  AND EXISTS(SELECT 1 FROM intelligence_round_targets t WHERE t.run_id=b.run_id AND t.group_id=$2 AND ($3='' OR t.model=$3))
  ORDER BY b.finished_at DESC,b.run_id DESC LIMIT 20),
- targets AS NOT MATERIALIZED (SELECT b.run_id,b.started_at,b.finished_at,t.alias,t.model,t.effort,
- r.id AS result_id,r.finished_at AS tested_at,r.execution_info->'intelligence' AS evidence,
- CASE WHEN COALESCE(r.execution_info->'intelligence'->>'auto_verdict','unknown')<>'pass' THEN 'skipped'
- WHEN r.execution_info->'intelligence'->>'artwork' IS DISTINCT FROM 'default' OR octet_length(r.output_html)=0 THEN 'missing'
- WHEN rv.verdict='fail' THEN 'veto' WHEN rv.verdict='pass' THEN 'approved' ELSE 'default' END AS artwork,
- CASE WHEN r.status IN ('failed','error') THEN 1
- WHEN r.execution_info->'intelligence'->>'auto_verdict'='confirmed' THEN 3
- WHEN r.execution_info->'intelligence'->>'auto_verdict'='suspect' THEN 2
- WHEN r.execution_info->'intelligence'->>'auto_verdict' IS DISTINCT FROM 'pass' THEN 1
- WHEN r.execution_info->'intelligence'->>'artwork' IS DISTINCT FROM 'default' OR octet_length(r.output_html)=0 THEN 1
- WHEN rv.verdict='fail' THEN 3 ELSE 0 END AS severity
+ results AS (
+ SELECT b.run_id,t.alias,t.model,t.effort,r.id AS result_id,r.status,
+ r.execution_info->'intelligence'->>'auto_verdict' AS auto_verdict,
+ CASE WHEN r.execution_info->'intelligence'->>'auto_verdict' IS DISTINCT FROM 'pass' THEN 'skipped'
+ WHEN r.execution_info->'intelligence'->>'artwork' IS DISTINCT FROM 'default'
+   OR r.output_kind<>'html' OR octet_length(r.output_html)=0 THEN 'missing'
+ WHEN rv.verdict='fail' THEN 'veto' WHEN rv.verdict='pass' THEN 'approved' ELSE 'default' END AS artwork
  FROM recent b JOIN intelligence_round_targets t ON t.run_id=b.run_id AND t.group_id=$2 AND ($3='' OR t.model=$3)
  LEFT JOIN scheduled_test_results r ON r.id=t.result_id
  LEFT JOIN intelligence_artwork_reviews rv ON rv.result_id=t.result_id),
- model_accounts AS (SELECT run_id,alias,model,MAX(severity) AS severity,
- MAX(severity) FILTER(WHERE severity IN (0,3)) AS decided_severity,
- count(*) AS targets,count(*) FILTER(WHERE severity=0) AS passed
- FROM targets GROUP BY run_id,alias,model),
- accounts AS (SELECT run_id,alias,MAX(severity) AS severity,sum(targets) AS targets,sum(passed) AS passed
- FROM model_accounts GROUP BY run_id,alias)`
-const intellCountSQL = `count(*) FILTER(WHERE a.severity=0),count(*) FILTER(WHERE a.severity=2),count(*) FILTER(WHERE a.severity=3),count(*) FILTER(WHERE a.severity=1)`
-const intellRoundSQL = `, model_counts AS (
- SELECT run_id,model,count(*) FILTER(WHERE decided_severity=0) AS pass,count(*) FILTER(WHERE decided_severity=3) AS degraded
- FROM model_accounts GROUP BY run_id,model)
- SELECT b.run_id,b.started_at,b.finished_at,MAX(a.severity),` + intellCountSQL + `,count(*),sum(a.targets),sum(a.passed),
- (SELECT json_agg(json_build_object('model',m.model,'pass',m.pass,'degraded',m.degraded) ORDER BY m.model)
-  FROM model_counts m WHERE m.run_id=b.run_id)
- FROM recent b JOIN accounts a ON a.run_id=b.run_id`
-const intellRoundGroup = ` GROUP BY b.run_id,b.started_at,b.finished_at ORDER BY b.finished_at,b.run_id`
+ targets AS (
+ SELECT results.*,
+ CASE WHEN status IN ('failed','error') THEN 1
+ WHEN auto_verdict='confirmed' OR artwork='veto' THEN 3
+ WHEN auto_verdict='suspect' THEN 2
+ WHEN artwork IN ('approved','default') THEN 0 ELSE 1 END AS severity
+ FROM results)`
 
-func publicIntelligenceVerdict(severity int) string {
-	return [...]string{"pass", "unknown", "suspect", "degraded"}[severity]
-}
-func scanIntelligenceRound(row scannable) (service.PublicIntelligenceRound, error) {
-	var b service.PublicIntelligenceRound
-	var severity int
-	var models []byte
-	if err := row.Scan(&b.ID, &b.StartedAt, &b.FinishedAt, &severity, &b.Counts.Pass, &b.Counts.Suspect, &b.Counts.Degraded, &b.Counts.Unknown, &b.Accounts, &b.Targets, &b.PassedTargets, &models); err != nil {
-		return b, err
-	}
-	b.Verdict = publicIntelligenceVerdict(severity)
-	err := json.Unmarshal(models, &b.ModelCounts)
-	return b, err
-}
+// Each account contributes its worst conclusive result per model. A model
+// passes if at least one account passed it. Only the round state is public.
 func (r *scheduledTestResultRepository) PublicIntelligenceRounds(ctx context.Context, user, group int64, model string) ([]service.PublicIntelligenceRound, error) {
-	rows, err := r.db.QueryContext(ctx, publicIntelligenceWindow+intellRoundSQL+intellRoundGroup, user, group, model)
+	rows, err := r.db.QueryContext(ctx, publicIntelligenceWindow+`, model_accounts AS (
+ SELECT run_id,model,alias,MAX(severity) FILTER (WHERE severity IN (0,3)) AS decided
+ FROM targets GROUP BY run_id,model,alias),
+ models AS (SELECT run_id,model,MIN(decided) AS decided FROM model_accounts GROUP BY run_id,model)
+ SELECT b.run_id,b.started_at,b.finished_at,
+ CASE WHEN bool_or(m.decided=0) AND bool_or(m.decided=3) THEN 'partial'
+ WHEN bool_or(m.decided IS NULL) THEN 'unknown'
+ WHEN bool_or(m.decided=0) THEN 'pass' ELSE 'degraded' END
+ FROM recent b JOIN models m ON m.run_id=b.run_id
+ GROUP BY b.run_id,b.started_at,b.finished_at ORDER BY b.finished_at,b.run_id`, user, group, model)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	out := []service.PublicIntelligenceRound{}
 	for rows.Next() {
-		b, err := scanIntelligenceRound(rows)
-		if err != nil {
+		var round service.PublicIntelligenceRound
+		if err := rows.Scan(&round.ID, &round.StartedAt, &round.FinishedAt, &round.State); err != nil {
 			return nil, err
 		}
-		out = append(out, b)
+		out = append(out, round)
 	}
 	return out, rows.Err()
 }
@@ -156,99 +139,47 @@ func publicChecks(raw []byte) ([]service.PublicIntelligenceCheck, error) {
 	return out, nil
 }
 
-func (r *scheduledTestResultRepository) PublicIntelligenceRoundDetails(ctx context.Context, user, group int64, model, run string, page int) (*service.PublicIntelligenceRoundDetails, error) {
-	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	header, err := scanIntelligenceRound(tx.QueryRowContext(ctx, publicIntelligenceWindow+intellRoundSQL+` WHERE b.run_id=$4`+intellRoundGroup, user, group, model, run))
-	if err != nil {
-		return nil, err
-	}
-	out := &service.PublicIntelligenceRoundDetails{Round: header, Accounts: []service.PublicIntelligenceAccount{}, Page: page, PageSize: service.PublicIntelligencePageSize, Total: header.Accounts}
-	rows, err := tx.QueryContext(ctx, publicIntelligenceWindow+`, page_accounts AS (
- SELECT * FROM accounts WHERE run_id=$4 ORDER BY severity DESC,alias LIMIT $5 OFFSET $6)
- SELECT a.alias,a.severity,a.targets,a.passed,t.model,t.effort,t.tested_at,t.severity,t.evidence,t.artwork,
- CASE WHEN t.artwork IN ('default','approved','veto') THEN t.result_id END
- FROM page_accounts a JOIN targets t ON t.run_id=a.run_id AND t.alias=a.alias ORDER BY a.severity DESC,a.alias,t.model,t.effort`, user, group, model, run, out.PageSize, (page-1)*out.PageSize)
+// Randomize successful samples per model using the run ID as a seed. Reopening
+// a round or filtering it by model cannot cycle through the group's accounts.
+func (r *scheduledTestResultRepository) PublicIntelligenceRoundDetails(ctx context.Context, user, group int64, model, run string) (*service.PublicIntelligenceRoundDetails, error) {
+	rows, err := r.db.QueryContext(ctx, publicIntelligenceWindow+`, model_samples AS (
+ SELECT DISTINCT ON (model) run_id,model,effort,result_id,artwork
+ FROM targets WHERE run_id=$4 AND status IN ('success','passed') AND severity=0
+ ORDER BY model,md5(run_id || ':' || result_id::text),result_id),
+ samples AS (SELECT * FROM model_samples ORDER BY model LIMIT 2)
+ SELECT s.model,COALESCE(s.effort,''),COALESCE(s.artwork,''),r.execution_info->'intelligence',COALESCE(r.output_html,'')
+ FROM recent b LEFT JOIN samples s ON s.run_id=b.run_id LEFT JOIN scheduled_test_results r ON r.id=s.result_id
+ WHERE b.run_id=$4 ORDER BY s.model`, user, group, model, run)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
+	out := &service.PublicIntelligenceRoundDetails{Samples: []service.PublicIntelligenceSample{}}
+	visible := false
 	for rows.Next() {
-		var a service.PublicIntelligenceAccount
-		var m service.PublicIntelligenceModel
-		var accountSeverity, modelSeverity int
+		var sample service.PublicIntelligenceSample
+		var sampleModel sql.NullString
 		var raw []byte
-		if err := rows.Scan(&a.Alias, &accountSeverity, &a.Targets, &a.PassedTargets, &m.Model, &m.Effort, &m.FinishedAt, &modelSeverity, &raw, &m.ArtworkStatus, &m.ArtworkID); err != nil {
+		if err := rows.Scan(&sampleModel, &sample.Effort, &sample.ArtworkStatus, &raw, &sample.OutputHTML); err != nil {
 			return nil, err
 		}
-		m.Verdict = publicIntelligenceVerdict(modelSeverity)
-		m.Checks, err = publicChecks(raw)
+		visible = true
+		if !sampleModel.Valid {
+			continue // The authorized round has no successful artwork.
+		}
+		sample.Model = sampleModel.String
+		sample.Verdict = "pass"
+		sample.Checks, err = publicChecks(raw)
 		if err != nil {
 			return nil, err
 		}
-		if len(out.Accounts) == 0 || out.Accounts[len(out.Accounts)-1].Alias != a.Alias {
-			a.Verdict = publicIntelligenceVerdict(accountSeverity)
-			out.Accounts = append(out.Accounts, a)
-		}
-		v := &out.Accounts[len(out.Accounts)-1]
-		v.Models = append(v.Models, m)
+		out.Samples = append(out.Samples, sample)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return out, tx.Commit()
-}
-func (r *scheduledTestResultRepository) PublicIntelligenceSummary(ctx context.Context, user, group int64, model string, page int) (*service.PublicIntelligenceSummary, error) {
-	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return nil, err
+	if !visible {
+		return nil, sql.ErrNoRows
 	}
-	defer func() { _ = tx.Rollback() }()
-	out := &service.PublicIntelligenceSummary{Page: page, PageSize: service.PublicIntelligencePageSize, Items: []service.PublicIntelligenceAccountStats{}}
-	err = tx.QueryRowContext(ctx, publicIntelligenceWindow+` SELECT count(DISTINCT a.run_id),count(DISTINCT a.alias),count(*),`+intellCountSQL+`,COALESCE(sum(a.targets),0),COALESCE(sum(a.passed),0) FROM accounts a`, user, group, model).Scan(&out.Rounds, &out.Accounts, &out.Participations, &out.Counts.Pass, &out.Counts.Suspect, &out.Counts.Degraded, &out.Counts.Unknown, &out.Targets, &out.PassedTargets)
-	if err != nil {
-		return nil, err
-	}
-	out.Total = out.Accounts
-	rows, err := tx.QueryContext(ctx, publicIntelligenceWindow+`, page_accounts AS (SELECT a.alias,count(*) AS participations,
- count(*) FILTER(WHERE a.severity=0) AS passed,count(*) FILTER(WHERE a.severity=2) AS suspect,
- count(*) FILTER(WHERE a.severity=3) AS degraded,count(*) FILTER(WHERE a.severity=1) AS unknown
- FROM accounts a GROUP BY a.alias ORDER BY a.alias LIMIT $4 OFFSET $5)
- SELECT p.alias,p.participations,p.passed,p.suspect,p.degraded,p.unknown,a.model,a.effort,`+intellCountSQL+`,max(a.tested_at)
- FROM page_accounts p JOIN targets a ON a.alias=p.alias GROUP BY p.alias,p.participations,p.passed,p.suspect,p.degraded,p.unknown,a.model,a.effort
- ORDER BY p.alias,a.model,a.effort`, user, group, model, out.PageSize, (page-1)*out.PageSize)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var a service.PublicIntelligenceAccountStats
-		var m service.PublicIntelligenceModelStats
-		if err := rows.Scan(&a.Alias, &a.Participations, &a.Counts.Pass, &a.Counts.Suspect, &a.Counts.Degraded, &a.Counts.Unknown, &m.Model, &m.Effort, &m.Counts.Pass, &m.Counts.Suspect, &m.Counts.Degraded, &m.Counts.Unknown, &m.LastTestedAt); err != nil {
-			return nil, err
-		}
-		if len(out.Items) == 0 || out.Items[len(out.Items)-1].Alias != a.Alias {
-			out.Items = append(out.Items, a)
-		}
-		entry := &out.Items[len(out.Items)-1]
-		entry.Models = append(entry.Models, m)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, tx.Commit()
-}
-func (r *scheduledTestResultRepository) PublicIntelligenceArtwork(ctx context.Context, user, group, result int64) (string, error) {
-	var markup string
-	err := r.db.QueryRowContext(ctx, `WITH entitled AS (`+intelligenceEntitledGroups+`)
- SELECT r.output_html FROM intelligence_round_targets t JOIN intelligence_rounds b ON b.run_id=t.run_id
- JOIN scheduled_test_plans p ON p.id=b.plan_id JOIN entitled eg ON eg.id=t.group_id AND eg.id=ANY(p.group_ids)
- JOIN scheduled_test_results r ON r.id=t.result_id WHERE t.group_id=$2 AND t.result_id=$3
- AND `+intelligencePlanVisible+` AND b.finished_at IS NOT NULL AND r.output_kind='html'
- AND r.execution_info->'intelligence'->>'auto_verdict'='pass' AND r.execution_info->'intelligence'->>'artwork'='default'
- AND octet_length(r.output_html)>0`, user, group, result).Scan(&markup)
-	return markup, err
+	return out, nil
 }

@@ -225,8 +225,7 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 	publicRound, err := pub.PublicIntelligenceRounds(ctx, user, g1, "")
 	require.NoError(t, err)
 	require.Len(t, publicRound, 1)
-	require.Equal(t, "pass", publicRound[0].Verdict)
-	require.Equal(t, 1, publicRound[0].Accounts)
+	require.Equal(t, "pass", publicRound[0].State)
 	hidden, err := pub.PublicIntelligenceRounds(ctx, user, g2, "")
 	require.NoError(t, err)
 	require.Empty(t, hidden)
@@ -234,20 +233,19 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 	merged, err := pub.PublicIntelligenceRounds(ctx, user, g2, "")
 	require.NoError(t, err)
 	require.Len(t, merged, 1)
-	require.Equal(t, 2, merged[0].Accounts)
-	require.Equal(t, 1, merged[0].Counts.Pass)
-	require.Equal(t, 1, merged[0].Counts.Degraded)
-	require.Equal(t, "degraded", merged[0].Verdict)
+	require.Equal(t, "pass", merged[0].State)
 	var artwork int64
 	for _, r := range overview.Results {
 		if r.AccountID == both {
 			artwork = r.ResultID
 		}
 	}
-	_, err = pub.PublicIntelligenceArtwork(ctx, user, g2, artwork)
+	detail, err := pub.PublicIntelligenceRoundDetails(ctx, user, g2, "", merged[0].ID)
 	require.NoError(t, err)
+	require.Len(t, detail.Samples, 1)
+	require.Contains(t, detail.Samples[0].OutputHTML, "<svg")
 	exec(`DELETE FROM user_allowed_groups WHERE user_id=$1 AND group_id=$2`, user, g2)
-	_, err = pub.PublicIntelligenceArtwork(ctx, user, g2, artwork)
+	_, err = pub.PublicIntelligenceRoundDetails(ctx, user, g2, "", merged[0].ID)
 	require.ErrorIs(t, err, sql.ErrNoRows)
 	// An administrator can correct the automatically accepted artwork. Both
 	// the same public round and this target's scheduling reflect the decision.
@@ -258,12 +256,12 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 	require.Equal(t, "invalid drawing", veto.ReviewReason)
 	reviewed, err := pub.PublicIntelligenceRounds(ctx, user, g1, "")
 	require.NoError(t, err)
-	require.Equal(t, "degraded", reviewed[0].Verdict)
+	require.Equal(t, "degraded", reviewed[0].State)
 	require.EqualValues(t, 1, id(`SELECT count(*) FROM accounts WHERE id=$1 AND status='quality_paused'`, both))
 	require.NoError(t, svc.ReviewIntelligenceArt(ctx, artwork, user, "pass", "corrected review"))
 	corrected, err := pub.PublicIntelligenceRounds(ctx, user, g1, "")
 	require.NoError(t, err)
-	require.Equal(t, "pass", corrected[0].Verdict)
+	require.Equal(t, "pass", corrected[0].State)
 	require.EqualValues(t, 1, id(`SELECT count(*) FROM accounts WHERE id=$1 AND status='active'`, both))
 	require.EqualValues(t, 1, id(`SELECT count(*) FROM accounts WHERE id=$1 AND status='quality_paused'`, private))
 	require.EqualValues(t, 3, id(`SELECT count(*) FROM quality_probe_attempts WHERE intelligence_probe AND account_id=ANY($1)`, pq.Array([]int64{both, private, imageOnly})))

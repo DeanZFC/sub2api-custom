@@ -35,7 +35,7 @@ func TestChannelMonitorV2RecentRequestsScopeAndModelMapping(t *testing.T) {
 	require.Equal(t, start, args[0])
 	var dimensions []channelMonitorV2RecentDimension
 	require.NoError(t, json.Unmarshal([]byte(args[3].(string)), &dimensions))
-	require.Equal(t, &groupID, dimensions[0].GroupID)
+	require.Equal(t, []int64{groupID}, dimensions[0].GroupIDs)
 	require.Nil(t, dimensions[0].Model)
 }
 

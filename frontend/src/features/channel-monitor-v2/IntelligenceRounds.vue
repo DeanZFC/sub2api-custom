@@ -25,12 +25,12 @@
         <span class="monitor-status-mark" :class="colors.unknown" />
       </span>
       <button
-        v-for="r in roundCells"
+        v-for="r in rounds"
         :key="r.id"
         type="button"
         class="monitor-status-slot round-cell"
         :data-state="r.state"
-        :aria-label="time(r.finished_at) + ' · ' + tr('legend.' + r.state) + ' · ' + roundAccountLabel(r)"
+        :aria-label="time(r.started_at) + ' · ' + tr('legend.' + r.state)"
         :aria-expanded="selectedRoundId === r.id"
         aria-haspopup="dialog"
         @click="selectedRoundId = r.id"
@@ -49,7 +49,6 @@
       :round-id="selectedRoundId"
       :model="model"
       :refresh-key="refreshKey"
-      @select-round="selectedRoundId = $event"
       @close="selectedRoundId = null"
     />
   </section>
@@ -61,9 +60,7 @@ import { useI18n } from 'vue-i18n'
 import {
   intelligenceRounds,
   type IntelligenceGroup,
-  type IntelligenceVerdict,
   type IntelligenceRound,
-  type IntelligenceModelCounts,
 } from '@/api/intelligence'
 import IntelligenceRoundDialog from './IntelligenceRoundDialog.vue'
 import { MONITOR_HISTORY_SLOTS } from './monitorCards'
@@ -73,25 +70,11 @@ import './monitorStatusStrip.css'
 const props = defineProps<{ group?: IntelligenceGroup; directoryMessage?: string; model?: string; refreshKey?: number }>()
 const { t, locale } = useI18n()
 const tr = (key: string, params: Record<string, unknown> = {}) => t('channelMonitorV2.intelligence.' + key, params)
-const states: IntelligenceVerdict[] = ['pass', 'suspect', 'degraded', 'unknown']
 const colors = {
   pass: 'health-score10',
   partial: 'health-score6',
   degraded: 'health-critical',
   unknown: 'health-unknown',
-}
-function roundState(models: IntelligenceModelCounts[]): keyof typeof colors {
-  const decided = models.filter(m => m.pass + m.degraded > 0)
-  const passing = decided.filter(m => m.pass > 0).length
-  if (passing > 0 && passing < decided.length) return 'partial'
-  if (decided.length === 0 || decided.length < models.length) return 'unknown'
-  return passing > 0 ? 'pass' : 'degraded'
-}
-function roundAccountLabel(round: IntelligenceRound) {
-  return states
-    .filter((state) => round.counts[state] > 0)
-    .map((state) => tr('accountRate', { count: round.counts[state], total: round.accounts, state: tr('states.' + state) }))
-    .join(' · ')
 }
 const time = (stamp: string) => new Date(stamp).toLocaleString(locale.value)
 const rounds = ref<IntelligenceRound[]>([])
@@ -99,10 +82,6 @@ const selectedRoundId = ref<string | null>(null)
 const busy = ref(false)
 const loadError = ref(false)
 const reload = ref(0)
-const roundCells = computed(() => rounds.value.map((round) => ({
-  ...round,
-  state: roundState(round.model_counts ?? []),
-})))
 const roundsByTestTime = computed(() => [...rounds.value].reverse().sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at)))
 const emptyMessage = computed(() => {
   if (!props.group && props.directoryMessage) return props.directoryMessage

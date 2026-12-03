@@ -21,41 +21,56 @@ func NewChannelMonitorV2Repository(db *sql.DB) service.ChannelMonitorV2Repositor
 	return &channelMonitorV2Repository{db: db}
 }
 
-func (r *channelMonitorV2Repository) GetConfig(ctx context.Context) (*service.ChannelMonitorV2Config, error) {
+const channelMonitorV2ConfigColumns = `version, enabled, refresh_interval_seconds, platforms, group_ids, group_sources,
+	COALESCE(ignored_error_categories, '{}'), COALESCE(health_thresholds, '{}'::jsonb), updated_at, updated_by`
+
+func scanChannelMonitorV2Config(row *sql.Row) (*service.ChannelMonitorV2Config, error) {
 	var cfg service.ChannelMonitorV2Config
-	var platforms, thresholds []byte
-	err := r.db.QueryRowContext(ctx, `
-		SELECT version, enabled, refresh_interval_seconds, platforms, group_ids,
-		       COALESCE(ignored_error_categories, '{}'),
-		       COALESCE(health_thresholds, '{}'::jsonb),
-		       updated_at, updated_by
-		FROM channel_monitor_v2_config WHERE id = 1`).Scan(
-		&cfg.Version, &cfg.Enabled, &cfg.RefreshIntervalSeconds, &platforms,
-		pq.Array(&cfg.GroupIDs), pq.Array(&cfg.IgnoredErrorCategories),
-		&thresholds,
-		&cfg.UpdatedAt, &cfg.UpdatedBy,
-	)
+	var platforms, sources, thresholds []byte
+	err := row.Scan(&cfg.Version, &cfg.Enabled, &cfg.RefreshIntervalSeconds, &platforms, pq.Array(&cfg.GroupIDs),
+		&sources, pq.Array(&cfg.IgnoredErrorCategories), &thresholds, &cfg.UpdatedAt, &cfg.UpdatedBy)
 	if err != nil {
-		return nil, fmt.Errorf("get channel monitor v2 config: %w", err)
+		return nil, err
 	}
 	if err := json.Unmarshal(platforms, &cfg.Platforms); err != nil {
 		return nil, fmt.Errorf("decode channel monitor v2 platforms: %w", err)
+	}
+	if err := json.Unmarshal(sources, &cfg.GroupSources); err != nil {
+		return nil, fmt.Errorf("decode channel monitor v2 group sources: %w", err)
 	}
 	if cfg.IgnoredErrorCategories == nil {
 		cfg.IgnoredErrorCategories = []string{}
 	}
 	cfg.HealthThresholds = service.DefaultChannelMonitorV2HealthThresholds()
-	if len(thresholds) > 0 {
-		_ = json.Unmarshal(thresholds, &cfg.HealthThresholds)
-	}
+	_ = json.Unmarshal(thresholds, &cfg.HealthThresholds)
 	cfg.HealthThresholds = service.NormalizeChannelMonitorV2HealthThresholds(cfg.HealthThresholds)
 	return &cfg, nil
+}
+
+func (r *channelMonitorV2Repository) GetConfig(ctx context.Context) (*service.ChannelMonitorV2Config, error) {
+	cfg, err := scanChannelMonitorV2Config(r.db.QueryRowContext(ctx, "SELECT "+channelMonitorV2ConfigColumns+" FROM channel_monitor_v2_config WHERE id = 1"))
+	if err != nil {
+		return nil, fmt.Errorf("get channel monitor v2 config: %w", err)
+	}
+	return cfg, nil
 }
 
 func (r *channelMonitorV2Repository) UpdateConfig(ctx context.Context, cfg service.ChannelMonitorV2Config, expectedVersion int) (*service.ChannelMonitorV2Config, error) {
 	platforms, err := json.Marshal(cfg.Platforms)
 	if err != nil {
 		return nil, err
+	}
+	if cfg.GroupSources == nil {
+		cfg.GroupSources = map[int64][]int64{}
+	}
+	sources, err := json.Marshal(cfg.GroupSources)
+	if err != nil {
+		return nil, err
+	}
+	if len(cfg.GroupSources) > 0 {
+		if err := r.validateChannelMonitorV2SourcePlatforms(ctx, sources); err != nil {
+			return nil, err
+		}
 	}
 	if cfg.IgnoredErrorCategories == nil {
 		cfg.IgnoredErrorCategories = []string{}
@@ -65,40 +80,41 @@ func (r *channelMonitorV2Repository) UpdateConfig(ctx context.Context, cfg servi
 	if err != nil {
 		return nil, err
 	}
-	var updated service.ChannelMonitorV2Config
-	var raw, rawThresholds []byte
-	err = r.db.QueryRowContext(ctx, `
+	updated, err := scanChannelMonitorV2Config(r.db.QueryRowContext(ctx, `
 		UPDATE channel_monitor_v2_config
 		SET version = version + 1, enabled = $1, refresh_interval_seconds = $2,
-		    platforms = $3, group_ids = $4, ignored_error_categories = $5,
-		    health_thresholds = $6, updated_by = $7, updated_at = NOW()
-		WHERE id = 1 AND version = $8
-		RETURNING version, enabled, refresh_interval_seconds, platforms, group_ids,
-		          COALESCE(ignored_error_categories, '{}'),
-		          COALESCE(health_thresholds, '{}'::jsonb),
-		          updated_at, updated_by`,
-		cfg.Enabled, cfg.RefreshIntervalSeconds, platforms, pq.Array(cfg.GroupIDs),
-		pq.Array(cfg.IgnoredErrorCategories), thresholds, cfg.UpdatedBy, expectedVersion,
-	).Scan(&updated.Version, &updated.Enabled, &updated.RefreshIntervalSeconds, &raw,
-		pq.Array(&updated.GroupIDs), pq.Array(&updated.IgnoredErrorCategories),
-		&rawThresholds,
-		&updated.UpdatedAt, &updated.UpdatedBy)
+		    platforms = $3, group_ids = $4, group_sources = $5, ignored_error_categories = $6,
+		    health_thresholds = $7, updated_by = $8, updated_at = NOW()
+		WHERE id = 1 AND version = $9
+		RETURNING `+channelMonitorV2ConfigColumns,
+		cfg.Enabled, cfg.RefreshIntervalSeconds, platforms, pq.Array(cfg.GroupIDs), sources,
+		pq.Array(cfg.IgnoredErrorCategories), thresholds, cfg.UpdatedBy, expectedVersion))
 	if err == sql.ErrNoRows {
 		return nil, service.ErrChannelMonitorV2ConfigConflict
 	}
 	if err != nil {
 		return nil, fmt.Errorf("update channel monitor v2 config: %w", err)
 	}
-	if err := json.Unmarshal(raw, &updated.Platforms); err != nil {
-		return nil, err
+	return updated, nil
+}
+
+func (r *channelMonitorV2Repository) validateChannelMonitorV2SourcePlatforms(ctx context.Context, sources []byte) error {
+	var target, source int64
+	err := r.db.QueryRowContext(ctx, `
+		SELECT mapping.key::bigint, member.id::bigint
+		FROM jsonb_each($1::jsonb) mapping
+		CROSS JOIN LATERAL jsonb_array_elements_text(mapping.value) member(id)
+		LEFT JOIN groups target ON target.id = mapping.key::bigint AND target.deleted_at IS NULL
+		LEFT JOIN groups source ON source.id = member.id::bigint AND source.deleted_at IS NULL
+		WHERE target.id IS NULL OR source.id IS NULL OR target.platform <> source.platform
+		LIMIT 1`, sources).Scan(&target, &source)
+	if err == sql.ErrNoRows {
+		return nil
 	}
-	if updated.IgnoredErrorCategories == nil {
-		updated.IgnoredErrorCategories = []string{}
+	if err != nil {
+		return fmt.Errorf("check channel monitor v2 group platforms: %w", err)
 	}
-	updated.HealthThresholds = service.DefaultChannelMonitorV2HealthThresholds()
-	_ = json.Unmarshal(rawThresholds, &updated.HealthThresholds)
-	updated.HealthThresholds = service.NormalizeChannelMonitorV2HealthThresholds(updated.HealthThresholds)
-	return &updated, nil
+	return fmt.Errorf("%w: source group %d and display group %d must exist on the same platform", service.ErrChannelMonitorV2InvalidConfig, source, target)
 }
 
 type channelMonitorV2Fact struct {
@@ -358,7 +374,8 @@ type channelMonitorV2MatrixAccumulator struct {
 }
 
 func (r *channelMonitorV2Repository) GetMatrix(ctx context.Context, filter service.ChannelMonitorV2Filter, cfg service.ChannelMonitorV2Config, groupBy service.ChannelMonitorV2GroupBy, admin bool) (*service.ChannelMonitorV2Matrix, error) {
-	if channelMonitorV2RestrictedGroupScopeEmpty(filter, cfg) {
+	seedGroupIDs, emptyScope := channelMonitorV2ScopedGroupIDs(filter, cfg)
+	if emptyScope {
 		return &service.ChannelMonitorV2Matrix{GroupBy: groupBy, Items: []service.ChannelMonitorV2MatrixRow{}}, nil
 	}
 	coverage, err := r.loadCoverage(ctx, filter)
@@ -375,16 +392,15 @@ func (r *channelMonitorV2Repository) GetMatrix(ctx context.Context, filter servi
 		return nil, err
 	}
 
-	seedGroupIDs := configuredChannelMonitorV2GroupIDs(filter, cfg)
 	// Empty config group list means all groups — load active groups so matrix seed
 	// can materialize real platform/group rows (not bare platform placeholders).
-	if len(seedGroupIDs) == 0 && !filter.RestrictGroups &&
+	if len(seedGroupIDs) == 0 &&
 		(groupBy == service.ChannelMonitorV2GroupByPlatformGroup || groupBy == service.ChannelMonitorV2GroupByPlatformGroupModel) {
 		allIDs, loadErr := r.listActiveGroupIDs(ctx)
 		if loadErr != nil {
 			return nil, loadErr
 		}
-		seedGroupIDs = allIDs
+		seedGroupIDs = channelMonitorV2DisplayGroups(allIDs, cfg)
 	}
 	groupInfo, err := r.loadChannelMonitorV2GroupInfo(ctx, seedGroupIDs)
 	if err != nil {
@@ -530,8 +546,9 @@ func seedChannelMonitorV2MatrixAccumulators(filter service.ChannelMonitorV2Filte
 	needsGroup := groupBy == service.ChannelMonitorV2GroupByPlatformGroup || groupBy == service.ChannelMonitorV2GroupByPlatformGroupModel
 	groupIDs := []int64{0}
 	if needsGroup {
-		groupIDs = configuredChannelMonitorV2GroupIDs(filter, cfg)
-		if len(groupIDs) == 0 && !filter.RestrictGroups {
+		var emptyScope bool
+		groupIDs, emptyScope = channelMonitorV2ScopedGroupIDs(filter, cfg)
+		if len(groupIDs) == 0 && !emptyScope {
 			// Empty config group list means "all groups": use discovered active groups.
 			for id := range groupInfo {
 				groupIDs = append(groupIDs, id)
@@ -607,7 +624,8 @@ func channelMonitorV2ScopedGroupIDs(filter service.ChannelMonitorV2Filter, cfg s
 			return nil, true
 		}
 	}
-	return groups, false
+	display := channelMonitorV2DisplayGroups(groups, cfg)
+	return display, len(groups) > 0 && len(display) == 0
 }
 
 func channelMonitorV2RestrictedGroupScopeEmpty(filter service.ChannelMonitorV2Filter, cfg service.ChannelMonitorV2Config) bool {
@@ -752,7 +770,7 @@ func (r *channelMonitorV2Repository) loadErrorDetails(ctx context.Context, filte
 	} else {
 		conditions = append(conditions, "FALSE")
 	}
-	groups, groupScopeEmpty := channelMonitorV2ScopedGroupIDs(filter, cfg)
+	groups, groupScopeEmpty := channelMonitorV2SourceGroupIDs(filter, cfg)
 	if groupScopeEmpty {
 		conditions = append(conditions, "FALSE")
 	} else if len(groups) > 0 {
@@ -830,6 +848,18 @@ func sanitizeChannelMonitorV2ErrorDetail(message string) string {
 }
 
 func (r *channelMonitorV2Repository) GetUsers(ctx context.Context, filter service.ChannelMonitorV2Filter, cfg service.ChannelMonitorV2Config, admin bool) (*service.ChannelMonitorV2List[service.ChannelMonitorV2UserRow], error) {
+	// Rankings identify individual users. Include a contributing group's
+	// identities only when the viewer can also access that group directly.
+	if filter.RestrictGroups && len(cfg.GroupSources) > 0 {
+		sources, empty := channelMonitorV2SourceGroupIDs(filter, cfg)
+		if empty {
+			return &service.ChannelMonitorV2List[service.ChannelMonitorV2UserRow]{Items: []service.ChannelMonitorV2UserRow{}}, nil
+		}
+		filter.AllowedGroupIDs = intersectInt64(sources, filter.AllowedGroupIDs)
+		filter.GroupIDs = nil
+		cfg.GroupIDs = nil
+		cfg.GroupSources = nil
+	}
 	coverage, err := r.loadCoverage(ctx, filter)
 	if err != nil {
 		return nil, err
@@ -1160,7 +1190,7 @@ func channelMonitorV2Where(filter service.ChannelMonitorV2Filter, cfg service.Ch
 	} else {
 		conditions = append(conditions, "FALSE")
 	}
-	groups, groupScopeEmpty := channelMonitorV2ScopedGroupIDs(filter, cfg)
+	groups, groupScopeEmpty := channelMonitorV2SourceGroupIDs(filter, cfg)
 	if groupScopeEmpty {
 		conditions = append(conditions, "FALSE")
 	} else if len(groups) > 0 {

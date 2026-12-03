@@ -48,7 +48,7 @@ func TestChannelMonitorV2SegmentedAggregationIntegration(t *testing.T) {
 		_, err := db.ExecContext(ctx, query, args...)
 		require.NoError(t, err)
 	}
-	for _, migration := range []string{"194_channel_monitor_v2.sql", "199_channel_monitor_v2_fixed_rollups.sql", "263_channel_monitor_v2_cache_eligibility.sql", "316_channel_monitor_output_tps.sql"} {
+	for _, migration := range []string{"194_channel_monitor_v2.sql", "196_channel_monitor_v2_ignored_error_categories.sql", "198_channel_monitor_v2_health_thresholds.sql", "199_channel_monitor_v2_fixed_rollups.sql", "263_channel_monitor_v2_cache_eligibility.sql", "316_channel_monitor_output_tps.sql", "380_channel_monitor_v2_group_sources.sql"} {
 		raw, err := os.ReadFile("../../migrations/" + migration)
 		require.NoError(t, err)
 		exec(t, string(raw))
@@ -64,7 +64,8 @@ CREATE TABLE usage_logs (quality_group_set_id bigint, quality_usage jsonb,id BIG
 CREATE TABLE ops_error_logs (quality_group_set_id bigint,id BIGSERIAL,created_at TIMESTAMPTZ,group_id BIGINT DEFAULT 8,account_id BIGINT DEFAULT 62,user_id BIGINT DEFAULT 7,api_key_id BIGINT DEFAULT 1,
  request_id TEXT,client_request_id TEXT,request_type INT DEFAULT 2,stream BOOLEAN DEFAULT false,is_count_tokens BOOLEAN DEFAULT false,status_code INT DEFAULT 503,error_type TEXT DEFAULT 'upstream_error',
  platform TEXT DEFAULT 'openai',model TEXT DEFAULT 'model-a',requested_model TEXT,error_owner TEXT,error_source TEXT,upstream_status_code INT,
- error_message TEXT,upstream_error_message TEXT,upstream_error_detail TEXT,error_body TEXT,upstream_errors JSONB,error_phase TEXT,is_business_limited BOOLEAN DEFAULT false);
+ error_message TEXT,upstream_error_message TEXT,upstream_error_detail TEXT,error_body TEXT,upstream_errors JSONB,error_phase TEXT,is_business_limited BOOLEAN DEFAULT false,
+ duration_ms INT,time_to_first_token_ms BIGINT);
 INSERT INTO groups VALUES (8,'openai'); INSERT INTO accounts VALUES (62,'openai');`)
 	repo := &channelMonitorV2Repository{db: db}
 	now := time.Now().UTC().Truncate(time.Minute)
@@ -337,5 +338,130 @@ INSERT INTO group_probes VALUES(now())`)
 		exec(t, `DELETE FROM usage_logs WHERE created_at >= $1 AND created_at < $2`, day, day.Add(24*time.Hour))
 		require.NoError(t, repo.RecomputeRange(ctx, day.Add(23*time.Hour), day.Add(24*time.Hour)))
 		assertDaily(t, day, 2, 0)
+	})
+
+	t.Run("display group includes historical source traffic and a shared probe once", func(t *testing.T) {
+		reset(t)
+		start := now.Add(-3 * time.Hour).Truncate(time.Hour)
+		end := start.Add(5 * time.Minute)
+		exec(t, `INSERT INTO groups(id, platform, name, rate_multiplier)
+ VALUES (12, 'openai', 'Private discount', 0.5), (14, 'openai', 'Unrelated', 2);
+ INSERT INTO channel_quality_group_sets(id, group_ids) VALUES (5, '{8,12}');
+ CREATE TABLE IF NOT EXISTS users(id BIGINT PRIMARY KEY, email TEXT, username TEXT)`)
+		exec(t, `INSERT INTO usage_logs(created_at, request_id, group_id, user_id, output_tokens)
+ VALUES ($1, 'regular', 8, 71, 10), ($1, 'discount', 12, 72, 30), ($1, 'other', 14, 74, 1000)`, start)
+		exec(t, `INSERT INTO usage_logs(created_at, request_id, group_id, quality_group_set_id, api_key_id, user_id, http_status)
+ VALUES ($1, 'shared-probe', NULL, 5, NULL, NULL, 200)`, start)
+		exec(t, `INSERT INTO ops_error_logs(created_at, request_id, group_id, user_id, error_message)
+ VALUES ($1, 'discount-failure', 12, 72, 'source error detail')`, start)
+		require.NoError(t, repo.RecomputeRange(ctx, start, end))
+
+		cfg := service.ChannelMonitorV2Config{
+			Platforms:    []service.ChannelMonitorV2PlatformConfig{{Platform: "openai", Enabled: true}},
+			GroupIDs:     []int64{8},
+			GroupSources: map[int64][]int64{8: {12}},
+		}
+		filter := service.ChannelMonitorV2Filter{
+			Start: start, End: end, Bucket: 5 * time.Minute,
+			RestrictGroups: true, AllowedGroupIDs: []int64{8}, IncludeRecentRequests: true,
+		}
+		for _, bucket := range []time.Duration{time.Minute, 5 * time.Minute} {
+			filter.Bucket = bucket
+			matrix, err := repo.GetMatrix(ctx, filter, cfg, service.ChannelMonitorV2GroupByPlatformGroupModel, false)
+			require.NoError(t, err)
+			require.Len(t, matrix.Items, 1)
+			row := matrix.Items[0]
+			require.EqualValues(t, 8, *row.GroupID)
+			require.Equal(t, "GPT-Pro", row.GroupName)
+			require.Equal(t, 1.0, *row.GroupRateMultiplier)
+			require.EqualValues(t, 3, row.Metrics.SuccessRequests)
+			require.EqualValues(t, 1, row.Metrics.ErrorRequests)
+			require.Equal(t, 0.25, row.Metrics.ErrorRate)
+			require.EqualValues(t, 3, row.Metrics.TTFT.SampleCount)
+			require.EqualValues(t, 3, row.Metrics.TPSSamples)
+			require.Len(t, row.Buckets, 1)
+			require.EqualValues(t, 4, row.Buckets[0].Metrics.RequestCount)
+			require.Len(t, row.RecentRequests, 4)
+			for _, req := range row.RecentRequests {
+				require.Nil(t, req.Error)
+			}
+		}
+		dims, err := repo.GetDimensions(ctx, filter, cfg)
+		require.NoError(t, err)
+		require.Len(t, dims.Groups, 1)
+		require.EqualValues(t, 8, dims.Groups[0].ID)
+		require.EqualValues(t, 4, dims.Groups[0].RequestCount)
+		require.EqualValues(t, 4, dims.Platforms[0].RequestCount)
+		users, err := repo.GetUsers(ctx, filter, cfg, false)
+		require.NoError(t, err)
+		require.Len(t, users.Items, 1)
+		require.EqualValues(t, 71, *users.Items[0].UserID)
+
+		errors, err := repo.GetErrors(ctx, filter, cfg, false)
+		require.NoError(t, err)
+		require.Len(t, errors.Items, 1)
+		require.EqualValues(t, 1, errors.Items[0].Count)
+		require.Empty(t, errors.Items[0].Details)
+		cfg.IgnoredErrorCategories = []string{errors.Items[0].Category}
+		matrix, err := repo.GetMatrix(ctx, filter, cfg, service.ChannelMonitorV2GroupByPlatformGroup, false)
+		require.NoError(t, err)
+		require.Len(t, matrix.Items, 1)
+		require.Zero(t, matrix.Items[0].Metrics.ErrorRate)
+		require.Zero(t, matrix.Items[0].Buckets[0].Metrics.ErrorRate)
+
+		cfg.GroupIDs = nil // In all-groups mode the source is still hidden.
+		filter.AllowedGroupIDs = []int64{12}
+		matrix, err = repo.GetMatrix(ctx, filter, cfg, service.ChannelMonitorV2GroupByPlatformGroup, false)
+		require.NoError(t, err)
+		require.Empty(t, matrix.Items)
+		filter.RestrictGroups = false
+		dims, err = repo.GetDimensions(ctx, filter, cfg)
+		require.NoError(t, err)
+		require.Len(t, dims.Groups, 2)
+		require.EqualValues(t, 5, dims.Platforms[0].RequestCount)
+		filter.GroupIDs = []int64{12}
+		matrix, err = repo.GetMatrix(ctx, filter, cfg, service.ChannelMonitorV2GroupByPlatformGroup, true)
+		require.NoError(t, err)
+		require.Empty(t, matrix.Items)
+		filter.GroupIDs = []int64{8}
+		cfg.GroupSources = nil // Removing the rule restores the original historical totals.
+		snapshot, err := repo.GetSnapshot(ctx, filter, cfg, true)
+		require.NoError(t, err)
+		require.EqualValues(t, 2, snapshot.Metrics.RequestCount)
+	})
+
+	t.Run("persist and validate monitor group sources", func(t *testing.T) {
+		exec(t, `INSERT INTO groups(id, platform, deleted_at) VALUES
+			(201, 'openai', NULL), (202, 'openai', NULL), (203, 'grok', NULL), (204, 'openai', NOW())`)
+		svc := service.NewChannelMonitorV2Service(repo)
+		cfg, err := svc.GetConfig(ctx)
+		require.NoError(t, err)
+		require.Empty(t, cfg.GroupSources)
+		cfg.GroupIDs = []int64{202}
+		cfg.GroupSources = map[int64][]int64{202: {201}}
+		saved, err := svc.UpdateConfig(ctx, *cfg, cfg.Version, 7)
+		require.NoError(t, err)
+		require.Equal(t, cfg.GroupSources, saved.GroupSources)
+		reloaded, err := svc.GetConfig(ctx)
+		require.NoError(t, err)
+		require.Equal(t, saved, reloaded)
+		saved.GroupSources = nil // Legacy client omitted the field.
+		saved, err = svc.UpdateConfig(ctx, *saved, saved.Version, 7)
+		require.NoError(t, err)
+		require.Equal(t, cfg.GroupSources, saved.GroupSources)
+		for _, source := range []int64{203, 204, 999} {
+			input := *saved
+			input.GroupSources = map[int64][]int64{202: {source}}
+			_, err = svc.UpdateConfig(ctx, input, input.Version, 7)
+			require.ErrorIs(t, err, service.ErrChannelMonitorV2InvalidConfig)
+		}
+		saved.GroupSources = map[int64][]int64{}
+		_, err = svc.UpdateConfig(ctx, *saved, cfg.Version, 7)
+		require.ErrorIs(t, err, service.ErrChannelMonitorV2ConfigConflict)
+		_, err = svc.UpdateConfig(ctx, *saved, saved.Version, 7)
+		require.NoError(t, err)
+		reloaded, err = svc.GetConfig(ctx)
+		require.NoError(t, err)
+		require.Empty(t, reloaded.GroupSources)
 	})
 }

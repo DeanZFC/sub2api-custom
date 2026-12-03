@@ -20,14 +20,17 @@ const channelMonitorV2RecentErrorModel = `COALESCE(NULLIF(TRIM(current_error.req
 type channelMonitorV2RecentDimension struct {
 	Index    int     `json:"idx"`
 	Platform string  `json:"platform"`
-	GroupID  *int64  `json:"group_id"`
+	GroupIDs []int64 `json:"group_ids"`
 	Model    *string `json:"model"`
 }
 
 func channelMonitorV2RecentQuery(filter service.ChannelMonitorV2Filter, cfg service.ChannelMonitorV2Config, items []service.ChannelMonitorV2MatrixRow) (string, []any, error) {
 	dimensions := make([]channelMonitorV2RecentDimension, 0, len(items))
 	for i, item := range items {
-		dimension := channelMonitorV2RecentDimension{Index: i, Platform: item.Platform, GroupID: item.GroupID}
+		dimension := channelMonitorV2RecentDimension{Index: i, Platform: item.Platform}
+		if item.GroupID != nil {
+			dimension.GroupIDs = append([]int64{*item.GroupID}, cfg.GroupSources[*item.GroupID]...)
+		}
 		if item.Model != "" {
 			model := item.Model
 			dimension.Model = &model
@@ -47,7 +50,7 @@ func channelMonitorV2RecentQuery(filter service.ChannelMonitorV2Filter, cfg serv
 	// Preserve the same observed identities as the aggregate matrix.
 	usageModel := channelMonitorV2ModelSQL
 	errorModel := channelMonitorV2RecentErrorModel
-	groups, empty := channelMonitorV2ScopedGroupIDs(filter, cfg)
+	groups, empty := channelMonitorV2SourceGroupIDs(filter, cfg)
 	groupParam := ""
 	if len(groups) > 0 {
 		groupParam = bind(pq.Array(groups))
@@ -60,7 +63,7 @@ func channelMonitorV2RecentQuery(filter service.ChannelMonitorV2Filter, cfg serv
 		conditions := []string{
 			alias + ".created_at >= $1", alias + ".created_at < $2",
 			platform + " = ANY($3)", platform + " = d.platform",
-			"(d.group_id IS NULL OR " + alias + ".group_id = d.group_id OR " + alias + ".quality_group_set_id IN (SELECT id FROM channel_quality_group_sets WHERE d.group_id = ANY(group_ids)))",
+			"(d.group_ids IS NULL OR " + channelMonitorV2GroupMatch(alias+".group_id", alias+".quality_group_set_id", "d.group_ids") + ")",
 			"(d.model IS NULL OR (" + model + ") = d.model)",
 		}
 		if empty {
@@ -78,7 +81,7 @@ func channelMonitorV2RecentQuery(filter service.ChannelMonitorV2Filter, cfg serv
 	// can starve quiet channels. Correlated lookups use source time/group indexes.
 	query := channelMonitorV2FinalFailureKeysSQL + `SELECT d.idx, recent.id, recent.created_at, recent.model, recent.is_error, recent.first_token_ms, recent.duration_ms, recent.cache_rate, recent.output_tps,
     recent.error_type, recent.error_owner, recent.error_source, recent.status_code, recent.upstream_status_code, recent.message, recent.error_summary
-  FROM jsonb_to_recordset($4::jsonb) AS d(idx integer, platform text, group_id bigint, model text)
+  FROM jsonb_to_recordset($4::jsonb) AS d(idx integer, platform text, group_ids bigint[], model text)
   CROSS JOIN LATERAL (
     (SELECT ul.created_at, ul.id, ` + usageModel + ` AS model, FALSE AS is_error, ul.first_token_ms::bigint, ul.duration_ms::bigint,
       CASE WHEN ` + channelMonitorV2CacheTelemetryUL + ` THEN ul.cache_read_tokens::double precision /

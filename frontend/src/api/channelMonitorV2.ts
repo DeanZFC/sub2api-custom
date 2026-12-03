@@ -107,6 +107,8 @@ export interface MonitorConfig {
   refresh_interval_seconds: 60 | 300
   platforms: Array<{ platform: string; enabled: boolean; models: string[] }>
   group_ids: number[]
+  /** Additional source group IDs keyed by their display group (admin config only). */
+  group_sources?: Record<string, number[]>
   health_thresholds: {
     minimum_sample: number
     warning_error_rate: number

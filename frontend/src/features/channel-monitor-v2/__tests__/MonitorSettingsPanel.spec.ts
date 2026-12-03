@@ -149,3 +149,78 @@ describe('MonitorSettingsPanel platform configuration', () => {
     wrapper.unmount()
   })
 })
+
+describe('MonitorSettingsPanel group traffic', () => {
+  const settings = 'channelMonitorV2.settings.'
+  const groupRows = [
+    { id: 1, name: 'Discount', platform: 'openai' },
+    { id: 2, name: 'Standard', platform: 'openai' },
+    { id: 3, name: 'Claude', platform: 'anthropic' },
+    { id: 4, name: 'VIP', platform: 'openai' },
+    { id: 5, name: 'Team', platform: 'openai' },
+  ]
+  type Panel = Awaited<ReturnType<typeof panel>>
+  function picker(wrapper: Panel, label: string) {
+    return wrapper.findAllComponents(Select).find((item) => item.props('ariaLabel') === settings + label)!
+  }
+  function checkbox(wrapper: Panel, name: string) {
+    return wrapper.findAll('label').find((item) => item.text().includes(name))!.get('input')
+  }
+  async function select(wrapper: Panel, label: string, id: number) {
+    picker(wrapper, label).vm.$emit('update:modelValue', id)
+    await flushPromises()
+  }
+  async function saveGroups(wrapper: Panel) {
+    await button(wrapper, 'save').trigger('click')
+    await flushPromises()
+    return mocks.updateConfig.mock.lastCall![0] as MonitorConfig
+  }
+  beforeEach(() => mocks.groups.mockResolvedValue(groupRows))
+
+  it('replaces a sole explicitly selected source with its display group and excludes invalid sources', async () => {
+    const wrapper = await panel({ ...config(), group_ids: [1], group_sources: {} })
+    await select(wrapper, 'displayGroup', 2)
+    expect(picker(wrapper, 'sourceGroup').props('options').map((option) => option.value)).toEqual([1, 4, 5])
+    await select(wrapper, 'sourceGroup', 1)
+    await button(wrapper, 'addSource').trigger('click')
+    expect(checkbox(wrapper, 'Discount').element.checked).toBe(false)
+    expect(checkbox(wrapper, 'Discount').element.disabled).toBe(true)
+    expect(checkbox(wrapper, 'Standard').element.checked).toBe(true)
+    expect(checkbox(wrapper, 'Standard').element.disabled).toBe(true)
+    expect(picker(wrapper, 'displayGroup').props('options').map((option) => option.value)).not.toContain(1)
+    await select(wrapper, 'displayGroup', 4)
+    expect(picker(wrapper, 'sourceGroup').props('options').map((option) => option.value)).toEqual([5])
+    expect(await saveGroups(wrapper)).toMatchObject({ group_ids: [2], group_sources: { 2: [1] } })
+    wrapper.unmount()
+  })
+
+  it('keeps all-groups mode when adding sources and keeps mapped targets when narrowing the selection', async () => {
+    const wrapper = await panel({ ...config(), group_ids: [], group_sources: { 2: [1] } })
+    await select(wrapper, 'displayGroup', 2)
+    await select(wrapper, 'sourceGroup', 4)
+    await button(wrapper, 'addSource').trigger('click')
+    expect(await saveGroups(wrapper)).toMatchObject({ group_ids: [], group_sources: { 2: [1, 4] } })
+    expect(checkbox(wrapper, 'Standard').element.checked).toBe(false)
+    expect(checkbox(wrapper, 'Standard').element.disabled).toBe(false)
+    await checkbox(wrapper, 'Standard').setValue(true)
+    expect(await saveGroups(wrapper)).toMatchObject({ group_ids: [2], group_sources: { 2: [1, 4] } })
+    await button(wrapper, 'groupsAll').trigger('click')
+    await checkbox(wrapper, 'Team').setValue(true)
+    expect(await saveGroups(wrapper)).toMatchObject({ group_ids: [2, 5], group_sources: { 2: [1, 4] } })
+    await button(wrapper, 'groupsAll').trigger('click')
+    expect(await saveGroups(wrapper)).toMatchObject({ group_ids: [], group_sources: { 2: [1, 4] } })
+    wrapper.unmount()
+  })
+
+  it('makes deleted groups removable and sends an explicit empty map when the last source is removed', async () => {
+    const wrapper = await panel({ ...config(), group_ids: [2], group_sources: { 2: [1, 99] } })
+    const removeButtons = () => wrapper.findAll('button[aria-label="channelMonitorV2.settings.removeSource"]')
+    expect(removeButtons().map((item) => item.text())).toEqual(['Discount · #1', '#99'])
+    await removeButtons()[1].trigger('click')
+    await removeButtons()[0].trigger('click')
+    expect(checkbox(wrapper, 'Standard').element.disabled).toBe(false)
+    expect(checkbox(wrapper, 'Discount').element.disabled).toBe(false)
+    expect(await saveGroups(wrapper)).toMatchObject({ group_ids: [2], group_sources: {} })
+    wrapper.unmount()
+  })
+})

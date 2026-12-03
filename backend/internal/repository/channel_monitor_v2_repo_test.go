@@ -226,6 +226,33 @@ func TestChannelMonitorV2WhereRejectsOrdinaryViewerWithNoAllowedGroups(t *testin
 	require.NotContains(t, where, "m.group_id = ANY")
 }
 
+func TestChannelMonitorV2GroupSourcesAuthorizeDisplayBeforeExpandingTraffic(t *testing.T) {
+	cfg := service.ChannelMonitorV2Config{
+		GroupSources: map[int64][]int64{20: {10, 11}},
+	}
+	for _, test := range []struct {
+		name             string
+		filter           service.ChannelMonitorV2Filter
+		display, sources []int64
+		empty            bool
+	}{
+		{"all groups", service.ChannelMonitorV2Filter{}, nil, nil, false},
+		{"display group", service.ChannelMonitorV2Filter{RestrictGroups: true, AllowedGroupIDs: []int64{20}}, []int64{20}, []int64{20, 10, 11}, false},
+		{"hidden source alone", service.ChannelMonitorV2Filter{RestrictGroups: true, AllowedGroupIDs: []int64{10}}, nil, nil, true},
+		{"source cannot be requested", service.ChannelMonitorV2Filter{GroupIDs: []int64{10}}, nil, nil, true},
+		{"other visible group", service.ChannelMonitorV2Filter{RestrictGroups: true, AllowedGroupIDs: []int64{10, 30}}, []int64{30}, []int64{30}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			display, empty := channelMonitorV2ScopedGroupIDs(test.filter, cfg)
+			require.Equal(t, test.empty, empty)
+			require.ElementsMatch(t, test.display, display)
+			sources, empty := channelMonitorV2SourceGroupIDs(test.filter, cfg)
+			require.Equal(t, test.empty, empty)
+			require.ElementsMatch(t, test.sources, sources)
+		})
+	}
+}
+
 func TestChannelMonitorV2CatalogKeepsViewerScopeWhileIgnoringPickerFilters(t *testing.T) {
 	filter := service.ChannelMonitorV2Filter{
 		Platforms: []string{"openai"}, GroupIDs: []int64{9}, Models: []string{"gpt-5"},

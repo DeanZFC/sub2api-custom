@@ -17,7 +17,6 @@ type intelligenceQuery struct {
 	repo            service.PublicIntelligenceRepository
 	userID, groupID int64
 	model           string
-	page            int
 }
 
 func (h *UserHandler) intelligenceQuery(c *gin.Context) (*intelligenceQuery, bool) {
@@ -26,7 +25,7 @@ func (h *UserHandler) intelligenceQuery(c *gin.Context) (*intelligenceQuery, boo
 		response.Unauthorized(c, "authentication required")
 		return nil, false
 	}
-	q := &intelligenceQuery{userID: u.UserID, model: c.Query("model"), page: 1}
+	q := &intelligenceQuery{userID: u.UserID, model: c.Query("model")}
 	var err error
 	if value := c.Param("group"); value != "" {
 		q.groupID, err = strconv.ParseInt(value, 10, 64)
@@ -38,14 +37,6 @@ func (h *UserHandler) intelligenceQuery(c *gin.Context) (*intelligenceQuery, boo
 	if len(q.model) > 100 {
 		response.BadRequest(c, "invalid model")
 		return nil, false
-	}
-	if value, exists := c.GetQuery("page"); exists {
-		p, err := strconv.ParseInt(value, 10, 32)
-		if err != nil || p < 1 {
-			response.BadRequest(c, "invalid page")
-			return nil, false
-		}
-		q.page = int(p)
 	}
 	q.repo, err = h.scheduledTestSvc.PublicIntelligence()
 	if err != nil {
@@ -105,27 +96,6 @@ func (h *UserHandler) IntelligenceRoundDetail(c *gin.Context) {
 		response.BadRequest(c, "invalid run")
 		return
 	}
-	v, err := q.repo.PublicIntelligenceRoundDetails(c.Request.Context(), q.userID, q.groupID, q.model, id.String(), q.page)
+	v, err := q.repo.PublicIntelligenceRoundDetails(c.Request.Context(), q.userID, q.groupID, q.model, id.String())
 	intelligenceResponse(c, v, err)
-}
-func (h *UserHandler) IntelligenceSummary(c *gin.Context) {
-	q, ok := h.intelligenceQuery(c)
-	if !ok {
-		return
-	}
-	v, err := q.repo.PublicIntelligenceSummary(c.Request.Context(), q.userID, q.groupID, q.model, q.page)
-	intelligenceResponse(c, v, err)
-}
-func (h *UserHandler) IntelligenceArtwork(c *gin.Context) {
-	q, ok := h.intelligenceQuery(c)
-	if !ok {
-		return
-	}
-	id, err := strconv.ParseInt(c.Param("result"), 10, 64)
-	if err != nil || id < 1 {
-		response.BadRequest(c, "invalid result")
-		return
-	}
-	v, err := q.repo.PublicIntelligenceArtwork(c.Request.Context(), q.userID, q.groupID, id)
-	intelligenceResponse(c, gin.H{"output_html": v}, err)
 }

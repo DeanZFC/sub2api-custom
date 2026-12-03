@@ -5,6 +5,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -96,57 +97,50 @@ func TestPublicIntelligenceFrozenRounds(t *testing.T) {
 			require.True(t, g.HasLegacyResults)
 		}
 		require.Empty(t, recent(g1))
-		_, err = r.PublicIntelligenceRoundDetails(ctx, u, g1, "", run1, 1)
-		require.ErrorIs(t, err, sql.ErrNoRows)
-		summary, err := r.PublicIntelligenceSummary(ctx, u, g1, "", 1)
-		require.NoError(t, err)
-		require.Zero(t, summary.Rounds)
-		require.Empty(t, summary.Items)
-		_, err = r.PublicIntelligenceArtwork(ctx, u, g1, rows[0].ID)
+		_, err = r.PublicIntelligenceRoundDetails(ctx, u, g1, "", run1)
 		require.ErrorIs(t, err, sql.ErrNoRows)
 	}
 	checkHidden()
 	setVisibility(true)
 	rr := recent(g1)
 	require.Len(t, rr, 1)
-	require.Equal(t, "pass", rr[0].Verdict)
-	require.Equal(t, 2, rr[0].Accounts)
+	require.Equal(t, "pass", rr[0].State)
 	require.Empty(t, recent(g2))
-	_, err = r.PublicIntelligenceArtwork(ctx, u, g2, rows[0].ID)
+	_, err = r.PublicIntelligenceRoundDetails(ctx, u, g2, "", run1)
 	require.ErrorIs(t, err, sql.ErrNoRows)
-	_, err = r.PublicIntelligenceArtwork(ctx, u, g1, rows[0].ID)
-	require.NoError(t, err)
 	directory, err := r.PublicIntelligenceDirectory(ctx, u)
 	require.NoError(t, err)
 	require.True(t, directory.RoundsVisible)
 	require.Contains(t, directory.Groups, service.PublicIntelligenceGroup{ID: g1, Name: groupName, Models: []string{"other-model", "test-model"}})
-	d, err := r.PublicIntelligenceRoundDetails(ctx, u, g1, "", run1, 1)
+	d, err := r.PublicIntelligenceRoundDetails(ctx, u, g1, "", run1)
 	require.NoError(t, err)
-	require.Len(t, d.Accounts, 2)
-	require.Equal(t, []service.PublicIntelligenceCheck{{Key: "candy", Status: "pass", Detail: "21"}, {Key: "rate_limit", Status: "pass"}}, d.Accounts[0].Models[0].Checks)
+	// Two accounts running the same model produce one public sample. Assert
+	// the wire contract as well as the sample so account totals cannot return.
+	roundJSON, err := json.Marshal(rr[0])
+	require.NoError(t, err)
+	var roundFields map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(roundJSON, &roundFields))
+	require.Len(t, roundFields, 4)
+	for _, field := range []string{"id", "started_at", "finished_at", "state"} {
+		require.Contains(t, roundFields, field)
+	}
+	detailJSON, err := json.Marshal(d)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"samples":[{"model":"test-model","effort":"high","verdict":"pass","checks":[{"key":"candy","status":"pass","detail":"21"},{"key":"rate_limit","status":"pass","detail":""}],"artwork_status":"default","output_html":"<svg/>"}]}`, string(detailJSON))
 	setVisibility(false)
 	checkHidden()
 	setVisibility(true)
 	// Earlier rounds keep their recorded fingerprint and Codex checks.
 	exec(`UPDATE scheduled_test_results SET execution_info=jsonb_set(execution_info,'{intelligence,checks}',
 	 '[{"key":"fingerprint","status":"unknown","detail":"insufficient"},{"key":"codex_state","status":"pass"}]'::jsonb
-	 || (execution_info->'intelligence'->'checks')) WHERE id=$1`, rows[0].ID)
-	historical, err := r.PublicIntelligenceRoundDetails(ctx, u, g1, "", run1, 1)
+	 || (execution_info->'intelligence'->'checks')) WHERE id=ANY($1)`, pq.Array([]int64{rows[0].ID, rows[1].ID}))
+	historical, err := r.PublicIntelligenceRoundDetails(ctx, u, g1, "", run1)
 	require.NoError(t, err)
-	var checkCounts []int
-	for _, account := range historical.Accounts {
-		checks := account.Models[0].Checks
-		checkCounts = append(checkCounts, len(checks))
-		if len(checks) == 4 {
-			require.Equal(t, service.PublicIntelligenceCheck{Key: "fingerprint", Status: "unknown", Detail: "insufficient"}, checks[0])
-			require.Equal(t, service.PublicIntelligenceCheck{Key: "codex_state", Status: "pass"}, checks[1])
-		}
-	}
-	require.ElementsMatch(t, []int{4, 2}, checkCounts)
-	summary, err := r.PublicIntelligenceSummary(ctx, u, g1, "", 1)
-	require.NoError(t, err)
-	require.Equal(t, 2, summary.Participations)
-	require.Equal(t, 2, summary.Counts.Pass)
+	require.Len(t, historical.Samples, 1)
+	checks := historical.Samples[0].Checks
+	require.Len(t, checks, 4)
+	require.Equal(t, service.PublicIntelligenceCheck{Key: "fingerprint", Status: "unknown", Detail: "insufficient"}, checks[0])
+	require.Equal(t, service.PublicIntelligenceCheck{Key: "codex_state", Status: "pass"}, checks[1])
 	_, later := launch(false, a1, a2)
 	require.Equal(t, run1, recent(g1)[0].ID)
 	var anchor string
@@ -161,7 +155,7 @@ func TestPublicIntelligenceFrozenRounds(t *testing.T) {
 	// Historical attribution survives the account moving. No projection follows
 	// the moved account to an unauthorized pool through the legacy result API.
 	exec(`DELETE FROM account_groups WHERE account_id=$1 AND group_id=$2`, a1, g1)
-	_, err = r.PublicIntelligenceArtwork(ctx, u, g1, rows[0].ID)
+	_, err = r.PublicIntelligenceRoundDetails(ctx, u, g1, "", run1)
 	require.NoError(t, err)
 	legacy, err := r.ListVisibleByGroup(ctx, u)
 	require.NoError(t, err)
@@ -170,20 +164,12 @@ func TestPublicIntelligenceFrozenRounds(t *testing.T) {
 	}
 	exec(`INSERT INTO intelligence_observations(result_id,plan_id,account_id,model_key,policy_version,run_id,started_at,finished_at,verdict,auto_isolate,recovery_passes,cooldown_minutes) VALUES($1,$2,$3,'test-model','fixture',$4,NOW(),NOW(),'pass',false,2,30)`, rows[0].ID, plan.ID, a1, run1)
 	exec(`INSERT INTO intelligence_artwork_reviews(result_id,verdict,admin_id) VALUES($1,'fail',$2)`, rows[0].ID, u)
-	require.Equal(t, "degraded", recent(g1)[0].Verdict)
-	summary, err = r.PublicIntelligenceSummary(ctx, u, g1, "test-model", 1)
-	require.NoError(t, err)
-	require.Equal(t, 1, summary.Counts.Degraded)
-	require.Equal(t, []service.PublicIntelligenceModelCounts{{Model: "test-model", Pass: 1, Degraded: 1}}, recent(g1)[0].ModelCounts)
-	markup, err := r.PublicIntelligenceArtwork(ctx, u, g1, rows[0].ID)
-	require.NoError(t, err)
-	require.Equal(t, "<svg/>", markup)
+	require.Equal(t, "pass", recent(g1)[0].State, "the other account still passes this model")
 	finish(later[0])
 	exec(`DELETE FROM scheduled_test_results WHERE id=$1`, later[1].ID)
 	last := recent(g1)
 	require.Len(t, last, 2)
-	require.Equal(t, "unknown", last[1].Verdict)
-	require.Equal(t, 2, last[1].Accounts)
+	require.Equal(t, "pass", last[1].State)
 	// A missing-artwork retry runs on the original row after publication.
 	// It neither hides that round in flight nor moves it ahead of newer rounds.
 	exec(`UPDATE scheduled_test_results SET output_html='',execution_info=jsonb_set(execution_info,'{intelligence,artwork}','"missing"') WHERE id=$1`, rows[1].ID)
@@ -191,7 +177,11 @@ func TestPublicIntelligenceFrozenRounds(t *testing.T) {
 	inFlight := recent(g1)
 	require.Len(t, inFlight, 2)
 	require.Equal(t, run1, inFlight[0].ID)
+	require.Equal(t, "degraded", inFlight[0].State)
 	require.Equal(t, rr[0].FinishedAt, inFlight[0].FinishedAt)
+	unavailable, err := r.PublicIntelligenceRoundDetails(ctx, u, g1, "", run1)
+	require.NoError(t, err)
+	require.Equal(t, []service.PublicIntelligenceSample{}, unavailable.Samples)
 	finish(rows[1])
 	afterArtwork := recent(g1)
 	require.Equal(t, run1, afterArtwork[0].ID)
@@ -207,10 +197,12 @@ func TestPublicIntelligenceFrozenRounds(t *testing.T) {
 	require.Len(t, filtered, 2)
 	require.Equal(t, run1, filtered[0].ID)
 	require.NoError(t, r.PruneOldResults(ctx, plan.ID, 0))
-	_, err = r.PublicIntelligenceArtwork(ctx, u, g1, rows[0].ID)
+	_, err = r.PublicIntelligenceRoundDetails(ctx, u, g1, "", run1)
+	require.ErrorIs(t, err, sql.ErrNoRows)
+	_, err = r.PublicIntelligenceRoundDetails(ctx, u, g1, "test-model", run1)
 	require.NoError(t, err)
 	// One account can participate in multiple models and at multiple efforts.
-	// Each model counts that account once and keeps failures out of its denominator.
+	// Only one representative per model is public, including after filtering.
 	exec(`INSERT INTO account_groups(account_id,group_id) VALUES($1,$2)`, a1, g1)
 	mixedRun := uuid.NewString()
 	mixed, err := r.BeginRun(ctx, plan, mixedRun, []*service.ScheduledTestResult{
@@ -222,23 +214,41 @@ func TestPublicIntelligenceFrozenRounds(t *testing.T) {
 	finish(mixed[0])
 	finish(mixed[1])
 	finish(mixed[2])
+	for _, row := range mixed[:3] {
+		exec(`UPDATE scheduled_test_results SET output_html='<svg><title>'||id::text||'</title></svg>' WHERE id=$1`, row.ID)
+	}
 	exec(`UPDATE scheduled_test_results SET status='success', execution_info='{"intelligence":{"auto_verdict":"confirmed"}}' WHERE id=$1`, mixed[3].ID)
 	exec(`UPDATE scheduled_test_results SET status='failed', execution_info='{"intelligence":{"auto_verdict":"confirmed"}}' WHERE id=$1`, mixed[4].ID)
-	wantModels := []service.PublicIntelligenceModelCounts{{Model: "other-model", Degraded: 1}, {Model: "test-model", Pass: 2}}
 	rounds := recent(g1)
-	require.Equal(t, wantModels, rounds[len(rounds)-1].ModelCounts)
-	mixedDetail, err := r.PublicIntelligenceRoundDetails(ctx, u, g1, "", mixedRun, 1)
+	require.Equal(t, "partial", rounds[len(rounds)-1].State)
+	mixedDetail, err := r.PublicIntelligenceRoundDetails(ctx, u, g1, "", mixedRun)
 	require.NoError(t, err)
-	require.Equal(t, wantModels, mixedDetail.Round.ModelCounts)
+	require.Len(t, mixedDetail.Samples, 1)
+	sample := mixedDetail.Samples[0]
+	require.Equal(t, "test-model", sample.Model)
+	perModel, err := r.PublicIntelligenceRoundDetails(ctx, u, g1, sample.Model, mixedRun)
+	require.NoError(t, err)
+	require.Equal(t, mixedDetail, perModel)
+	reopened, err := r.PublicIntelligenceRoundDetails(ctx, u, g1, "", mixedRun)
+	require.NoError(t, err)
+	require.Equal(t, mixedDetail, reopened)
 	single, err := r.PublicIntelligenceRounds(ctx, u, g1, "other-model")
 	require.NoError(t, err)
-	require.Equal(t, wantModels[:1], single[len(single)-1].ModelCounts)
+	require.Equal(t, "degraded", single[len(single)-1].State)
 	exec(`UPDATE scheduled_test_results SET status='failed' WHERE id=$1`, mixed[3].ID)
 	single, err = r.PublicIntelligenceRounds(ctx, u, g1, "other-model")
 	require.NoError(t, err)
-	require.Equal(t, []service.PublicIntelligenceModelCounts{{Model: "other-model"}}, single[len(single)-1].ModelCounts)
+	require.Equal(t, "unknown", single[len(single)-1].State)
+	// A second successful model fills the other column; the first model
+	// keeps its chosen artwork even when the set of eligible models changes.
+	finish(mixed[4])
+	twoModels, err := r.PublicIntelligenceRoundDetails(ctx, u, g1, "", mixedRun)
+	require.NoError(t, err)
+	require.Len(t, twoModels.Samples, 2)
+	require.Contains(t, twoModels.Samples, sample)
+	require.Equal(t, "other-model", twoModels.Samples[0].Model)
 	exec(`DELETE FROM user_allowed_groups WHERE user_id=$1 AND group_id=$2`, u, g1)
 	require.Empty(t, recent(g1))
-	_, err = r.PublicIntelligenceArtwork(ctx, u, g1, rows[0].ID)
+	_, err = r.PublicIntelligenceRoundDetails(ctx, u, g1, "", mixedRun)
 	require.ErrorIs(t, err, sql.ErrNoRows)
 }
