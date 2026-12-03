@@ -7,6 +7,10 @@ describe('formatPaymentAmount', () => {
     expect(formatPaymentAmount(100, 'KRW', 'en-US')).not.toContain('.00')
     expect(formatPaymentAmount(100, 'HKD', 'en-US')).toContain('.00')
   })
+
+  it('formats USDT without passing its token code to Intl currency formatting', () => {
+    expect(formatPaymentAmount(10.12345678, 'USDT', 'en-US')).toBe('USDT 10.12345678')
+  })
 })
 
 describe('currencySymbol', () => {
