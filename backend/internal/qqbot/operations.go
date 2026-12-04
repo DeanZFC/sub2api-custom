@@ -5,9 +5,34 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
+
+// The arguments are SQL column expressions supplied by our record queries.
+// The indexed lookup only considers nicknames inside the directory's hint lifetime.
+func recentMemberNicknameSQL(app, group, member string) string {
+	return fmt.Sprintf(`(SELECT h.member_nickname FROM qq_bot_jobs h
+ WHERE h.app_id=%s AND h.group_id=%s AND h.member_id=%s AND h.member_id<>''
+ AND h.created_at>NOW()-INTERVAL '24 hours' AND h.member_nickname<>''
+ AND h.event_type IN ('GROUP_AT_MESSAGE_CREATE','GROUP_MESSAGE_CREATE')
+ ORDER BY h.created_at DESC,h.id DESC LIMIT 1)`, app, group, member)
+}
+
+var recordMemberNameSQL = `COALESCE(` + recentMemberNicknameSQL("$1", "i.group_id", "i.member_id") + `,
+ (SELECT COALESCE(NULLIF(b.nickname,''),NULLIF(u.username,''),u.email)
+ FROM qq_bot_bindings b LEFT JOIN users u ON u.id=b.user_id AND u.deleted_at IS NULL
+ WHERE b.app_id=$1 AND b.member_id=i.member_id),'')`
+
+func (c Config) memberDisplayName(group, member, name string) string {
+	for _, exemption := range c.Moderation.Exemptions {
+		if exemption.GroupID == group && exemption.MemberID == member && strings.TrimSpace(exemption.Nickname) != "" {
+			return exemption.Nickname
+		}
+	}
+	return name
+}
 
 type JobFilter struct {
 	QueryKind   string `form:"query_kind" json:"query_kind"`
@@ -22,10 +47,11 @@ type JobFilter struct {
 	PageSize    int    `form:"page_size" json:"page_size"`
 }
 type JobPage struct {
-	Items    []Job `json:"items"`
-	Total    int   `json:"total"`
-	Page     int   `json:"page"`
-	PageSize int   `json:"page_size"`
+	GroupContext GroupDisplayContext `json:"group_context"`
+	Items        []Job               `json:"items"`
+	Total        int                 `json:"total"`
+	Page         int                 `json:"page"`
+	PageSize     int                 `json:"page_size"`
 }
 
 func (s *Service) ListJobs(ctx context.Context, f JobFilter) (JobPage, error) {
@@ -56,7 +82,8 @@ func (s *Service) ListJobs(ctx context.Context, f JobFilter) (JobPage, error) {
 	if err != nil {
 		return out, err
 	}
-	where := ` FROM qq_bot_jobs WHERE app_id=$1 AND ($2='' OR group_id=$2) AND ($3='' OR member_id=$3) AND ($4='' OR kind=$4 OR ($4='notifications' AND kind IN ('price_notification','health_notification','ranking_notification','announcement'))) AND ($5='' OR status=$5) AND ($6::timestamptz IS NULL OR created_at >= $6) AND ($7::timestamptz IS NULL OR created_at <= $7) AND ($8='' OR site_query->>'kind'=$8) AND ($9='' OR site_query->>'status'=$9)`
+	out.GroupContext = c.groupDisplayContext()
+	where := ` FROM qq_bot_jobs i WHERE app_id=$1 AND ($2='' OR group_id=$2) AND ($3='' OR member_id=$3) AND ($4='' OR kind=$4 OR ($4='notifications' AND kind IN ('price_notification','health_notification','ranking_notification','announcement'))) AND ($5='' OR status=$5) AND ($6::timestamptz IS NULL OR created_at >= $6) AND ($7::timestamptz IS NULL OR created_at <= $7) AND ($8='' OR site_query->>'kind'=$8) AND ($9='' OR site_query->>'status'=$9)`
 	args := []any{c.AppID, f.GroupID, f.MemberID, f.Kind, f.Status, from, to, f.QueryKind, f.QueryStatus}
 	// Count and page share one snapshot even while workers finish jobs.
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
@@ -67,7 +94,7 @@ func (s *Service) ListJobs(ctx context.Context, f JobFilter) (JobPage, error) {
 	if err = tx.QueryRowContext(ctx, `SELECT COUNT(*)`+where, args...).Scan(&out.Total); err != nil {
 		return out, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,app_id,event_type,group_id,member_id,kind,status,error,input_tokens,output_tokens,created_at,finished_at,trigger_reason,decision_reason,image_decision,site_query,chat_execution`+where+` ORDER BY created_at DESC,id DESC LIMIT $10 OFFSET $11`, append(args, f.PageSize, (f.Page-1)*f.PageSize)...)
+	rows, err := tx.QueryContext(ctx, `SELECT id,app_id,event_type,group_id,member_id,kind,status,error,input_tokens,output_tokens,created_at,finished_at,trigger_reason,decision_reason,image_decision,site_query,chat_execution,`+recordMemberNameSQL+where+` ORDER BY created_at DESC,id DESC LIMIT $10 OFFSET $11`, append(args, f.PageSize, (f.Page-1)*f.PageSize)...)
 	if err != nil {
 		return out, err
 	}
@@ -75,9 +102,10 @@ func (s *Service) ListJobs(ctx context.Context, f JobFilter) (JobPage, error) {
 	for rows.Next() {
 		var j Job
 		var chatExecution []byte
-		if err = rows.Scan(&j.ID, &j.AppID, &j.EventType, &j.GroupID, &j.MemberID, &j.Kind, &j.Status, &j.Error, &j.InputTokens, &j.OutputTokens, &j.CreatedAt, &j.FinishedAt, &j.TriggerReason, &j.DecisionReason, &j.ImageDecision, &j.SiteQuery, &chatExecution); err != nil {
+		if err = rows.Scan(&j.ID, &j.AppID, &j.EventType, &j.GroupID, &j.MemberID, &j.Kind, &j.Status, &j.Error, &j.InputTokens, &j.OutputTokens, &j.CreatedAt, &j.FinishedAt, &j.TriggerReason, &j.DecisionReason, &j.ImageDecision, &j.SiteQuery, &chatExecution, &j.MemberName); err != nil {
 			return out, err
 		}
+		j.MemberName = c.memberDisplayName(j.GroupID, j.MemberID, j.MemberName)
 		j.ChatExecution = json.RawMessage(chatExecution)
 		out.Items = append(out.Items, j)
 	}

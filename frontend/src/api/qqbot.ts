@@ -27,7 +27,9 @@ export function defaultModerationConfig(): QQModerationConfig {
     repeat_offense_minutes: 30, escalated_mute_minutes: 30,
     report_enabled: false, report_mute_minutes: 5, exemptions: [] }
 }
+export interface QQModerationPage { group_context?: QQGroupDisplayContext; items: QQModerationRecord[]; total: number; page: number; page_size: number }
 export interface QQModerationRecord {
+  member_name?: string
   id: string; group_id: string; member_id: string; reason: string; mute_seconds: number
   created_at: string; mute_status: string; recall_total: number; recall_succeeded: number; pending: number; error: string
 }
@@ -97,7 +99,7 @@ export interface QQRecentMember {
   message_preview: string; last_seen_at: string
 }
 export interface QQMemberOption extends QQRecentMember { group_label: string }
-export interface QQMemberPage { app_id: string; items: QQMemberOption[]; total: number; page: number; page_size: number }
+export interface QQMemberPage { group_context?: QQGroupDisplayContext; app_id: string; items: QQMemberOption[]; total: number; page: number; page_size: number }
 export type QQSiteQueryKind = 'model_price' | 'channel_status' | 'activity_rules' | 'account_balance' | 'today_usage' | 'lottery_chances'
 export type QQSiteQueryStatus = 'succeeded' | 'not_found' | 'unavailable' | 'failed'
 export interface QQSiteQueryDecision {
@@ -127,16 +129,16 @@ export interface QQBotRuntime {
   autonomous_stats?: { group_id: string; reason: string; count: number }[]
   encryption_ready: boolean; bindings: number
   groups: { id: string; last_event: string; last_seen_at: string }[]
-  jobs: { autonomous_data?: QQAutonomousExecution; site_query?: QQSiteQueryDecision; chat_execution?: QQChatExecution; image_decision?: { tool?: string; review?: string; basis?: string; reason?: string; execution?: string; message_ref?: string; plan_ref?: string }; trigger_reason?: string; decision_reason?: string; id: string; group_id: string; member_id: string; kind: string; status: string; error: string; input_tokens: number; output_tokens: number; created_at: string }[]
+  jobs: { member_name?: string; autonomous_data?: QQAutonomousExecution; site_query?: QQSiteQueryDecision; chat_execution?: QQChatExecution; image_decision?: { tool?: string; review?: string; basis?: string; reason?: string; execution?: string; message_ref?: string; plan_ref?: string }; trigger_reason?: string; decision_reason?: string; id: string; group_id: string; member_id: string; kind: string; status: string; error: string; input_tokens: number; output_tokens: number; created_at: string }[]
   rewards: { id: number; user_id: number; kind: string; amount: number; created_at: string }[]
 }
-export interface QQBindingRequest { code?: string; member_id: string; group_id: string; nickname: string; expires_at: string }
-export interface QQEmailBindingPreview { member_id: string; group_id: string; nickname: string; expires_at: string }
+export interface QQBindingRequest { group_name?: string; code?: string; member_id: string; group_id: string; nickname: string; expires_at: string }
+export interface QQEmailBindingPreview { group_name?: string; member_id: string; group_id: string; nickname: string; expires_at: string }
 export interface QQAdminBinding {
   app_id: string; member_id: string; user_id: number; nickname: string; group_id: string
   created_at: string; email: string; user_status: string; user_deleted: boolean
 }
-export interface QQAdminBindingsPage { items: QQAdminBinding[]; total: number; page: number; page_size: number }
+export interface QQAdminBindingsPage { group_context?: QQGroupDisplayContext; items: QQAdminBinding[]; total: number; page: number; page_size: number }
 export interface QQBindingState {
   enabled: boolean
   binding: { member_id: string; group_id: string; nickname: string; created_at: string } | null
@@ -250,9 +252,10 @@ export interface QQActivityRecord {
   invited_at?: string; joined_at?: string; left_at?: string; rewarded_at?: string
   reward_user_id: number; reward_email: string
 }
-export interface QQActivityRecordsPage { items: QQActivityRecord[]; total: number; page: number; page_size: number }
+export interface QQActivityRecordsPage { group_context?: QQGroupDisplayContext; items: QQActivityRecord[]; total: number; page: number; page_size: number }
 export type QQRewardType = 'balance' | 'chances' | 'physical' | 'other' | 'coupon'
 export interface QQRewardCode {
+  nickname?: string; target_name?: string
   batch_name: string; reward_type: QQRewardType; amount: number; quantity: number
   prize_name: string; claim_instructions: string; target_user_id: number | null; expires_at: string | null
   source_kind?: 'code' | 'growth' | 'streak' | 'ranking'
@@ -267,7 +270,7 @@ export interface QQOverview {
   chat_used: number; image_used: number; chat_remaining: number; image_remaining: number
   reward_amount: number; pending_rewards: number; reward_alert: boolean; checks: QQDiagnosticCheck[]
 }
-export interface QQJobPage { items: QQBotRuntime['jobs']; total: number; page: number; page_size: number }
+export interface QQJobPage { group_context?: QQGroupDisplayContext; items: QQBotRuntime['jobs']; total: number; page: number; page_size: number }
 export interface QQConfigChange { at: string; section: string; before: Partial<QQBotConfig>; after: Partial<QQBotConfig> }
 export interface QQCommandInfo { command: string; description: string; usage: string; builtin: boolean; enabled: boolean; reply: string }
 export interface QQActivityPreview {
@@ -277,7 +280,7 @@ export interface QQActivityPreview {
  checkin_expected: number; lottery_expected: number; lottery_next_expected: number
  tasks: { id: string; name: string; progress: string; eligible: boolean; status: string; reward: string }[]
 }
-export interface QQTransferHistory { items: { id: number; from_user_id: number; to_user_id: number; from_email: string; to_email: string; amount: string; fee: string; net_amount: string; created_at: string }[]; total: number; page: number; page_size: number }
+export interface QQTransferHistory { items: { from_name?: string; to_name?: string; id: number; from_user_id: number; to_user_id: number; from_email: string; to_email: string; amount: string; fee: string; net_amount: string; created_at: string }[]; total: number; page: number; page_size: number }
 export type QQRewardReportKind = 'checkin' | 'invite' | 'lottery' | 'redemption' | 'growth' | 'streak' | 'ranking'
 export type QQRewardReportType = 'balance' | 'chances' | 'coupon' | 'physical' | 'other'
 export interface QQRewardReportMetrics {
@@ -294,12 +297,14 @@ export interface QQRewardReportRecord {
   member_id: string; group_id: string; created_at: string; fulfilled_at?: string | null
 }
 export interface QQRewardReport {
+  group_context?: QQGroupDisplayContext
   start_date: string; end_date: string; timezone: string; summary: QQRewardReportMetrics
   daily: (QQRewardReportMetrics & { date: string })[]
   by_kind: (QQRewardReportMetrics & { kind: QQRewardReportKind })[]
   top_users: (QQRewardReportMetrics & { user_id: number; email: string; nickname: string })[]
   items: QQRewardReportRecord[]; total: number; page: number; page_size: number
 }
+export interface QQGroupDisplayContext { app_id: string; sandbox: boolean; labels: Record<string, string> }
 export interface QQGroupInfo { app_id: string; sandbox: boolean; group_id: string; name: string; status: 'available' | 'permission_required' | 'unavailable' | 'unconfigured' | 'rate_limited'; retry_after_seconds?: number }
 export interface QQSetupOptions {
   groups: { id: number; name: string; models: string[]; platform?: string; chat_protocols?: ('chat_completions' | 'responses')[] }[]
@@ -325,10 +330,10 @@ export const qqbotAPI = {
  groupInfo: async (appID: string, groupID: string, signal?: AbortSignal) => (await apiClient.get<QQGroupInfo>(`/admin/qqbot/groups/${encodeURIComponent(groupID)}/info`, { params: { app_id: appID }, signal, timeout: 10000 })).data,
  chatPreview: async (params: QQChatPreviewRequest) => (await apiClient.post<QQChatPreviewResult>('/admin/qqbot/chat-preview', params, { timeout: 180000 })).data,
  members: async (params: { app_id?: string; group_id?: string; member_id?: string; search?: string; page?: number; page_size?: number }) => (await apiClient.get<QQMemberPage>('/admin/qqbot/members', { params })).data,
- moderationRecords: async (params: Record<string, string | number>) => (await apiClient.get<{ items: QQModerationRecord[]; total: number; page: number; page_size: number }>('/admin/qqbot/moderation-records', { params })).data,
+ moderationRecords: async (params: Record<string, string | number>) => (await apiClient.get<QQModerationPage>('/admin/qqbot/moderation-records', { params })).data,
  transferHistory: async (search: string, page: number) => (await apiClient.get<QQTransferHistory>('/admin/qqbot/transfers', { params: { search, page } })).data,
  activityPreview: async (user_id: number) => (await apiClient.get<QQActivityPreview>('/admin/qqbot/activity-preview', { params: { user_id } })).data,
-  saveSection: async (section: string, version: string, config: QQBotConfig) => (await apiClient.put<QQBotConfig>(`/admin/qqbot/config/${section}`, { version, config })).data,
+  saveSection: async (section: string, version: string, config: Partial<QQBotConfig>) => (await apiClient.put<QQBotConfig>(`/admin/qqbot/config/${section}`, { version, config })).data,
   configHistory: async () => (await apiClient.get<QQConfigChange[]>('/admin/qqbot/config-history')).data,
   overview: async () => (await apiClient.get<QQOverview>('/admin/qqbot/overview')).data,
   jobs: async (params: Record<string, string | number>) => (await apiClient.get<QQJobPage>('/admin/qqbot/jobs', { params })).data,

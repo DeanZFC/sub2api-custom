@@ -30,11 +30,12 @@ type DirectoryMember struct {
 }
 
 type MemberDirectoryPage struct {
-	AppID    string            `json:"app_id"`
-	Items    []DirectoryMember `json:"items"`
-	Total    int               `json:"total"`
-	Page     int               `json:"page"`
-	PageSize int               `json:"page_size"`
+	GroupContext GroupDisplayContext `json:"group_context"`
+	AppID        string              `json:"app_id"`
+	Items        []DirectoryMember   `json:"items"`
+	Total        int                 `json:"total"`
+	Page         int                 `json:"page"`
+	PageSize     int                 `json:"page_size"`
 }
 
 type memberDirectoryHint struct {
@@ -86,7 +87,7 @@ func (s *Service) memberDirectoryHistory(ctx context.Context, tx *sql.Tx, c Conf
 	}
 	defer func() { _ = rows.Close() }()
 	hints := []memberDirectoryHint{}
-	seen := map[[2]string]bool{}
+	positions := map[[2]string]int{}
 	for rows.Next() {
 		var hint memberDirectoryHint
 		var raw string
@@ -95,10 +96,10 @@ func (s *Service) memberDirectoryHistory(ctx context.Context, tx *sql.Tx, c Conf
 			return nil, err
 		}
 		key := [2]string{hint.GroupID, hint.MemberID}
-		if seen[key] {
+		pos, exists := positions[key]
+		if exists && hints[pos].Nickname != "" {
 			continue
 		}
-		seen[key] = true
 		hint.SeenAt = &at
 		var entry groupHistoryEntry
 		if json.Unmarshal([]byte(raw), &entry) == nil && entry.Speaker == groupSpeaker(c.AppID, hint.GroupID, hint.MemberID) {
@@ -107,7 +108,13 @@ func (s *Service) memberDirectoryHistory(ctx context.Context, tx *sql.Tx, c Conf
 				hint.MessagePreview = memberDirectoryPreview(entry.Text, c.CustomCommands...)
 			}
 		}
-		hints = append(hints, hint)
+		if exists {
+			// Keep the most recent message preview even if an older message has the name.
+			hints[pos].Nickname = hint.Nickname
+		} else {
+			positions[key] = len(hints)
+			hints = append(hints, hint)
+		}
 	}
 	return hints, rows.Err()
 }
@@ -145,6 +152,7 @@ func (s *Service) ListMembers(ctx context.Context, f MemberDirectoryFilter) (Mem
 		return out, err
 	}
 	out.AppID = c.AppID
+	out.GroupContext = c.groupDisplayContext()
 	if f.AppID != "" && f.AppID != c.AppID {
 		return out, errors.New("机器人 AppID 已变化，请重新加载配置后选择成员")
 	}
@@ -167,17 +175,17 @@ func (s *Service) ListMembers(ctx context.Context, f MemberDirectoryFilter) (Mem
 	// The final count and page share one statement snapshot, including empty pages.
 	rows, err := tx.QueryContext(ctx, `WITH job_members AS (
  SELECT DISTINCT ON(group_id,member_id) group_id,member_id,
- CASE WHEN created_at>NOW()-INTERVAL '24 hours' THEN member_nickname ELSE '' END AS nickname,
+ CASE WHEN created_at>NOW()-INTERVAL '24 hours' THEN COALESCE(NULLIF(member_nickname,''),`+recentMemberNicknameSQL("$1", "i.group_id", "i.member_id")+`,'') ELSE '' END AS nickname,
  CASE WHEN created_at>NOW()-INTERVAL '24 hours' THEN message_preview ELSE '' END AS message_preview,
  created_at AS seen_at
- FROM qq_bot_jobs WHERE app_id=$1 AND member_id<>'' AND event_type IN ('GROUP_AT_MESSAGE_CREATE','GROUP_MESSAGE_CREATE')
+ FROM qq_bot_jobs i WHERE app_id=$1 AND member_id<>'' AND event_type IN ('GROUP_AT_MESSAGE_CREATE','GROUP_MESSAGE_CREATE')
  AND ($2='' OR group_id=$2) AND ($3='' OR member_id=$3)
  ORDER BY group_id,member_id,created_at DESC,id DESC
 ), candidates AS (
  SELECT group_id,member_id,nickname,''::text AS email,message_preview,seen_at,1 AS priority FROM job_members
  UNION ALL SELECT group_id,member_id,nickname,'',message_preview,seen_at,1
  FROM jsonb_to_recordset($4::jsonb) AS h(group_id text,member_id text,nickname text,message_preview text,seen_at timestamptz)
- UNION ALL SELECT b.group_id,b.member_id,b.nickname,COALESCE(u.email,''),'',NULL::timestamptz,2
+ UNION ALL SELECT b.group_id,b.member_id,COALESCE(NULLIF(b.nickname,''),u.username,''),COALESCE(u.email,''),'',NULL::timestamptz,2
  FROM qq_bot_bindings b LEFT JOIN users u ON u.id=b.user_id AND u.deleted_at IS NULL AND u.status='active'
  WHERE b.app_id=$1 AND b.member_id<>'' AND ($2='' OR b.group_id=$2) AND ($3='' OR b.member_id=$3)
  UNION ALL SELECT group_id,member_id,nickname,'','',NULL::timestamptz,3

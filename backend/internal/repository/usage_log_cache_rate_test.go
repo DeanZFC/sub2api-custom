@@ -7,5 +7,5 @@ import (
 )
 
 func TestUsageAndMonitorCacheRatesRequireProbeTelemetry(t *testing.T) {
-	require.Contains(t, usageLogCacheEligible, strings.ReplaceAll(channelMonitorV2CacheTelemetryUL, "ul.", ""))
+	require.Contains(t, usageLogCacheRateSQL, strings.ReplaceAll(channelMonitorV2CacheTelemetryUL, "ul.", ""))
 }

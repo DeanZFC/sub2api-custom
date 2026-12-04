@@ -106,6 +106,10 @@ type scheduledTestReviewRenderer struct {
 // NewScheduledTestReviewRenderer connects only to the separate renderer's UNIX
 // socket. Generated HTML never runs in the API process or its network namespace.
 func NewScheduledTestReviewRenderer() ScheduledTestReviewRenderer {
+	return newScheduledTestReviewRenderer()
+}
+
+func newScheduledTestReviewRenderer() *scheduledTestReviewRenderer {
 	socket := strings.TrimSpace(os.Getenv("SCHEDULED_TEST_RENDERER_SOCKET"))
 	if socket == "" {
 		socket = "/app/review-renderer/renderer.sock"

@@ -61,7 +61,7 @@ func TestSiteQueryFollowupIsolationExpiryAndInterruption(t *testing.T) {
 	c, err := s.Config(ctx)
 	require.NoError(t, err)
 	at := time.Now().UTC()
-	raw, _ := json.Marshal(SiteQueryDecision{Kind: "model_price", Model: "private-model", Page: 1, Status: "succeeded"})
+	raw, _ := json.Marshal(SiteQueryDecision{Kind: "activity_rules", Activity: "lottery", Page: 1, Status: "succeeded"})
 	insert := func(id, app, group, member, status string, when time.Time, query string) {
 		_, e := db.Exec("INSERT INTO qq_bot_jobs(id,app_id,event_key,event_type,group_id,member_id,status,created_at,payload,site_query) VALUES($1,$2,$1,'GROUP_AT_MESSAGE_CREATE',$3,$4,$5,$6,'{}',$7)", id, app, group, member, status, when, query)
 		require.NoError(t, e)

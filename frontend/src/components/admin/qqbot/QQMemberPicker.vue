@@ -14,9 +14,9 @@
     <p v-if="error" role="alert" class="text-sm text-red-600">{{ error }}</p>
     <p v-if="missingApp" class="text-xs text-amber-700">{{ t('qqbot.memberPicker.appRequired') }}</p>
     <div v-if="modelValue" class="space-y-1 rounded-lg bg-gray-50 p-3 text-sm dark:bg-dark-800" data-testid="qq-member-selected">
-      <p class="break-words font-medium">{{ selected?.nickname || selected?.email || selectedLabel || t('qqbot.memberPicker.saved') }}</p>
+      <p class="break-words font-medium">{{ memberName(modelValue, selectedLabel, selected?.nickname, selected?.email) }}</p>
       <p v-if="selected?.email" class="break-all">{{ t('qqbot.memberPicker.email') }}: {{ selected.email }}</p>
-      <p v-if="selected?.group_label" class="break-words">{{ t('qqbot.memberPicker.group') }}: {{ selected.group_label }}</p>
+      <p v-if="selected?.group_id" class="break-words">{{ t('qqbot.memberPicker.group') }}: {{ groupName(selected.group_id, selected.group_label, groupLabels[selected.group_id]) }}</p>
       <p v-if="selected?.message_preview" class="break-words">{{ selected.message_preview }}</p>
       <p v-if="selected?.last_seen_at" class="text-xs text-gray-500">{{ t('qqbot.memberPicker.lastSpoke', { time: formatTime(selected.last_seen_at) }) }}</p>
       <p v-if="!selected || !identifiable(selected)" class="text-xs text-amber-700">{{ t('qqbot.memberPicker.unresolved') }}</p>
@@ -39,15 +39,23 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { useQQRecordGroupNames } from '@/composables/useQQGroupNames'
+import { firstQQDisplayName, useQQIdentityLabels } from '@/composables/useQQIdentityLabels'
 import { useI18n } from 'vue-i18n'
 import { qqbotAPI, type QQMemberOption, type QQMemberPage } from '@/api/qqbot'
 
 const props = defineProps<{ modelValue: string; groupId?: string; appId?: string; selectedLabel?: string; disabled?: boolean; required?: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string]; select: [member: QQMemberOption] }>()
 const { t, locale } = useI18n()
+const { memberName, groupName } = useQQIdentityLabels()
 const id = useId()
 const query = ref(''), error = ref(''), loading = ref(false), discoveredApp = ref('')
 const items = ref<QQMemberOption[]>([]), selected = ref<QQMemberOption | null>(null)
+const groupContext = ref<QQMemberPage['group_context']>()
+const groupLabels = useQQRecordGroupNames(() => ({
+  group_context: groupContext.value,
+  items: selected.value ? [...items.value, selected.value] : items.value
+}))
 const page = ref(1), total = ref(0), pageSize = 20
 const missingApp = computed(() => props.appId !== undefined && !props.appId.trim())
 let listRequest = 0, selectionRequest = 0
@@ -55,7 +63,7 @@ let timer: ReturnType<typeof setTimeout> | undefined
 let justSelected: QQMemberOption | null = null
 
 function key(member: Pick<QQMemberOption, 'group_id' | 'member_id'>) { return JSON.stringify([member.group_id, member.member_id]) }
-function identifiable(member: QQMemberOption) { return !!(member.nickname || member.email || member.message_preview) }
+function identifiable(member: QQMemberOption) { return !!(firstQQDisplayName(member.member_id, member.nickname, member.email) || member.message_preview) }
 const selectedKey = computed(() => props.modelValue ? key(selected.value?.member_id === props.modelValue ? selected.value : { group_id: props.groupId || '', member_id: props.modelValue }) : '')
 const options = computed(() => {
   const list = [...items.value]
@@ -70,9 +78,9 @@ function formatTime(value: string) {
   return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString(locale.value === 'zh' ? 'zh-CN' : 'en-US', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
 }
 function readableLabel(member: QQMemberOption) {
-  const label = [member.nickname || member.email || t('qqbot.memberPicker.unknown')]
+  const label = [memberName(member.member_id, member.nickname, member.email)]
   if (member.email && member.nickname) label.push(member.email)
-  if (!props.groupId) label.push(member.group_label || t('qqbot.memberPicker.unnamedGroup'))
+  if (!props.groupId) label.push(groupName(member.group_id, member.group_label, groupLabels.value[member.group_id]))
   if (member.message_preview) label.push(member.message_preview)
   if (member.last_seen_at) label.push(formatTime(member.last_seen_at))
   if (!identifiable(member)) label.push(t('qqbot.memberPicker.unidentified'))
@@ -91,6 +99,7 @@ function checked(result: QQMemberPage) {
   const expected = props.appId || discoveredApp.value
   if (expected && result.app_id !== expected) throw new Error(t('qqbot.memberPicker.appChanged'))
   discoveredApp.value = result.app_id
+  groupContext.value = result.group_context?.app_id === result.app_id ? result.group_context : undefined
   return result.items.filter(member => !!member.member_id && (!props.groupId || member.group_id === props.groupId))
 }
 async function loadPage(target: number) {
@@ -135,7 +144,7 @@ function refresh() { void loadPage(1); void resolveSelection() }
 watch([() => props.appId, () => props.groupId], ([app, group], [oldApp, oldGroup]) => {
   ++listRequest; ++selectionRequest; clearTimeout(timer); items.value = []; total.value = 0
   const chosenGroup = app === oldApp && justSelected && justSelected.group_id === group && justSelected.member_id === props.modelValue
-  if (app !== oldApp) discoveredApp.value = ''
+  if (app !== oldApp) { discoveredApp.value = ''; groupContext.value = undefined }
   if (app !== oldApp || (group !== oldGroup && !chosenGroup)) clear()
   justSelected = null
   void loadPage(1)

@@ -72,7 +72,9 @@ async function closeBrowser(browser) {
 // The browser runs in a separate network_mode:none container with its user
 // namespace sandbox enabled. CSP and request interception are additional bounds,
 // not substitutes for that operating-system isolation.
-export async function renderHTML(html, launch = chromium.launch.bind(chromium)) {
+export async function renderHTML(html, launch = chromium.launch.bind(chromium), profile = 'review') {
+  if (!['review', 'channel-status'].includes(profile)) throw new RenderError('renderer_invalid_input', 'input', 'invalid_profile')
+  const card = profile === 'channel-status'
   if (pendingBrowserCleanup && browserDisconnected(pendingBrowserCleanup.browser)) pendingBrowserCleanup = null
   if (pendingBrowserCleanup) throw new RenderError('renderer_browser_unavailable', 'cleanup', 'cleanup_pending')
   let browser
@@ -93,11 +95,11 @@ export async function renderHTML(html, launch = chromium.launch.bind(chromium)) 
   timer.unref()
   try {
     const context = await browser.newContext({
-      viewport: { width: 960, height: 720 },
+      viewport: card ? { width: 1440, height: 1080 } : { width: 960, height: 720 },
       deviceScaleFactor: 1,
       acceptDownloads: false,
       serviceWorkers: 'block',
-      javaScriptEnabled: true,
+      javaScriptEnabled: !card,
       reducedMotion: 'no-preference',
     })
     await context.route('**/*', route => route.abort('blockedbyclient'))
@@ -123,13 +125,17 @@ export async function renderHTML(html, launch = chromium.launch.bind(chromium)) 
       : `${CSP_META}${html}`
     stage = 'content'
     await page.setContent(document, { waitUntil: 'load', timeout: 5000 })
+    if (card) {
+      const dimensions = await page.evaluate(() => ({ width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight }))
+      if (dimensions.width > 1440 || dimensions.height > 16384) throw new RenderError('renderer_render_failed', 'content', 'card_too_large', 422)
+    }
     const frames = []
     const started = Date.now()
-    for (const atMS of FRAME_TIMES) {
+    for (const atMS of (card ? [0] : FRAME_TIMES)) {
       const delay = atMS - (Date.now() - started)
       if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay))
       stage = 'screenshot'
-      const png = await page.screenshot({ type: 'png', fullPage: false, timeout: 5000, animations: 'allow' })
+      const png = await page.screenshot({ type: 'png', fullPage: card, timeout: 5000, animations: card ? 'disabled' : 'allow' })
       if (png.length > MAX_IMAGE_BYTES) throw new RenderError('renderer_render_failed', stage, 'image_too_large', 422)
       frames.push({ at_ms: atMS, png_base64: png.toString('base64') })
     }
@@ -159,10 +165,12 @@ async function readBody(request) {
   try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { throw new RenderError('renderer_invalid_input', 'input', 'invalid_json') }
   if (!body || typeof body.html !== 'string' || body.html.trim() === '') throw new RenderError('renderer_invalid_input', 'input', 'missing_html')
   if (Buffer.byteLength(body.html, 'utf8') > MAX_HTML_BYTES) throw new RenderError('renderer_invalid_input', 'input', 'html_too_large', 413)
-  return body.html
+  const profile = body.profile ?? 'review'
+  if (!['review', 'channel-status'].includes(profile)) throw new RenderError('renderer_invalid_input', 'input', 'invalid_profile')
+  return { html: body.html, profile }
 }
 
-export function createRendererServer(render = renderHTML, { probe = () => render(READINESS_HTML), logger = entry => console.error(JSON.stringify(entry)), now = Date.now } = {}) {
+export function createRendererServer(render = (html, profile) => renderHTML(html, undefined, profile), { probe = () => render(READINESS_HTML), logger = entry => console.error(JSON.stringify(entry)), now = Date.now } = {}) {
   let active = false
   let ready = false
   let lastProbeAt
@@ -205,8 +213,8 @@ export function createRendererServer(render = renderHTML, { probe = () => render
     active = true
     const started = now()
     try {
-      const html = await readBody(request)
-      const result = await render(html)
+      const { html, profile } = await readBody(request)
+      const result = await render(html, profile)
       ready = true
       readinessError = null
       if (!response.destroyed) reply(200, result)

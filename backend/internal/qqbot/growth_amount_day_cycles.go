@@ -11,12 +11,12 @@ import (
 // Re-evaluate only dates after the last rewarded cycle. Unrewarded days still
 // reflect refunds, retained source data and rule edits; rewarded days never
 // become available again. The caller serializes settlement on the user row.
-func settlePeriodicAmountDays(ctx context.Context, tx *sql.Tx, c Config, j Job, uid int64, task GrowthTask, progress growthProgress, at time.Time) (string, int, bool, error) {
+func settlePeriodicAmountDays(ctx context.Context, tx *sql.Tx, c Config, j Job, uid int64, task GrowthTask, progress growthProgress, at time.Time) (string, int, int, bool, error) {
 	var cursor time.Time
 	var cycles int64
 	err := tx.QueryRowContext(ctx, `SELECT last_reward_day,cycles FROM qq_bot_growth_amount_day_progress WHERE user_id=$1 AND task_id=$2 AND kind=$3`, uid, task.ID, task.Kind).Scan(&cursor, &cycles)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return "", 0, false, err
+		return "", -1, 0, false, err
 	}
 	dates := dailyGrowthDates(progress, task)
 	// SQL DATE values scan in UTC; compare calendar dates, not UTC instants.
@@ -29,7 +29,7 @@ func settlePeriodicAmountDays(ctx context.Context, tx *sql.Tx, c Config, j Job, 
 	streak := isGrowthAmountStreakKind(task.Kind)
 	needed := int(task.Target)
 	if needed < 1 {
-		return "", 0, false, errors.New("达标天数须大于零")
+		return "", -1, 0, false, errors.New("达标天数须大于零")
 	}
 	remaining, settled, grants := 0, 0, 0
 	balanceChanged, budgetBlocked, pending := false, false, false
@@ -55,7 +55,7 @@ func settlePeriodicAmountDays(ctx context.Context, tx *sql.Tx, c Config, j Job, 
 			break
 		}
 		if e != nil {
-			return "", 0, false, e
+			return "", -1, 0, false, e
 		}
 		cycles++
 		cursor = d
@@ -70,7 +70,7 @@ func settlePeriodicAmountDays(ctx context.Context, tx *sql.Tx, c Config, j Job, 
 		_, err = tx.ExecContext(ctx, `INSERT INTO qq_bot_growth_amount_day_progress(user_id,task_id,kind,last_reward_day,cycles) VALUES($1,$2,$3,$4,$5)
  ON CONFLICT(user_id,task_id,kind) DO UPDATE SET last_reward_day=EXCLUDED.last_reward_day,cycles=EXCLUDED.cycles,updated_at=NOW()`, uid, task.ID, task.Kind, cursor.Format("2006-01-02"), cycles)
 		if err != nil {
-			return "", 0, false, err
+			return "", -1, 0, false, err
 		}
 	}
 	if streak && !pending && !budgetBlocked && !previous.IsZero() && previous.Before(growthPeriodStart("daily", at).AddDate(0, 0, -1)) {
@@ -83,5 +83,5 @@ func settlePeriodicAmountDays(ctx context.Context, tx *sql.Tx, c Config, j Job, 
 	if budgetBlocked {
 		status += "\n预算不足，等待后续结算"
 	}
-	return status, grants, balanceChanged, nil
+	return status, progressPercent(float64(remaining), float64(needed)), grants, balanceChanged, nil
 }

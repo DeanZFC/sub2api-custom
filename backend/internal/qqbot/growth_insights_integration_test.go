@@ -16,7 +16,9 @@ import (
 
 func insightsUsageTable(t *testing.T, db *sql.DB) {
 	t.Helper()
-	_, err := db.Exec(`CREATE TABLE usage_logs(user_id BIGINT,model TEXT,input_tokens BIGINT DEFAULT 0,output_tokens BIGINT DEFAULT 0,cache_creation_tokens BIGINT DEFAULT 0,cache_read_tokens BIGINT DEFAULT 0,actual_cost NUMERIC(20,10) DEFAULT 0,billing_type SMALLINT DEFAULT 0,created_at TIMESTAMPTZ NOT NULL)`)
+	_, err := db.Exec(`CREATE TABLE usage_logs(user_id BIGINT,model TEXT,input_tokens BIGINT DEFAULT 0,output_tokens BIGINT DEFAULT 0,cache_creation_tokens BIGINT DEFAULT 0,cache_read_tokens BIGINT DEFAULT 0,
+ total_cost NUMERIC(20,10) DEFAULT 0,duration_ms INTEGER,request_type SMALLINT,stream BOOLEAN DEFAULT FALSE,
+ openai_ws_mode BOOLEAN DEFAULT FALSE,api_key_id BIGINT,quality_usage JSONB,image_input_tokens INTEGER,actual_cost NUMERIC(20,10) DEFAULT 0,billing_type SMALLINT DEFAULT 0,created_at TIMESTAMPTZ NOT NULL)`)
 	require.NoError(t, err)
 }
 
@@ -158,34 +160,27 @@ func TestTodayUsageBeijingBoundaryAndAccountIsolation(t *testing.T) {
  ($1,'future',99,999,0,$3::timestamptz+INTERVAL '1 minute'),
  ($2,'someone-else',99,999,0,$3)`, uid, other, at)
 	require.NoError(t, err)
-	text, err := s.todayUsage(ctx, c, Job{MemberID: "member"}, at)
+	report, err := s.todayUsage(ctx, c, Job{MemberID: "member"}, at)
 	require.NoError(t, err)
-	require.Contains(t, text, "请求：2 次")
-	require.Contains(t, text, "输入：30 · 输出：0\n缓存读取：0 · 缓存写入：0")
-	require.Contains(t, text, "费用：USD 3.7500")
-	require.Contains(t, text, "余额扣费：USD 1.2500")
-	require.Contains(t, text, "套餐消耗：USD 2.5000")
-	for _, hidden := range []string{"yesterday", "future", "someone-else", "999"} {
-		require.NotContains(t, text, hidden)
-	}
-	for _, tc := range []struct {
-		input, output, read, write int64
-		want                       string
-	}{
-		{19_384_764, 1_047_414, 105_056_040, 578_253, "输入：19.38M · 输出：1.05M\n缓存读取：105.06M · 缓存写入：578.25K"},
-		{1_000_000_000, 2_345_678_901, 1_000_000, 1_000, "输入：1.00B · 输出：2.35B\n缓存读取：1.00M · 缓存写入：1.00K"},
-	} {
-		_, err = db.Exec(`UPDATE usage_logs SET input_tokens=$2,output_tokens=$3,cache_read_tokens=$4,cache_creation_tokens=$5 WHERE user_id=$1 AND model='wallet-model'`, uid, tc.input-20, tc.output, tc.read, tc.write)
-		require.NoError(t, err)
-		text, err = s.todayUsage(ctx, c, Job{MemberID: "member"}, at)
-		require.NoError(t, err)
-		require.Contains(t, text, tc.want)
-		require.Contains(t, text, "请求：2 次")
-		require.Contains(t, text, "费用：USD 3.7500")
-	}
-	text, err = s.todayUsage(ctx, c, Job{MemberID: "unbound"}, at)
+	require.EqualValues(t, 2, report.Records)
+	require.EqualValues(t, 2, report.Qualified)
+	require.EqualValues(t, 30, report.TotalTokens())
+	require.InDelta(t, 3.75, report.Cost, 1e-9)
+	require.InDelta(t, 1.25, report.Wallet, 1e-9)
+	require.InDelta(t, 2.5, report.Subscription, 1e-9)
+	require.Equal(t, []todayUsageModel{{Name: "plan-model", Requests: 1, Cost: 2.5}, {Name: "wallet-model", Requests: 1, Cost: 1.25}}, report.Models)
+	require.Nil(t, report.CacheHitRate)
+	require.Nil(t, report.AverageMS)
+	_, err = db.Exec(`UPDATE usage_logs SET stream=true,api_key_id=1,image_input_tokens=5,cache_read_tokens=15,cache_creation_tokens=10,total_cost=5,duration_ms=1250 WHERE user_id=$1 AND model='wallet-model'`, uid)
 	require.NoError(t, err)
-	require.Equal(t, bindFirst, text)
+	report, err = s.todayUsage(ctx, c, Job{MemberID: "member"}, at)
+	require.NoError(t, err)
+	require.EqualValues(t, 55, report.TotalTokens())
+	require.InDelta(t, 0.5, *report.CacheHitRate, 1e-9)
+	require.InDelta(t, 1250, *report.AverageMS, 1e-9)
+	require.InDelta(t, 5, report.StandardCost, 1e-9)
+	_, err = s.todayUsage(ctx, c, Job{MemberID: "unbound"}, at)
+	require.ErrorIs(t, err, sql.ErrNoRows)
 }
 
 type modelPriceFunc func(context.Context, string, int64, time.Time) ([]string, error)
@@ -194,7 +189,7 @@ func (f modelPriceFunc) ModelPrice(ctx context.Context, model string, uid int64,
 	return f(ctx, model, uid, at)
 }
 
-func TestModelPriceCommandPaginationAndBoundIdentity(t *testing.T) {
+func TestModelPriceCommandAllGroupsAndBoundIdentity(t *testing.T) {
 	db := testDB(t)
 	s, replies := helpTestSender(t)
 	s.db = db
@@ -211,16 +206,13 @@ func TestModelPriceCommandPaginationAndBoundIdentity(t *testing.T) {
 	j := Job{GroupID: "group", MemberID: "member", MessageID: "message", CreatedAt: time.Now()}
 	require.NoError(t, s.sendModelPrice(context.Background(), c, j, "gpt-5"))
 	require.Equal(t, uid, received)
-	require.Len(t, *replies, 5)
-	require.Contains(t, (*replies)[4].text(), "价格 gpt-5 2")
-	require.NoError(t, s.sendModelPrice(context.Background(), c, j, "gpt-5 2"))
-	require.Len(t, *replies, 6)
-	require.Contains(t, (*replies)[5].text(), "group6")
-	require.Contains(t, (*replies)[5].text(), "第 2/2 页")
-	require.NotContains(t, (*replies)[5].text(), "价格 gpt-5 3")
+	require.Len(t, *replies, 1)
+	require.Contains(t, (*replies)[0].text(), "group1\n\ngroup2\n\ngroup3\n\ngroup4\n\ngroup5\n\ngroup6")
+	require.NotContains(t, (*replies)[0].text(), "页")
 	j.MemberID = "unbound"
-	require.NoError(t, s.sendModelPrice(context.Background(), c, j, "gpt-5 2"))
+	require.NoError(t, s.sendModelPrice(context.Background(), c, j, "gpt-5"))
 	require.Zero(t, received)
-	require.NoError(t, s.sendModelPrice(context.Background(), c, j, "gpt-5 2junk"))
-	require.Contains(t, (*replies)[len(*replies)-1].text(), "页码")
+	require.NoError(t, s.sendModelPrice(context.Background(), c, j, "gpt-5 2"))
+	require.Contains(t, (*replies)[2].text(), "用法：价格 模型名")
+	require.NotContains(t, (*replies)[2].text(), "页")
 }

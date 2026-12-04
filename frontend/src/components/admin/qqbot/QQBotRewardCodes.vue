@@ -23,7 +23,7 @@
             <td class="space-y-1 p-2"><div>#{{ row.id }} · {{ row.source_kind && row.source_kind !== 'code' ? t('qqbot.growth.sources.' + row.source_kind) : '…' + row.code_hint }}</div><div>{{ row.batch_name }}</div><div class="text-xs text-gray-500">AppID: {{ row.app_id }}</div><div class="text-xs text-gray-500">{{ t('qqbot.redemption.expiry') }}: {{ date(row.expires_at) }}</div></td>
             <td class="space-y-1 p-2"><div>{{ t(`qqbot.redemption.types.${row.reward_type}`) }}</div><div>{{ row.reward_type === 'balance' ? `USD ${balanceAmount(row.amount)}` : `${row.prize_name || t(row.reward_type === 'coupon' ? 'qqbot.redemption.types.coupon' : 'qqbot.redemption.types.chances')} × ${row.quantity}` }}</div><div v-if="row.claim_instructions" class="max-w-xs whitespace-pre-wrap text-xs text-gray-500">{{ row.claim_instructions }}</div></td>
             <td class="space-y-1 p-2"><div>{{ t(`qqbot.redemption.statuses.${row.status}`) }}</div><div v-if="row.redeemed_at" class="text-xs text-gray-500">{{ t('qqbot.redemption.redeemed') }}: {{ date(row.redeemed_at) }}</div><div v-if="row.fulfilled_at" class="text-xs text-gray-500">{{ t('qqbot.redemption.fulfilled') }}: {{ date(row.fulfilled_at) }}</div><div v-if="row.fulfillment_note" class="max-w-xs whitespace-pre-wrap text-xs text-gray-500">{{ row.fulfillment_note }}</div></td>
-            <td class="space-y-1 p-2"><div>{{ row.email || (row.user_id ? `#${row.user_id}` : '—') }}</div><div v-if="row.member_id" class="max-w-[12rem] break-all text-xs text-gray-500">{{ row.member_id }}</div><div v-if="row.target_user_id" class="text-xs text-gray-500">{{ t('qqbot.redemption.target') }}: #{{ row.target_user_id }}</div></td>
+            <td class="space-y-1 p-2"><div>{{ row.user_id || row.member_id ? memberName(row.member_id, row.nickname, row.email) : '—' }}</div><div v-if="row.nickname && row.email" class="break-all text-xs text-gray-500">{{ row.email }}</div><div v-if="row.user_id" class="text-xs text-gray-500">#{{ row.user_id }}</div><div v-if="row.member_id" class="max-w-[12rem] break-all text-xs text-gray-500">{{ row.member_id }}</div><div v-if="row.target_user_id" class="text-xs text-gray-500">{{ t('qqbot.redemption.target') }}: {{ memberName(String(row.target_user_id), row.target_name) }} · #{{ row.target_user_id }}</div></td>
             <td class="p-2"><button v-if="row.status === 'unused' || row.status === 'expired' || row.status === 'pending'" class="btn btn-secondary whitespace-nowrap" :disabled="busy" type="button" @click="selected = row; note = ''">{{ t(row.status === 'pending' ? 'qqbot.redemption.fulfill' : 'qqbot.redemption.disable') }}</button></td>
           </tr><tr v-if="!items.length"><td colspan="5" class="p-6 text-center text-gray-500">{{ t('qqbot.redemption.empty') }}</td></tr></tbody>
         </table>
@@ -39,10 +39,12 @@
 </template>
 
 <script setup lang="ts">
+import { useQQIdentityLabels } from '@/composables/useQQIdentityLabels'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { qqbotAPI, type QQRewardCode } from '@/api/qqbot'
 
+const { memberName } = useQQIdentityLabels()
 const { t } = useI18n()
 const statuses = ['unused', 'pending', 'fulfilled', 'disabled', 'expired'] as const
 const error = ref(''), listError = ref(''), notice = ref(''), note = ref('')

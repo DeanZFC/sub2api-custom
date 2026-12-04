@@ -83,7 +83,7 @@ func TestFormatTodayRankingsUsesUniformLiteralEmailRows(t *testing.T) {
 			wantRows = append(wantRows, fmt.Sprintf("%d. %s", rank, label))
 		}
 	}
-	text := formatTodayRankings("2026-10-21", entries)
+	text := makeRankingsReport("2026-10-21", entries).text()
 	require.Contains(t, text, "**Token 消耗榜**")
 	require.Contains(t, text, "**消费金额榜**")
 	require.Contains(t, text, "仅展示脱敏邮箱和名次")
@@ -100,7 +100,7 @@ func TestFormatTodayRankingsUsesUniformLiteralEmailRows(t *testing.T) {
 		}
 	}
 	require.Equal(t, wantRows, rows)
-	require.Equal(t, 2, strings.Count(formatTodayRankings("2026-10-21", nil), "暂无上榜账号。"))
+	require.Equal(t, 2, strings.Count(makeRankingsReport("2026-10-21", nil).text(), "暂无上榜账号。"))
 }
 
 func TestRankingBeijingDayAndCommands(t *testing.T) {

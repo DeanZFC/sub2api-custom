@@ -155,7 +155,7 @@ func settleCheckinMilestones(ctx context.Context, tx *sql.Tx, c Config, j Job, u
 				return "", 0, false, e
 			}
 			if n > 0 {
-				fmt.Fprintf(&text, "\n\n累计签到循环奖励：%s", strings.TrimPrefix(detail, "**周期性成长任务**"))
+				fmt.Fprintf(&text, "\n\n累计签到循环奖励：\n\n**%s**\n%s · %s", detail[0].Name, detail[0].Detail, detail[0].Value)
 			}
 			grants += n
 			changed = changed || balanceChanged

@@ -240,3 +240,39 @@ test('browser sandbox, request blocking and fresh frame sampling remain enabled'
   assert.deepEqual(result.frames.map(frame => frame.at_ms), [0, 700, 1700, 2900])
   assert.equal(closed, true)
 })
+
+test('channel status uses one full-height static frame and bounds dimensions', async t => {
+  const requests = []
+  const request = await fixture(t, async (html, profile) => { requests.push({ html, profile }); return { frames: [] } })
+  assert.equal((await request({ html: '<div>card</div>', profile: 'channel-status' })).status, 200)
+  assert.deepEqual(requests, [{ html: '<div>card</div>', profile: 'channel-status' }])
+  assert.equal((await request({ html: '<div/>', profile: 'arbitrary' })).status, 400)
+  assert.equal(requests.length, 1)
+  let height = 2100
+  let screenshots = 0
+  const page = {
+    setDefaultTimeout() {}, on() {}, setContent: async () => {},
+    evaluate: async () => ({ width: 1440, height }),
+    screenshot: async options => {
+      screenshots++
+      assert.equal(options.fullPage, true)
+      assert.equal(options.animations, 'disabled')
+      return Buffer.from('PNG')
+    },
+  }
+  const context = { route: async () => {}, routeWebSocket: async () => {}, newPage: async () => page, on() {} }
+  const browser = {
+    newContext: async options => {
+      assert.equal(options.javaScriptEnabled, false)
+      assert.deepEqual(options.viewport, { width: 1440, height: 1080 })
+      return context
+    },
+    close: async () => {},
+  }
+  const result = await renderHTML('<div/>', async () => browser, 'channel-status')
+  assert.equal(result.frames.length, 1)
+  assert.equal(screenshots, 1)
+  height = 20000
+  await assert.rejects(renderHTML('<div/>', async () => browser, 'channel-status'), error => error.causeCode === 'card_too_large')
+  assert.equal(screenshots, 1)
+})

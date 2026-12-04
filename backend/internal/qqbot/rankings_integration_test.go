@@ -67,7 +67,8 @@ func TestTodayRankingsAllAccountsPrivateTopTen(t *testing.T) {
 	require.Len(t, entries, 20)
 	require.Equal(t, rankingEntry{Kind: "amount", Rank: 1, UserID: users[0], Email: "private-0@example.com"}, entries[0])
 	require.Equal(t, rankingEntry{Kind: "tokens", Rank: 1, UserID: users[11], Email: "private-11@example.com"}, entries[10])
-	text, err := s.todayRankings(ctx, now)
+	report, err := s.todayRankings(ctx, now)
+	text := report.text()
 	require.NoError(t, err)
 	require.Contains(t, text, "**Token 消耗榜**")
 	require.Contains(t, text, "**消费金额榜**")
@@ -87,7 +88,7 @@ func TestTodayRankingsAllAccountsPrivateTopTen(t *testing.T) {
 	require.Contains(t, text, `1. pri\*\*\*\*-0@example.com`)
 	empty, err := s.todayRankings(ctx, start)
 	require.NoError(t, err)
-	require.Equal(t, 2, strings.Count(empty, "暂无上榜账号"))
+	require.Equal(t, 2, strings.Count(empty.text(), "暂无上榜账号"))
 }
 
 func TestRankingSettlementCreatesUnboundEntitlementsAndDeduplicates(t *testing.T) {
@@ -156,7 +157,7 @@ func TestRankingSettlementCreatesUnboundEntitlementsAndDeduplicates(t *testing.T
 	require.Equal(t, 2, chances)
 	summary, err := s.myRewards(ctx, bot, Job{MemberID: "newly-bound"})
 	require.NoError(t, err)
-	require.Contains(t, summary, "排行：USD 1.25")
+	require.Contains(t, summary.Sources, rewardAmount{"排行", 1.25})
 	codes, err := s.ListRewardCodes(ctx, "", "pending", 1)
 	require.NoError(t, err)
 	require.Len(t, codes.Items, 2)

@@ -1,5 +1,5 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
-import { qqbotAPI, type QQGroupInfo } from '@/api/qqbot'
+import { qqbotAPI, type QQGroupInfo, type QQGroupDisplayContext } from '@/api/qqbot'
 
 interface GroupNameSource { appID: string; sandbox: boolean; revision: string; groups: string[] }
 
@@ -73,4 +73,20 @@ export function useQQGroupNames(source: () => GroupNameSource | null) {
   watch(() => JSON.stringify(source()), () => load(), { immediate: true })
   onScopeDispose(stop)
   return { names: computed(() => names.value), status, loading, refresh: () => load(true) }
+}
+
+// Record pages carry the scope used by their own query, so a late response
+// cannot resolve an old record against a different bot's group policies.
+export function useQQRecordGroupNames(page: () => {
+  group_context?: QQGroupDisplayContext
+  items: { group_id: string }[]
+} | null) {
+  const { names } = useQQGroupNames(() => {
+    const data = page()
+    const scope = data?.group_context
+    if (!data || !scope) return null
+    const groups = data.items.map(row => row.group_id).filter(id => id && !scope.labels[id])
+    return { appID: scope.app_id, sandbox: scope.sandbox, revision: '', groups: [...new Set(groups)] }
+  })
+  return computed(() => ({ ...names.value, ...page()?.group_context?.labels }))
 }

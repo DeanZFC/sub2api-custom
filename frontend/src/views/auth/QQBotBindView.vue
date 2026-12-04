@@ -8,9 +8,9 @@
       <template v-else-if="preview">
         <p class="text-sm text-gray-600 dark:text-gray-300">{{ t('qqbot.emailBindHelp') }}</p>
         <dl class="space-y-3 rounded-xl border border-gray-200 p-4 dark:border-dark-700">
-          <div><dt class="text-sm text-gray-500">{{ t('qqbot.emailNickname') }}</dt><dd class="break-all font-medium">{{ preview.nickname || 'QQ' }}</dd></div>
+          <div><dt class="text-sm text-gray-500">{{ t('qqbot.emailNickname') }}</dt><dd class="break-all font-medium">{{ memberName(preview.member_id, preview.nickname) }}</dd></div>
           <div><dt class="text-sm text-gray-500">{{ t('qqbot.emailMember') }}</dt><dd class="break-all font-mono text-sm">{{ preview.member_id }}</dd></div>
-          <div><dt class="text-sm text-gray-500">{{ t('qqbot.group') }}</dt><dd class="break-all font-mono text-sm">{{ preview.group_id }}</dd></div>
+          <div><dt class="text-sm text-gray-500">{{ t('qqbot.group') }}</dt><dd class="break-all font-mono text-sm">{{ groupCaption(preview.group_id, preview.group_name) }}</dd></div>
         </dl>
         <p class="text-sm text-amber-700 dark:text-amber-300">{{ t('qqbot.emailBindWarning') }}</p>
         <button class="btn btn-primary w-full" :disabled="busy" @click="confirm">{{ busy ? t('common.loading') : t('qqbot.confirmBinding') }}</button>
@@ -21,12 +21,14 @@
 </template>
 
 <script setup lang="ts">
+import { useQQIdentityLabels } from '@/composables/useQQIdentityLabels'
 import { onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import AuthLayout from '@/components/layout/AuthLayout.vue'
 import { qqbotAPI, type QQEmailBindingPreview } from '@/api/qqbot'
 
+const { memberName, groupCaption } = useQQIdentityLabels()
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()

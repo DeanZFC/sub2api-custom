@@ -42,7 +42,7 @@
     <details>
       <summary class="cursor-pointer text-sm font-medium">{{ t('qqbot.autonomous.stats') }}</summary>
       <div v-for="summary in summaries" :key="summary.group" data-testid="autonomous-summary" class="mt-3 space-y-3 rounded-lg border p-4 dark:border-dark-700">
-        <p class="break-all font-medium">{{ props.names?.[summary.group] || summary.group }}</p>
+        <p class="break-all font-medium">{{ groupLabel(summary.group) }}</p>
         <div class="grid grid-cols-2 gap-3 md:grid-cols-3">
           <div v-for="key in funnelKeys" :key="key"><p class="text-xs text-gray-500">{{ reasonLabel(key) }}</p><p class="text-lg font-semibold">{{ summary.metrics[key] ?? 0 }}</p></div>
         </div>
@@ -52,13 +52,13 @@
       </div>
       <p class="mt-3 text-xs text-gray-500">{{ t('qqbot.autonomous.statsHelp') }}</p>
       <p v-if="!runtime?.autonomous_stats?.length" class="mt-3 text-sm text-gray-500">{{ t('qqbot.autonomous.empty') }}</p>
-      <div v-for="stat in runtime?.autonomous_stats ?? []" :key="stat.group_id + stat.reason" class="mt-2 text-sm break-all">{{ stat.group_id }} · {{ reasonLabel(stat.reason) }}: {{ stat.count }}</div>
+      <div v-for="stat in runtime?.autonomous_stats ?? []" :key="stat.group_id + stat.reason" class="mt-2 text-sm break-all">{{ groupLabel(stat.group_id) }} · {{ reasonLabel(stat.reason) }}: {{ stat.count }}</div>
     </details>
     <details>
       <summary class="cursor-pointer text-sm font-medium">{{ t('qqbot.autonomous.records') }}</summary>
       <p v-if="!jobs.length" class="mt-3 text-sm text-gray-500">{{ t('qqbot.autonomous.empty') }}</p>
       <div v-for="job in jobs" :key="job.id" class="mt-3 space-y-1 rounded-lg border p-3 text-sm dark:border-dark-700">
-        <p class="break-all">{{ job.group_id }} · {{ new Date(job.created_at).toLocaleString() }}</p>
+        <p class="break-all">{{ groupLabel(job.group_id) }} · {{ new Date(job.created_at).toLocaleString() }}</p>
         <p>{{ reasonLabel(job.trigger_reason || '') }} · {{ reasonLabel(job.decision_reason || job.status) }}</p>
         <p>Tokens: {{ job.input_tokens }} / {{ job.output_tokens }}</p>
         <p v-if="job.autonomous_data?.batch_messages">{{ t('qqbot.autonomous.batchSummary', { count: job.autonomous_data.batch_messages, duration: job.autonomous_data.model_ms ?? 0 }) }}</p>
@@ -69,6 +69,7 @@
   </section>
 </template>
 <script setup lang="ts">
+import { useQQIdentityLabels } from '@/composables/useQQIdentityLabels'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import QQGroupPicker from './QQGroupPicker.vue'
@@ -76,11 +77,13 @@ import { enableAutonomousChat, autonomousPresets, applyAutonomousPreset, autonom
 import type { QQAutonomousConfig, QQBotRuntime, QQGroupPolicy } from '@/api/qqbot'
 const value = defineModel<QQAutonomousConfig>({ required: true })
 const props = defineProps<{ runtime: QQBotRuntime | null; groups?: string[]; policies?: QQGroupPolicy[]; names?: Record<string, string>; totalDailyChatLimit?: number; chatDisabled?: boolean }>()
+const { groupCaption } = useQQIdentityLabels()
 const { t, te } = useI18n()
 const enabled = computed({
   get: () => value.value.enabled,
   set: enabled => { value.value = enabled ? enableAutonomousChat(value.value) : { ...value.value, enabled: false } }
 })
+function groupLabel(id: string) { return groupCaption(id, props.policies?.find(p => p.group_id === id)?.label, props.names?.[id]) }
 const list = (key: 'groups' | 'names' | 'topics') => computed({
   get: () => (value.value[key] ?? []).join('\n'),
   set: (text: string) => { value.value[key] = [...new Set(text.split(/[\n,，]+/).map(s => s.trim()).filter(Boolean))] }

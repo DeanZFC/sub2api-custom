@@ -30,7 +30,8 @@ func day(now time.Time) string {
 
 func (s *Service) Binding(ctx context.Context, app string, user int64) (*Binding, *BindRequest, error) {
 	var b Binding
-	err := s.db.QueryRowContext(ctx, `SELECT app_id,member_id,group_id,nickname,user_id,created_at FROM qq_bot_bindings WHERE app_id=$1 AND user_id=$2`, app, user).Scan(&b.AppID, &b.MemberID, &b.GroupID, &b.Nickname, &b.UserID, &b.CreatedAt)
+	err := s.db.QueryRowContext(ctx, `SELECT b.app_id,b.member_id,b.group_id,COALESCE(NULLIF(b.nickname,''),`+recentMemberNicknameSQL("b.app_id", "b.group_id", "b.member_id")+`,u.username,''),b.user_id,b.created_at
+ FROM qq_bot_bindings b LEFT JOIN users u ON u.id=b.user_id WHERE b.app_id=$1 AND b.user_id=$2`, app, user).Scan(&b.AppID, &b.MemberID, &b.GroupID, &b.Nickname, &b.UserID, &b.CreatedAt)
 	if err == nil {
 		return &b, nil, nil
 	}
@@ -64,7 +65,7 @@ func (s *Service) claimBinding(ctx context.Context, c Config, e Event, code stri
 	if len(code) != 24 {
 		return "绑定码格式无效，请从网站个人资料页复制。"
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE qq_bot_bind_requests SET member_id=$1,nickname=$2,group_id=$3 WHERE app_id=$4 AND code_hash=$5 AND expires_at>NOW() AND member_id=''`, e.Author.MemberID, limitText(e.Author.Username, 100), e.GroupID, c.AppID, codeHash(code))
+	res, err := s.db.ExecContext(ctx, `UPDATE qq_bot_bind_requests SET member_id=$1,nickname=$2,group_id=$3 WHERE app_id=$4 AND code_hash=$5 AND expires_at>NOW() AND member_id=''`, e.Author.MemberID, memberHintText(e.displayNickname(), 100), e.GroupID, c.AppID, codeHash(code))
 	if err != nil {
 		return "绑定失败，请稍后重试。"
 	}
@@ -627,7 +628,7 @@ func (s *Service) reward(ctx context.Context, c Config, j Job, kind string) (str
 		text += "\n未达计数条件：今日不计天数，连签中断，不补计。\n" + countingFailure
 	}
 	if couponQuantity > 0 {
-		text += fmt.Sprintf("\n优惠券 × %d · 查看：我的优惠券", couponQuantity)
+		text += fmt.Sprintf("\n优惠券 × %d · 可在网站充值页使用", couponQuantity)
 	}
 	text += milestoneText
 	if bonus {

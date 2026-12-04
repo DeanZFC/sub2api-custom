@@ -26,13 +26,22 @@ func memberHintText(text string, max int) string {
 	return text
 }
 
+func (e Event) displayNickname() string {
+	for _, raw := range []string{e.Author.MemberNickname, e.Author.Username} {
+		if name := strings.TrimSpace(raw); name != "" && name != e.Author.MemberID {
+			return name
+		}
+	}
+	return ""
+}
+
 // Keep only the sender's short, plain chat text for operator identification.
 // Commands, quotes and attachments must not copy codes or referenced content.
 func groupMemberHint(e Event, customCommands ...CustomCommand) (nickname, preview string) {
 	if e.Author.Bot || e.Author.MemberID == "" {
 		return "", ""
 	}
-	nickname = memberHintText(e.Author.Username, 100)
+	nickname = memberHintText(e.displayNickname(), 100)
 	if e.referenceID() != "" || e.MessageType == 103 || !shareableGroupEvent(e, nil, customCommands...) {
 		return nickname, ""
 	}

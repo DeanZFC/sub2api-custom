@@ -42,10 +42,11 @@ type ActivityRecord struct {
 }
 
 type ActivityRecordsPage struct {
-	Items    []ActivityRecord `json:"items"`
-	Total    int              `json:"total"`
-	Page     int              `json:"page"`
-	PageSize int              `json:"page_size"`
+	GroupContext GroupDisplayContext `json:"group_context"`
+	Items        []ActivityRecord    `json:"items"`
+	Total        int                 `json:"total"`
+	Page         int                 `json:"page"`
+	PageSize     int                 `json:"page_size"`
 }
 
 func participantTargets(p *ActivityParticipant) []any {
@@ -66,6 +67,7 @@ func (s *Service) ListActivityRecords(ctx context.Context, kind, search string, 
 	if err != nil {
 		return out, err
 	}
+	out.GroupContext = c.groupDisplayContext()
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return out, err
@@ -79,6 +81,13 @@ func (s *Service) ListActivityRecords(ctx context.Context, kind, search string, 
 	}
 	if err != nil {
 		return out, err
+	}
+	for i := range out.Items {
+		record := &out.Items[i]
+		record.Participant.Nickname = c.memberDisplayName(record.GroupID, record.Participant.MemberID, record.Participant.Nickname)
+		if record.Inviter != nil {
+			record.Inviter.Nickname = c.memberDisplayName(record.GroupID, record.Inviter.MemberID, record.Inviter.Nickname)
+		}
 	}
 	return out, tx.Commit()
 }
@@ -100,12 +109,12 @@ func listParticipationRecords(ctx context.Context, tx *sql.Tx, appID, kind, sear
  LEFT JOIN qq_bot_bindings b ON b.app_id=r.app_id AND b.member_id=r.member_id AND b.user_id=r.user_id`
 	filter := ` WHERE r.app_id=$1` + extraFilter + ` AND ($2='' OR r.user_id::text=$2
  OR strpos(lower(u.email),lower($2))>0 OR strpos(lower(r.member_id),lower($2))>0
- OR strpos(lower(r.group_id),lower($2))>0 OR strpos(lower(COALESCE(b.nickname,'')),lower($2))>0)`
+ OR strpos(lower(r.group_id),lower($2))>0 OR strpos(lower(COALESCE(NULLIF(b.nickname,''),u.username,'')),lower($2))>0)`
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*)`+from+filter, appID, search).Scan(&out.Total); err != nil {
 		return err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT r.id::text,r.group_id,r.member_id,r.user_id,u.email,
- COALESCE(b.nickname,''),b.user_id IS NOT NULL,u.status,u.deleted_at IS NOT NULL,
+ COALESCE(NULLIF(b.nickname,''),`+recentMemberNicknameSQL("r.app_id", "r.group_id", "r.member_id")+`,u.username,''),b.user_id IS NOT NULL,u.status,u.deleted_at IS NOT NULL,
  r.amount,`+prize+`,`+remaining+`,r.created_at,`+guaranteed+`,`+chances+","+couponID+","+couponQuantity+from+filter+` ORDER BY r.created_at DESC,r.id DESC LIMIT $3 OFFSET $4`, appID, search, out.PageSize, (out.Page-1)*out.PageSize)
 	if err != nil {
 		return err
@@ -134,16 +143,23 @@ const inviteRecordFrom = ` FROM qq_bot_members m
 
 const inviteRecordFilter = ` WHERE m.app_id=$1 AND m.inviter_id<>'' AND ($2=''
  OR strpos(lower(m.member_id),lower($2))>0 OR strpos(lower(m.inviter_id),lower($2))>0
- OR strpos(lower(m.group_id),lower($2))>0 OR strpos(lower(COALESCE(b.nickname,'')),lower($2))>0
- OR strpos(lower(COALESCE(ib.nickname,'')),lower($2))>0 OR b.user_id::text=$2 OR ib.user_id::text=$2
+ OR strpos(lower(m.group_id),lower($2))>0 OR strpos(lower(COALESCE(NULLIF(b.nickname,''),u.username,'')),lower($2))>0
+ OR strpos(lower(COALESCE(NULLIF(ib.nickname,''),iu.username,'')),lower($2))>0 OR b.user_id::text=$2 OR ib.user_id::text=$2
  OR strpos(lower(COALESCE(u.email,'')),lower($2))>0 OR strpos(lower(COALESCE(iu.email,'')),lower($2))>0)`
 
-const inviteRelationshipSelect = `SELECT m.*,COALESCE(b.user_id,0) AS uid,COALESCE(u.email,'') AS email,
- COALESCE(b.nickname,'') AS nickname,b.user_id IS NOT NULL AS bound,
+func inviteRelationshipSelect(withRecentNames bool) string {
+	memberName, inviterName := "u.username", "iu.username"
+	if withRecentNames {
+		memberName = recentMemberNicknameSQL("m.app_id", "m.group_id", "m.member_id") + ",u.username"
+		inviterName = recentMemberNicknameSQL("m.app_id", "m.group_id", "m.inviter_id") + ",iu.username"
+	}
+	return `SELECT m.*,COALESCE(b.user_id,0) AS uid,COALESCE(u.email,'') AS email,
+ COALESCE(NULLIF(b.nickname,''),` + memberName + `,'') AS nickname,b.user_id IS NOT NULL AS bound,
  COALESCE(u.status,'') AS user_status,u.deleted_at IS NOT NULL AS user_deleted,
  COALESCE(ib.user_id,0) AS inviter_uid,COALESCE(iu.email,'') AS inviter_email,
- COALESCE(ib.nickname,'') AS inviter_nickname,ib.user_id IS NOT NULL AS inviter_bound,
+ COALESCE(NULLIF(ib.nickname,''),` + inviterName + `,'') AS inviter_nickname,ib.user_id IS NOT NULL AS inviter_bound,
  COALESCE(iu.status,'') AS inviter_status,iu.deleted_at IS NOT NULL AS inviter_deleted` + inviteRecordFrom
+}
 
 func listInviteRecords(ctx context.Context, tx *sql.Tx, c Config, search string, out *ActivityRecordsPage) error {
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*)`+inviteRecordFrom+inviteRecordFilter, c.AppID, search).Scan(&out.Total); err != nil {
@@ -151,7 +167,7 @@ func listInviteRecords(ctx context.Context, tx *sql.Tx, c Config, search string,
 	}
 	// Page relationships before looking up financial history. A reward paid in
 	// another group/account relationship must not appear as a second payout here.
-	return visitInviteRecords(ctx, tx, c, inviteRelationshipSelect+inviteRecordFilter+`
+	return visitInviteRecords(ctx, tx, c, inviteRelationshipSelect(true)+inviteRecordFilter+`
  ORDER BY COALESCE(m.invited_at,m.first_seen_at) DESC,m.group_id,m.member_id LIMIT $3 OFFSET $4`,
 		[]any{c.AppID, search, out.PageSize, (out.Page - 1) * out.PageSize}, true, func(r ActivityRecord) {
 			out.Items = append(out.Items, r)

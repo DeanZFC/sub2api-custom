@@ -2,6 +2,8 @@ package qqbot
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -28,6 +30,31 @@ func (s *Service) privateReply(ctx context.Context, c Config, j Job, text string
 		"msg_seq":  seq,
 	}
 	_, err := s.qqRequestMethod(ctx, c, http.MethodPost, "/v2/users/"+url.PathEscape(j.MemberID)+"/messages", body)
+	return err
+}
+
+// Private media is uploaded to the author's user endpoint, never a group or
+// public URL. Do not retain file_info, report content or image bytes in history.
+func (s *Service) privateImageReply(ctx context.Context, c Config, j Job, png []byte, seq int) error {
+	if j.MemberID == "" || j.MessageID == "" || len(png) == 0 || len(png) > 2<<20 {
+		return errors.New("无法私发图片")
+	}
+	base := "/v2/users/" + url.PathEscape(j.MemberID)
+	raw, err := s.qqRequest(ctx, c, base+"/files", map[string]any{
+		"file_type": 1, "file_name": "usage.png", "file_data": base64.StdEncoding.EncodeToString(png), "srv_send_msg": false,
+	})
+	if err != nil {
+		return err
+	}
+	var uploaded struct {
+		FileInfo string `json:"file_info"`
+	}
+	if json.Unmarshal(raw, &uploaded) != nil || uploaded.FileInfo == "" {
+		return errors.New("私发图片上传失败")
+	}
+	_, err = s.qqRequest(ctx, c, base+"/messages", map[string]any{
+		"msg_type": 7, "media": map[string]string{"file_info": uploaded.FileInfo}, "msg_id": j.MessageID, "msg_seq": seq,
+	})
 	return err
 }
 

@@ -37,7 +37,7 @@ func isBuiltinCommand(cmd string) bool {
 // Removed built-ins cannot be revived accidentally by stored custom replies.
 func isRetiredCommand(cmd string) bool {
 	switch cmd {
-	case "help", "我的", "福利", "领取任务", "画图", "奖励兑换", "举报垃圾信息":
+	case "help", "我的", "福利", "领取任务", "画图", "奖励兑换", "举报垃圾信息", "我的优惠券":
 		return true
 	}
 	return false

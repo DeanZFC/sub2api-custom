@@ -105,12 +105,12 @@ func commandRegistry() []helpItem {
 	return []helpItem{
 		// 查询
 		{action: "balance", label: "我的余额", description: "账户余额", command: "我的余额", aliases: []string{"余额"}, related: []string{"今日用量", "我的奖励"}, section: "查询"},
-		{action: "today_usage", label: "今日用量", description: "今日 Token 用量", command: "今日用量", section: "查询"},
+		{action: "today_usage", label: "今日用量", description: "今日用量图片（私发）", command: "今日用量", section: "查询"},
+		{action: "usage_records", label: "使用记录", description: "本人使用记录图片（私发）", command: "使用记录", usage: "使用记录 [日期/时段] [页码]", examples: []string{"使用记录", "使用记录 昨天", "使用记录 7天 2", "使用记录 2026-12-04"}, related: []string{"今日用量", "绑定"}, section: "查询"},
 		{action: "orders", label: "我的订单", description: "最近充值订单", command: "我的订单", aliases: []string{"订单"}, usage: "我的订单 [页码]", section: "查询"},
-		{action: "rewards", label: "我的奖励", description: "累计活动奖励", command: "我的奖励", section: "查询"},
-		{action: "coupons", label: "我的优惠券", description: "充值优惠券", command: "我的优惠券", usage: "我的优惠券 [页码]", section: "查询"},
-		{action: "prices", label: "模型价格", description: "查模型价格", command: "价格", usage: "价格 模型名 [页码]", input: true, examples: []string{"价格 模型名", "价格 模型名 2"}, section: "查询"},
-		{action: "channels", label: "渠道状态", description: "渠道可用性与速度", command: "渠道状态", usage: "渠道状态 [页码]", section: "查询"},
+		{action: "rewards", label: "我的奖励", description: "累计活动奖励图片", command: "我的奖励", section: "查询"},
+		{action: "prices", label: "模型价格", description: "查模型价格", command: "价格", usage: "价格 模型名", input: true, examples: []string{"价格 模型名"}, section: "查询"},
+		{action: "channels", label: "渠道状态", description: "按运营商查看渠道状态图，可选 OpenAI、Claude、Gemini、Antigravity、Grok", command: "渠道状态", usage: "渠道状态 运营商", input: true, examples: []string{"渠道状态 OpenAI", "渠道状态 Claude"}, section: "查询"},
 		{action: "recommendations", label: "模型推荐", description: "按场景挑选模型", command: "推荐", usage: "推荐 [场景] [页码]", input: true, examples: []string{"推荐", "推荐 代码", "推荐 2", "推荐 代码 2"}, related: []string{"价格", "渠道状态"}, section: "查询"},
 		// 账户
 		{action: "bind", label: "绑定账号", description: "绑定网站账号", command: "绑定", usage: "绑定 邮箱或绑定码", input: true, examples: []string{"绑定 你的网站邮箱", "绑定 网站生成的绑定码"}, related: []string{"我的余额"}, section: "账户"},
@@ -122,9 +122,9 @@ func commandRegistry() []helpItem {
 		// 活动
 		{action: "lottery", label: "抽奖一次", description: "默认 1 次，最多 10 次；次数不足不抽", command: "抽奖", usage: "抽奖 [次数]", examples: []string{"抽奖", "抽奖 5"}, related: []string{"抽奖次数", "抽奖活动"}, section: "活动"},
 		{action: "lottery_count", label: "抽奖次数", description: "剩余抽奖次数", command: "抽奖次数", aliases: []string{"我的抽奖"}, related: []string{"抽奖活动"}, section: "活动"},
-		{action: "lottery_info", label: "抽奖活动", description: "抽奖规则与奖品", command: "抽奖活动", usage: "抽奖活动 [页码]", section: "活动"},
-		{action: "growth", label: "成长任务", description: "任务进度与奖励", command: "成长任务", usage: "成长任务 [页码]", examples: []string{"成长任务", "成长任务 2"}, section: "活动"},
-		{action: "rankings", label: "今日排行榜", description: "今日消费排名", command: "今日排行榜", aliases: []string{"今日排行版"}, section: "活动"},
+		{action: "lottery_info", label: "抽奖活动", description: "查看奖池与中奖概率图", command: "抽奖活动", usage: "抽奖活动 [页码]", section: "活动"},
+		{action: "growth", label: "成长任务", description: "查看任务进度与奖励图", command: "成长任务", usage: "成长任务 [页码]", examples: []string{"成长任务", "成长任务 2"}, section: "活动"},
+		{action: "rankings", label: "今日排行榜", description: "查看今日 Token 与消费双榜", command: "今日排行榜", aliases: []string{"今日排行版"}, section: "活动"},
 		// 工具
 		{action: "image", label: "生成图片", description: "生成图片，支持 GIF", command: "生图", usage: "生图 图片描述", input: true, examples: []string{"生图 一只穿宇航服的小猫", "生图 --gif 奔跑的小猫"}, section: "工具"},
 		// 帮助

@@ -540,6 +540,8 @@ type qqRequestError struct {
 	Code       int
 }
 
+var errGroupImageUpload = errors.New("QQ 群图片上传失败")
+
 func (e *qqRequestError) Error() string {
 	return fmt.Sprintf("QQ HTTP %d / code %d", e.StatusCode, e.Code)
 }
@@ -622,13 +624,13 @@ func (s *Service) sendFormattedWithKeyboard(ctx context.Context, c Config, j Job
 	if len(img) > 0 {
 		data, err := s.qqRequest(ctx, c, base+"/files", map[string]any{"file_type": 1, "file_name": generatedImageFileName(img), "file_data": base64.StdEncoding.EncodeToString(img), "srv_send_msg": false})
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: %w", errGroupImageUpload, err)
 		}
 		var v struct {
 			FileInfo string `json:"file_info"`
 		}
 		if json.Unmarshal(data, &v) != nil || v.FileInfo == "" {
-			return errors.New("QQ 图片上传未返回文件信息")
+			return fmt.Errorf("%w：未返回文件信息", errGroupImageUpload)
 		}
 		body["msg_type"] = 7
 		body["media"] = map[string]string{"file_info": v.FileInfo}

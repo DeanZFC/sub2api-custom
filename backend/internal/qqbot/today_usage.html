@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<style>
+* { box-sizing: border-box }
+body { margin: 0; width: 1440px; min-height: 1080px; padding: 48px; background: linear-gradient(125deg,#e7f5f1,#f1f6fb 75%); color: #182338; font: 22px "Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif; font-variant-numeric: tabular-nums }
+header,.pair,.metric header { display: flex; align-items: center; justify-content: space-between }
+h1,h2,p { margin: 0 }
+h1 { font-size: 48px; letter-spacing: .02em }
+header time { color: #50637a; font-size: 21px }
+.metrics { display: grid; grid-template-columns: repeat(4,1fr); gap: 16px; margin: 30px 0 22px }
+.metric,.panel { background: #fff; border: 1px solid #dce6e9; border-radius: 22px; box-shadow: 0 3px 9px #233b4c08 }
+.metric { min-width: 0; padding: 24px }
+.metric h2 { color: #506078; font-size: 23px; font-weight: 500 }
+.metric header { justify-content: flex-start; gap: 12px }
+.icon { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; line-height: 1; font: bold 25px Arial,sans-serif }
+.blue { background: #e2edff; color: #2563eb }
+.amber { background: #fff2c9; color: #a66800 }
+.green { background: #daf7e7; color: #168449 }
+.purple { background: #f1e8ff; color: #8946d2 }
+.clock { height: 23px; width: 23px; border: 2px solid currentColor; border-radius: 50%; position: relative }
+.clock::after { content: ""; position: absolute; left: 9px; top: 3px; width: 6px; height: 6px; border: solid currentColor; border-width: 0 0 2px 2px }
+.value { display: block; margin: 12px 0 6px; font: 650 46px/1.2 Arial,"Noto Sans CJK SC",sans-serif; overflow-wrap: anywhere }
+.cost .value { color: #15934d }
+.detail { color: #5f6f85; font-size: 20px }
+.breakdown { display: grid; grid-template-columns: 1fr 1fr; gap: 20px }
+.panel { padding: 24px 30px }
+.panel h2 { font-size: 26px; margin-bottom: 15px }
+.panel header { align-items: baseline }
+.pair { padding: 6px 0; gap: 15px; font-size: 22px }
+.pair span,th { color: #617189; font-weight: 500 }
+.columns { display: grid; grid-template-columns: 1fr 1fr; gap: 0 40px }
+.models { margin-top: 22px }
+table { border-collapse: collapse; width: 100%; table-layout: fixed }
+th,td { padding: 10px 0; text-align: right; font-size: 21px; border-top: 1px solid #e8edf1 }
+th:first-child,td:first-child { text-align: left; width: 65%; overflow-wrap: anywhere }
+.empty { padding: 30px 0; color: #617189 }
+footer { margin: 18px 4px 0; color: #5f6f85; font-size: 19px }
+</style></head><body>
+<header><h1>今日用量</h1><time>{{.At.Format "2006-01-02"}} · 00:00 至 {{.At.Format "15:04:05"}}（北京时间）</time></header>
+<section class="metrics">
+<div class="metric"><header><span class="icon blue">#</span><h2>总请求数</h2></header><strong class="value">{{count .Records}}</strong><p class="detail">有效请求 {{count .Qualified}} 次</p></div>
+<div class="metric"><header><span class="icon amber">T</span><h2>总 Token</h2></header><strong class="value">{{tokens .TotalTokens}}</strong><p class="detail">缓存命中率 {{percent .CacheHitRate}}</p></div>
+<div class="metric cost"><header><span class="icon green">$</span><h2>总消费</h2></header><strong class="value">{{money .Cost}}</strong><p class="detail">标准 {{if ne .Cost .StandardCost}}<s>{{money .StandardCost}}</s>{{else}}{{money .StandardCost}}{{end}}</p></div>
+<div class="metric"><header><span class="icon purple"><i class="clock"></i></span><h2>平均耗时</h2></header><strong class="value">{{duration .AverageMS}}</strong></div>
+</section>
+<section class="breakdown">
+<div class="panel"><header><h2>Token 明细</h2><span class="detail">缓存合计 {{tokens .CacheTokens}}</span></header><div class="columns"><div class="pair"><span>输入</span><b>{{tokens .Input}}</b></div><div class="pair"><span>输出</span><b>{{tokens .Output}}</b></div><div class="pair"><span>缓存读取</span><b>{{tokens .CacheRead}}</b></div><div class="pair"><span>缓存写入</span><b>{{tokens .CacheWrite}}</b></div></div></div>
+<div class="panel"><h2>消费明细</h2><div class="pair"><span>余额扣费</span><b>{{money .Wallet}}</b></div><div class="pair"><span>套餐消耗</span><b>{{money .Subscription}}</b></div></div>
+</section>
+<section class="panel models"><h2>费用前五模型</h2>
+{{if .Models}}<table><thead><tr><th>模型</th><th>有效请求</th><th>实际费用</th></tr></thead><tbody>
+{{range .Models}}<tr><td>{{.Name}}</td><td>{{count .Requests}}</td><td>{{money .Cost}}</td></tr>{{end}}
+</tbody></table>{{else}}<p class="empty">今日暂无使用记录</p>{{end}}</section>
+<footer>有效请求按单次实际计费超过 USD {{minimumCost}} 统计。</footer>
+</body></html>

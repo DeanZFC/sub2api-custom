@@ -218,6 +218,9 @@ func (h *QQBotHandler) Binding(c *gin.Context) {
 		response.InternalError(c, "读取绑定状态失败")
 		return
 	}
+	if p != nil && p.MemberID != "" {
+		p.GroupName = h.bot.BindingGroupName(c.Request.Context(), cfg, p.GroupID)
+	}
 	response.Success(c, gin.H{"enabled": cfg.Enabled, "binding": b, "pending": p})
 }
 func (h *QQBotHandler) CreateBindingCode(c *gin.Context) {

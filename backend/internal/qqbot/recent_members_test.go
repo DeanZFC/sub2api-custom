@@ -1,11 +1,23 @@
 package qqbot
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestQQGroupMemberNicknameFromEvent(t *testing.T) {
+	var e Event
+	require.NoError(t, json.Unmarshal([]byte(`{"author":{"member_openid":"id","username":"QQ昵称","member_nickname":"群名片"}}`), &e))
+	name, _ := groupMemberHint(e)
+	require.Equal(t, "群名片", name)
+	e.Author.MemberNickname = " "
+	require.Equal(t, "QQ昵称", e.displayNickname())
+	e.Author.Username = "id"
+	require.Empty(t, e.displayNickname())
+}
 
 func TestGroupMemberHint(t *testing.T) {
 	e := Event{Content: "<@bot> 我是小王，\n确认身份 4826"}

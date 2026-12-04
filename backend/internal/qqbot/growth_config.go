@@ -217,6 +217,18 @@ type growthProgress struct {
 }
 
 func (p growthProgress) task(task GrowthTask) (bool, string) {
+	eligible, status, _ := p.taskProgress(task)
+	return eligible, status
+}
+
+func progressPercent(value, target float64) int {
+	if target <= 0 {
+		return -1
+	}
+	return int(min(100, max(0, 100*value/target)))
+}
+
+func (p growthProgress) taskProgress(task GrowthTask) (bool, string, int) {
 	var current float64
 	unit := "天"
 	switch task.Kind {
@@ -235,9 +247,9 @@ func (p growthProgress) task(task GrowthTask) (bool, string) {
 		if growthAmountDaySource(task.Kind) == "recharge" {
 			action = "有效充值"
 		}
-		return eligible, fmt.Sprintf("%s %d/%.0f 天（每日%s满 USD %.2f%s）", label, count, task.Target, action, task.DailyAmount, history)
+		return eligible, fmt.Sprintf("%s %d/%.0f 天（每日%s满 USD %.2f%s）", label, count, task.Target, action, task.DailyAmount, history), progressPercent(float64(count), task.Target)
 	case "binding":
-		return true, "已完成"
+		return true, "已完成", 100
 	case "usage_count":
 		current, unit = float64(p.usage), "次"
 	case "usage_days":
@@ -251,13 +263,13 @@ func (p growthProgress) task(task GrowthTask) (bool, string) {
 	case "checkin_streak":
 		current = float64(p.streak)
 	case "usage_tokens":
-		return p.tokens.GreaterThanOrEqual(decimal.NewFromFloat(task.Target)), fmt.Sprintf("%s/%.0f Token", p.tokens.StringFixed(0), task.Target)
+		return p.tokens.GreaterThanOrEqual(decimal.NewFromFloat(task.Target)), fmt.Sprintf("%s/%.0f Token", p.tokens.StringFixed(0), task.Target), progressPercent(p.tokens.InexactFloat64(), task.Target)
 	case "usage_amount":
-		return p.spent.GreaterThanOrEqual(decimal.NewFromFloat(task.Target)), fmt.Sprintf("USD %s/%.2f", p.spent.Truncate(2).StringFixed(2), task.Target)
+		return p.spent.GreaterThanOrEqual(decimal.NewFromFloat(task.Target)), fmt.Sprintf("USD %s/%.2f", p.spent.Truncate(2).StringFixed(2), task.Target), progressPercent(p.spent.InexactFloat64(), task.Target)
 	case "recharge_total":
-		return p.recharge.GreaterThanOrEqual(decimal.NewFromFloat(task.Target)), fmt.Sprintf("USD %s/%.2f", p.recharge.Truncate(2).StringFixed(2), task.Target)
+		return p.recharge.GreaterThanOrEqual(decimal.NewFromFloat(task.Target)), fmt.Sprintf("USD %s/%.2f", p.recharge.Truncate(2).StringFixed(2), task.Target), progressPercent(p.recharge.InexactFloat64(), task.Target)
 	default:
-		return false, "任务类型不支持"
+		return false, "任务类型不支持", -1
 	}
-	return current >= task.Target, fmt.Sprintf("%.0f/%.0f %s", current, task.Target, unit)
+	return current >= task.Target, fmt.Sprintf("%.0f/%.0f %s", current, task.Target, unit), progressPercent(current, task.Target)
 }

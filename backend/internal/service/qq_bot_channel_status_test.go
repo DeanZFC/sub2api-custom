@@ -32,6 +32,7 @@ type qqStatusRepoStub struct {
 	config      *ChannelMonitorV2Config
 	snapshot    *ChannelMonitorV2Snapshot
 	matrix      *ChannelMonitorV2Matrix
+	modelMatrix *ChannelMonitorV2Matrix
 	fail        string
 	configCalls int
 	filters     []ChannelMonitorV2Filter
@@ -63,6 +64,9 @@ func (s *qqStatusRepoStub) GetMatrix(_ context.Context, filter ChannelMonitorV2F
 	s.groupBy = groupBy
 	if s.fail == "matrix" {
 		return nil, errors.New("matrix failed")
+	}
+	if groupBy == ChannelMonitorV2GroupByPlatformGroupModel {
+		return s.modelMatrix, nil
 	}
 	return s.matrix, nil
 }
@@ -262,4 +266,46 @@ func TestQQBotChannelStatusEmptyActiveScopeNeverQueriesAllGroups(t *testing.T) {
 	require.Empty(t, r.filters)
 	require.Empty(t, report.Groups)
 	require.False(t, report.Overall.HasRequests)
+}
+
+func TestQQBotChannelStatusPlatformFiltersEveryAggregate(t *testing.T) {
+	p, repo, _ := qqStatusAdapterFixture()
+	id, otherID := int64(1), int64(2)
+	repo.matrix.Items[0].Metrics = repo.snapshot.Metrics
+	repo.matrix.Items[0].Health.Overall = "healthy"
+	repo.modelMatrix = &ChannelMonitorV2Matrix{Coverage: repo.matrix.Coverage, Items: []ChannelMonitorV2MatrixRow{
+		{GroupID: &id, Platform: "openai", Model: "model-a", Metrics: repo.snapshot.Metrics},
+		{GroupID: &otherID, Platform: "openai", Model: "other-group", Metrics: repo.snapshot.Metrics},
+	}}
+	report, err := p.ChannelStatusFiltered(context.Background(), "openai", true)
+	require.NoError(t, err)
+	require.Equal(t, "openai", report.Platform)
+	require.Len(t, repo.filters, 3)
+	for _, filter := range repo.filters {
+		require.Equal(t, []string{"openai"}, filter.Platforms)
+		require.Equal(t, repo.filters[0], filter)
+	}
+	require.Equal(t, []bool{false, false, false}, repo.admins)
+	require.Equal(t, ChannelMonitorV2GroupByPlatformGroupModel, repo.groupBy)
+	require.Len(t, report.Groups, 1)
+	require.Len(t, report.Groups[0].Models, 1)
+	require.Equal(t, "model-a", report.Groups[0].Models[0].Name)
+	require.Equal(t, "healthy", report.Groups[0].Health)
+	require.Len(t, report.Groups[0].History, 20)
+	require.Equal(t, 5, report.BucketMinutes)
+	require.Equal(t, repo.snapshot.Metrics.ErrorRate, report.Overall.ErrorRate)
+}
+
+func TestQQBotChannelStatusHistoryKeepsGapsAndSparseSamples(t *testing.T) {
+	start := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	filter := ChannelMonitorV2Filter{Start: start, End: start.Add(90 * time.Minute), Bucket: 5 * time.Minute}
+	buckets := []ChannelMonitorV2TrendPoint{
+		{BucketStart: start, Metrics: ChannelMonitorV2Metric{RequestCount: 50}, Health: ChannelMonitorV2Health{Overall: "healthy"}},
+		{BucketStart: start.Add(10 * time.Minute), Metrics: ChannelMonitorV2Metric{RequestCount: 1}, Health: ChannelMonitorV2Health{Overall: "critical"}},
+		{BucketStart: start.Add(85 * time.Minute), Metrics: ChannelMonitorV2Metric{RequestCount: 50}, Health: ChannelMonitorV2Health{Overall: "critical"}},
+	}
+	result := qqBotChannelStatusHistory(buckets, filter, 50)
+	require.Len(t, result, 20)
+	require.Equal(t, []string{"unknown", "unknown", "healthy", "unknown", "unknown"}, result[:5])
+	require.Equal(t, "critical", result[19])
 }

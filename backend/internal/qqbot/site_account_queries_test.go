@@ -6,6 +6,7 @@ import (
 	"errors"
 	"regexp"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/require"
@@ -124,14 +125,15 @@ func TestSiteAccountTodayUsageNeverWrites(t *testing.T) {
 	c := accountQueryConfig()
 	expectAccountQueryConfig(t, mock, c)
 	mock.ExpectBegin()
-	mock.ExpectQuery("SELECT b.user_id FROM qq_bot_bindings").WithArgs(c.AppID, "trusted-member").WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow(42))
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT "+qualifyingUsageCountSQL+",COALESCE(SUM(input_tokens)")).WithArgs(42, sqlmock.AnyArg(), sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"count", "input", "output", "write", "read", "cost", "wallet", "subscription", "records"}).AddRow(0, 0, 0, 0, 0, 0, 0, 0, 0))
+	expectUsageIdentity(mock, c, 42, time.Now())
+	mock.ExpectQuery("SELECT COUNT").WithArgs(42, sqlmock.AnyArg(), sqlmock.AnyArg()).WillReturnRows(todayUsageStatsRows().AddRow(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, nil, nil))
 	mock.ExpectRollback()
 	result, err := New(db, nil, false, nil).querySiteInfoDetailed(context.Background(), c, Job{AppID: c.AppID, GroupID: "group", MemberID: "trusted-member"}, siteQuery{Kind: "today_usage"})
 	require.NoError(t, err)
 	require.Equal(t, "succeeded", result.Decision.Status)
-	require.Contains(t, result.Text, "请求：0 次")
-	require.Contains(t, result.Text, "今日用量")
+	require.NotNil(t, result.usageCard)
+	require.Zero(t, result.usageCard.Records)
+	require.Empty(t, result.Text)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 

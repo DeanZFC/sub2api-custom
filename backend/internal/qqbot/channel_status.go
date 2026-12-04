@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -30,15 +30,27 @@ type ChannelStatusMetric struct {
 }
 
 type ChannelStatusGroup struct {
+	Name           string
+	Platform       string
+	RateMultiplier *float64
+	Health         string
+	History        []string
+	Models         []ChannelStatusModel
+	Metrics        ChannelStatusMetric
+}
+
+type ChannelStatusModel struct {
 	Name    string
 	Metrics ChannelStatusMetric
 }
 
 type ChannelStatusReport struct {
+	Platform        string
 	UpdatedAt       time.Time
 	PartialCoverage bool
 	Backfilling     bool
 	ShowThroughput  bool
+	BucketMinutes   int
 	Overall         ChannelStatusMetric
 	Groups          []ChannelStatusGroup
 }
@@ -49,19 +61,19 @@ func (s *Service) SetChannelStatusProvider(provider ChannelStatusProvider) {
 }
 
 func (s *Service) sendChannelStatus(ctx context.Context, c Config, j Job, arg string) error {
-	page := 1
-	if arg != "" {
-		var err error
-		page, err = strconv.Atoi(arg)
-		if err != nil || page < 1 {
-			return s.send(ctx, c, j, "用法：渠道状态 [页码]", nil, 1)
-		}
+	platform := channelStatusCommandPlatform(arg)
+	if platform == "" {
+		return s.send(ctx, c, j, "用法：渠道状态 运营商\n可选：OpenAI、Claude、Gemini、Antigravity、Grok\n示例：渠道状态 OpenAI", nil, 1)
 	}
 	if s.channelStatus == nil {
 		return s.send(ctx, c, j, "渠道状态暂时不可用，请稍后重试。", nil, 1)
 	}
+	provider, ok := s.channelStatus.(ChannelStatusFilteredProvider)
+	if !ok {
+		return s.send(ctx, c, j, "暂不支持按运营商查询渠道状态。", nil, 1)
+	}
 	queryCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	report, err := s.channelStatus.ChannelStatus(queryCtx)
+	report, err := provider.ChannelStatusFiltered(queryCtx, platform, s.channelStatusRenderer != nil)
 	cancel()
 	if err != nil || report == nil {
 		text := "渠道状态查询失败，请稍后重试。"
@@ -73,28 +85,7 @@ func (s *Service) sendChannelStatus(ctx context.Context, c Config, j Job, arg st
 		}
 		return s.send(ctx, c, j, text, nil, 1)
 	}
-	chunks := formatChannelStatus(report)
-	// The existing passive reply path allows five messages for one source message.
-	// Keep every group intact and make overflow accessible through explicit pages.
-	const perPage = 5
-	pages := (len(chunks) + perPage - 1) / perPage
-	if page > pages {
-		return s.send(ctx, c, j, fmt.Sprintf("共 %d 页\n翻页：渠道状态 [页码]", pages), nil, 1)
-	}
-	start, end := (page-1)*perPage, min(page*perPage, len(chunks))
-	for i := start; i < end; i++ {
-		text := chunks[i]
-		if pages > 1 && i == end-1 {
-			text += fmt.Sprintf("\n\n第 %d/%d 页", page, pages)
-			if page < pages {
-				text += fmt.Sprintf("\n下一页：渠道状态 %d", page+1)
-			}
-		}
-		if err := s.send(ctx, c, j, text, nil, i-start+1); err != nil {
-			return err
-		}
-	}
-	return nil
+	return s.sendChannelStatusCard(ctx, c, j, report)
 }
 
 func formatChannelStatus(report *ChannelStatusReport) []string {
@@ -102,7 +93,11 @@ func formatChannelStatus(report *ChannelStatusReport) []string {
 	if !report.UpdatedAt.IsZero() {
 		updated = report.UpdatedAt.In(time.FixedZone("Asia/Shanghai", 8*60*60)).Format("2006-01-02 15:04") + "（北京时间）"
 	}
-	header := "📊 **渠道状态** · 近 90 分钟\n更新：" + updated
+	header := "📊 **渠道状态**"
+	if report.Platform != "" {
+		header += " · " + channelStatusPlatform(report.Platform)
+	}
+	header += " · 近 90 分钟\n更新：" + updated
 	if report.Backfilling {
 		header += "\n正在补齐数据"
 	} else if report.PartialCoverage {
@@ -156,4 +151,18 @@ func formatChannelStatusMetric(metric ChannelStatusMetric, throughput bool) stri
 		text += fmt.Sprintf("\nRPM：%.2f · 总吞吐：%.2f token/s", metric.RPM, metric.TokensPerSecond)
 	}
 	return text
+}
+
+func channelStatusCommandPlatform(arg string) string {
+	platform := strings.ToLower(strings.TrimSpace(arg))
+	switch platform {
+	case "openai", "anthropic", "gemini", "antigravity", "grok":
+		return platform
+	case "claude":
+		return "anthropic"
+	case "google":
+		return "gemini"
+	default:
+		return ""
+	}
 }

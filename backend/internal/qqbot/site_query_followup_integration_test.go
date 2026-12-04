@@ -58,7 +58,7 @@ func TestQQSiteQueryFollowupUsesFreshBindingAndNoExtraModel(t *testing.T) {
 				models = append(models, model)
 				return []string{"one", "two", "three", "four", "five", "six complete tiers"}, nil
 			}))
-			for i, text := range []string{"model-a多少钱", "下一页", "换成 model-b"} {
+			for i, text := range []string{"model-a多少钱", "再查一次", "换成 model-b"} {
 				if i == 1 {
 					_, err = db.Exec("UPDATE qq_bot_bindings SET user_id=$1 WHERE app_id='app' AND member_id='member'", second)
 					require.NoError(t, err)
@@ -75,10 +75,9 @@ func TestQQSiteQueryFollowupUsesFreshBindingAndNoExtraModel(t *testing.T) {
 				var decision SiteQueryDecision
 				require.NoError(t, json.Unmarshal(raw, &decision))
 				require.Equal(t, "succeeded", decision.Status)
-				if i == 1 {
-					require.Contains(t, result, "six complete tiers")
-					require.Equal(t, 2, decision.Page)
-				}
+				require.Contains(t, result, "six complete tiers")
+				require.NotContains(t, result, "页")
+				require.Equal(t, 1, decision.Page)
 				if i > 0 {
 					require.Zero(t, tokens)
 				}
@@ -87,7 +86,7 @@ func TestQQSiteQueryFollowupUsesFreshBindingAndNoExtraModel(t *testing.T) {
 			require.Equal(t, []int64{first, second, second}, identities)
 			require.Equal(t, []string{"model-a", "model-a", "model-b"}, models)
 			// An explicit quote takes priority over the implicit most recent query.
-			quoted := sharedTestEvent("quoted-followup", "group", "member", "下一页")
+			quoted := sharedTestEvent("quoted-followup", "group", "member", "再查一次")
 			quoted.MessageScene.Ext = []string{fmt.Sprintf("ref_msg_idx=sent-%d", sends)}
 			enqueueSharedTestEvent(t, s, c, quoted, groupAtMessageCreate)
 			s.runOne(ctx)
@@ -95,4 +94,44 @@ func TestQQSiteQueryFollowupUsesFreshBindingAndNoExtraModel(t *testing.T) {
 			require.Len(t, identities, 3)
 		})
 	}
+}
+
+func TestModelSelectedTodayUsageSendsPrivateCard(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	insightsUsageTable(t, db)
+	s := savedBot(t, db)
+	uid := user(t, db)
+	bind(t, db, uid, "trusted-member")
+	_, err := db.Exec(`INSERT INTO usage_logs(user_id,model,actual_cost,created_at) VALUES($1,'private-model',2.5,NOW())`, uid)
+	require.NoError(t, err)
+	c, err := s.Config(ctx)
+	require.NoError(t, err)
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/v1/chat/completions", r.URL.Path)
+		_, _ = w.Write(siteQueryTestResponse(t, "chat_completions", `{"kind":"today_usage","model":"","activity":"","page":1}`, false))
+	}))
+	defer model.Close()
+	c.BaseURL, c.ChatProtocol = model.URL+"/v1", "chat_completions"
+	_, err = s.SaveConfig(ctx, c)
+	require.NoError(t, err)
+	png := []byte("test-usage-png")
+	s.SetUsageRecordsRenderer(usageRecordsRendererFunc(func(_ context.Context, html string) ([]byte, error) {
+		require.Contains(t, html, "private-model")
+		return png, nil
+	}))
+	log := usageRecordsTestServer(t, s, "", png)
+	event := sharedTestEvent("query", "group", "trusted-member", "帮我汇总一下今天账号的请求和消费明细")
+	enqueueSharedTestEvent(t, s, c, event, groupAtMessageCreate)
+	s.runOne(ctx)
+	require.Equal(t, 1, log.media)
+	require.Empty(t, log.private)
+	require.Equal(t, []string{"已私发，请在 QQ 私聊中查看。"}, log.group)
+	var status, kind, text string
+	var image []byte
+	require.NoError(t, db.QueryRow(`SELECT status,site_query->>'kind',result_text,result_image FROM qq_bot_jobs WHERE message_id='query'`).Scan(&status, &kind, &text, &image))
+	require.Equal(t, "completed", status)
+	require.Equal(t, "today_usage", kind)
+	require.Empty(t, text)
+	require.Empty(t, image)
 }

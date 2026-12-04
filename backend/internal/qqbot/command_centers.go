@@ -1,7 +1,6 @@
 package qqbot
 
 import (
-	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -47,37 +46,20 @@ func paginateCommand(body string) []string {
 	return pages
 }
 
-func (s *Service) sendCommandPage(ctx context.Context, c Config, j Job, cmd, body, arg string) error {
-	page, ok := commandPageNumber(arg)
-	if !ok {
-		return s.send(ctx, c, j, "用法："+cmd+" [页码]", nil, 1)
-	}
-	pages := paginateCommand(body)
-	if len(pages) == 0 {
-		return s.send(ctx, c, j, "暂无内容。", nil, 1)
-	}
-	if page > len(pages) {
-		return s.send(ctx, c, j, fmt.Sprintf("共 %d 页，请发送 %s 页码。", len(pages), cmd), nil, 1)
-	}
-	text := pages[page-1]
-	var keyboard *messageKeyboard
-	if len(pages) > 1 {
-		row := keyboardRow{}
-		for _, dest := range []int{page - 1, page + 1} {
-			if dest < 1 || dest > len(pages) {
-				continue
-			}
-			label := "下一页"
-			if dest < page {
-				label = "上一页"
-			}
-			command := fmt.Sprintf("%s %d", cmd, dest)
-			row.Buttons = append(row.Buttons, helpCommandButton(label, command, command))
+func commandPageKeyboard(cmd string, page, pages int) *messageKeyboard {
+	row := keyboardRow{}
+	for _, dest := range []int{page - 1, page + 1} {
+		if dest < 1 || dest > pages {
+			continue
 		}
-		keyboard = &messageKeyboard{Content: keyboardContent{Rows: []keyboardRow{row}}}
-		text += fmt.Sprintf("\n\n第 %d/%d 页\n翻页：%s 页码", page, len(pages), cmd)
+		label := "下一页"
+		if dest < page {
+			label = "上一页"
+		}
+		command := fmt.Sprintf("%s %d", cmd, dest)
+		row.Buttons = append(row.Buttons, helpCommandButton(label, command, command))
 	}
-	return s.sendFormattedWithKeyboard(ctx, c, j, normalizeReplyLineBreaks(text), nil, 1, keyboard)
+	return &messageKeyboard{Content: keyboardContent{Rows: []keyboardRow{row}}}
 }
 
 func commandPageNumber(arg string) (int, bool) {

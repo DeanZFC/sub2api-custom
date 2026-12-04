@@ -1,4 +1,4 @@
-import type { QQBotConfig } from '@/api/qqbot'
+import type { QQBotConfig, QQGroupPolicy } from '@/api/qqbot'
 export const configSections = {
   connection: ['enabled', 'app_id', 'app_secret', 'sandbox', 'clear_app_secret'],
   groups: ['allowed_groups', 'group_policies'],
@@ -14,3 +14,10 @@ export function pickSection(config: QQBotConfig, section: ConfigSection): Partia
   return Object.fromEntries(configSections[section].map(key => [key, config[key]]))
 }
 export function cloneConfig<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T }
+
+export function defaultGroupPolicy(id: string): QQGroupPolicy {
+  return {
+    group_id: id, label: '', disable_chat: false, disable_images: false, disable_activities: false,
+    disable_notifications: false, chat_daily_limit: null, image_daily_limit: null
+  }
+}

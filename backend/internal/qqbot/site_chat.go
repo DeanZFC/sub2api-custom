@@ -23,7 +23,7 @@ func siteQueryTool(protocol string) map[string]any {
 				"kind":     map[string]any{"type": "string", "enum": []string{"model_price", "channel_status", "activity_rules", "account_balance", "today_usage", "lottery_chances"}},
 				"model":    map[string]any{"type": "string", "description": "价格查询使用用户明确指定的完整模型名；其他查询为空字符串。", "maxLength": 200},
 				"activity": map[string]any{"type": "string", "enum": []string{"", "all", "checkin", "invite", "lottery", "growth"}, "description": "活动主题，活动查询未指定时为all，其他查询为空字符串。"},
-				"page":     map[string]any{"type": "integer", "minimum": 1, "maximum": 10000, "description": "页码，未指定时为1；本人余额、今日用量及抽奖次数查询固定为1。"},
+				"page":     map[string]any{"type": "integer", "minimum": 1, "maximum": 10000, "description": "仅活动规则可指定页码，默认值为1。其余查询固定传1。"},
 			},
 			"required": []string{"kind", "model", "activity", "page"},
 		},

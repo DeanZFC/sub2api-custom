@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"regexp"
 	"testing"
 	"time"
 
@@ -44,8 +43,8 @@ func TestPersonalQueryWriteFailuresNeverPublishResults(t *testing.T) {
 					mock.ExpectQuery("SELECT u.balance").WillReturnRows(sqlmock.NewRows([]string{"balance"}).AddRow(12.5))
 				} else {
 					mock.ExpectBegin()
-					mock.ExpectQuery("SELECT b.user_id FROM qq_bot_bindings").WithArgs(c.AppID, j.MemberID).WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow(7))
-					mock.ExpectQuery(regexp.QuoteMeta("SELECT " + qualifyingUsageCountSQL + ",COALESCE(SUM(input_tokens)")).WillReturnRows(sqlmock.NewRows([]string{"count", "input", "output", "write", "read", "cost", "wallet", "subscription", "records"}).AddRow(7, 100, 50, 0, 0, 12.5, 12.5, 0, 1))
+					expectUsageIdentity(mock, c, 7, time.Now())
+					mock.ExpectQuery("SELECT COUNT").WithArgs(7, sqlmock.AnyArg(), sqlmock.AnyArg()).WillReturnRows(todayUsageStatsRows().AddRow(7, 7, 100, 50, 0, 0, 12.5, 12.5, 12.5, 0, nil, nil))
 					mock.ExpectQuery("SELECT model,").WillReturnRows(sqlmock.NewRows([]string{"model", "count", "cost"}).AddRow("private-model-name", 7, 12.5))
 					mock.ExpectRollback()
 				}

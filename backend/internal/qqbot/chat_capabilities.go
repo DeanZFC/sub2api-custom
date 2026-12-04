@@ -82,7 +82,7 @@ func chatCommandStatus(c Config, j Job, action string) string {
 			return "本群活动奖励已停用，规则查询不代表可以参与"
 		}
 		return "仍需检查活动开关、账号绑定及个人资格"
-	case "balance", "today_usage", "rewards":
+	case "balance", "today_usage", "usage_records", "rewards":
 		return "需绑定有效账号，仅查询发起人本人"
 	case "recommendations":
 		return "仅列出管理员已启用的推荐，价格与可用性需另行查询"

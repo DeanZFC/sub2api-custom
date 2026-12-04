@@ -23,10 +23,7 @@ func couponFixture(t *testing.T, db *sql.DB) int64 {
 	require.NoError(t, err)
 	return id
 }
-func TestCouponCheckinGrowthAndWallet(t *testing.T) {
-	cmd, arg := command("我的优惠券 2")
-	require.Equal(t, "我的优惠券", cmd)
-	require.Equal(t, "2", arg)
+func TestCouponCheckinGrowthAndRewards(t *testing.T) {
 	ctx := context.Background()
 	db := testDB(t)
 	s := savedBot(t, db)
@@ -55,10 +52,6 @@ func TestCouponCheckinGrowthAndWallet(t *testing.T) {
 		require.Equal(t, tid, r.CouponTemplateID)
 		require.Equal(t, "fulfilled", r.Status)
 	}
-	wallet, err := s.myCoupons(ctx, c, j, "")
-	require.NoError(t, err)
-	require.Contains(t, wallet, "满100减10")
-	require.Contains(t, wallet, "不可叠加充值阶梯优惠")
 	history, err := s.ListActivityRecords(ctx, "checkin", "", 1, 20)
 	require.NoError(t, err)
 	require.Len(t, history.Items, 1)
@@ -66,16 +59,12 @@ func TestCouponCheckinGrowthAndWallet(t *testing.T) {
 	require.Equal(t, tid, history.Items[0].CouponTemplateID)
 	totals, err := s.myRewards(ctx, c, j)
 	require.NoError(t, err)
-	require.Contains(t, totals, "可用 4 / 累计 4 张")
+	require.Equal(t, 4, totals.CouponTotal)
+	require.Equal(t, 4, totals.CouponAvailable)
 	require.Contains(t, siteCheckinRules(cfg), "充值优惠券 × 1")
 	preview, err := s.PreviewActivities(ctx, uid)
 	require.NoError(t, err)
 	require.Contains(t, preview.CheckinRule, "充值优惠券 × 1")
-	other := user(t, db)
-	bind(t, db, other, "other")
-	wallet, err = s.myCoupons(ctx, c, Job{MemberID: "other"}, "")
-	require.NoError(t, err)
-	require.NotContains(t, wallet, "满100减10")
 	_, err = db.Exec(`UPDATE recharge_coupon_templates SET enabled=false WHERE id=$1`, tid)
 	require.NoError(t, err)
 	require.Error(t, s.SaveCheckinConfig(ctx, cfg))

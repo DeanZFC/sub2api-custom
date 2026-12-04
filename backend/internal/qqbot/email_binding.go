@@ -50,13 +50,20 @@ func emailBindingURL(base, token string) (string, error) {
 	return u.String(), nil
 }
 
-func bindingEmailBody(link string, e Event) string {
+func bindingEmailBody(link string, e Event, groupName string) string {
+	nickname := memberHintText(e.displayNickname(), 100)
+	if nickname == "" {
+		nickname = "暂无昵称"
+	}
+	if groupName == "" || groupName == e.GroupID {
+		groupName = "暂无群名"
+	}
 	return fmt.Sprintf(`<!doctype html><html><body style="font-family:sans-serif;line-height:1.7;max-width:600px;margin:32px auto;padding:16px">
 <h2>确认绑定 QQ 群账号</h2><p>有人在 QQ 群中请求将以下 QQ 身份绑定到你的本站账号：</p>
-<p>昵称：%s<br>QQ 身份 OpenID：%s<br>群 OpenID：%s</p>
+<p>昵称：%s<br>QQ 身份 OpenID：%s<br>群名称：%s<br>群 OpenID：%s</p>
 <p><a href="%s">查看并确认绑定</a></p><p>链接 10 分钟内有效，只能使用一次。打开页面后还需点击确认，不需要登录网站。</p>
 <p>仅在你本人发起请求且以上身份属于你时确认。不要转发链接；如果不是你发起，请忽略这封邮件，账号不会被绑定。</p></body></html>`,
-		html.EscapeString(e.Author.Username), html.EscapeString(e.Author.MemberID), html.EscapeString(e.GroupID), html.EscapeString(link))
+		html.EscapeString(nickname), html.EscapeString(e.Author.MemberID), html.EscapeString(groupName), html.EscapeString(e.GroupID), html.EscapeString(link))
 }
 
 // Reserve attempts transactionally, across instances. Unknown addresses and
@@ -141,7 +148,7 @@ WHERE u.id=$6 AND u.email=$7 AND u.status='active' AND u.deleted_at IS NULL
 AND NOT EXISTS(SELECT 1 FROM qq_bot_bindings b WHERE b.app_id=$2 AND (b.user_id=u.id OR b.member_id=$3))
 ON CONFLICT(app_id,member_id) DO UPDATE SET token_hash=EXCLUDED.token_hash,group_id=EXCLUDED.group_id,nickname=EXCLUDED.nickname,
 user_id=EXCLUDED.user_id,email=EXCLUDED.email,expires_at=EXCLUDED.expires_at,created_at=NOW()`,
-		codeHash(token), c.AppID, e.Author.MemberID, e.GroupID, limitText(e.Author.Username, 100), uid, recipient)
+		codeHash(token), c.AppID, e.Author.MemberID, e.GroupID, memberHintText(e.displayNickname(), 100), uid, recipient)
 	if err != nil {
 		return emailBindingAccepted, nil
 	}
@@ -155,8 +162,8 @@ user_id=EXCLUDED.user_id,email=EXCLUDED.email,expires_at=EXCLUDED.expires_at,cre
 	return emailBindingAccepted, &preparedBindingEmail{recipient: recipient, token: token, link: link}
 }
 
-func (s *Service) deliverBindingEmail(ctx context.Context, e Event, pending *preparedBindingEmail) {
-	if err := s.bindingEmail.SendEmail(ctx, pending.recipient, "确认绑定 QQ 群账号", bindingEmailBody(pending.link, e)); err != nil {
+func (s *Service) deliverBindingEmail(ctx context.Context, c Config, e Event, pending *preparedBindingEmail) {
+	if err := s.bindingEmail.SendEmail(ctx, pending.recipient, "确认绑定 QQ 群账号", bindingEmailBody(pending.link, e, s.BindingGroupName(ctx, c, e.GroupID))); err != nil {
 		slog.Warn("QQ bot binding email delivery failed; check SMTP settings")
 		// Even if SMTP delivery is uncertain, an unsuccessful send cannot leave
 		// a usable confirmation token behind. Do not retry automatically.
@@ -167,6 +174,7 @@ func (s *Service) deliverBindingEmail(ctx context.Context, e Event, pending *pre
 }
 
 type EmailBindingPreview struct {
+	GroupName string    `json:"group_name,omitempty"`
 	MemberID  string    `json:"member_id"`
 	GroupID   string    `json:"group_id"`
 	Nickname  string    `json:"nickname"`
@@ -204,6 +212,7 @@ AND NOT EXISTS(SELECT 1 FROM qq_bot_bindings b WHERE b.app_id=r.app_id AND (b.us
 	if err != nil || !c.allows(p.GroupID) {
 		return EmailBindingPreview{}, ErrEmailBindingInvalid
 	}
+	p.GroupName = s.BindingGroupName(ctx, c, p.GroupID)
 	return p, nil
 }
 

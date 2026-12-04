@@ -17,7 +17,7 @@ func (s *Service) myInvites(ctx context.Context, c Config, j Job) (string, error
 	// Scope by the authenticated QQ identity, even before it binds a website
 	// account. Read all relationships rather than a page of admin search results.
 	byMember := make(map[string]string)
-	err = visitInviteRecords(ctx, tx, c, inviteRelationshipSelect+`
+	err = visitInviteRecords(ctx, tx, c, inviteRelationshipSelect(false)+`
  WHERE m.app_id=$1 AND m.inviter_id=$2 AND m.inviter_id<>''`, []any{c.AppID, j.MemberID}, false, func(r ActivityRecord) {
 		previous, found := byMember[r.Participant.MemberID]
 		if !found || invitationStatusPriority(r.Status) < invitationStatusPriority(previous) {

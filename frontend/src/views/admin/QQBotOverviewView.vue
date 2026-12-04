@@ -21,7 +21,7 @@
           <h2 class="text-lg font-semibold">{{ t('qqbot.workspace.diagnose') }}</h2>
           <p class="text-sm text-gray-500 dark:text-gray-400">{{ t('qqbot.workspace.diagnoseHelp') }}</p>
           <form class="grid items-end gap-3 md:grid-cols-[1fr_2fr_auto]" @submit.prevent="diagnose">
-            <select v-model="group" class="input" required :aria-label="t('qqbot.group')" data-testid="qq-diagnose-group"><option value="">{{ t('qqbot.workspace.chooseGroup') }}</option><option v-for="id in groups" :key="id" :value="id">{{ config.group_policies?.find(p => p.group_id === id)?.label || id }}</option></select>
+            <select v-model="group" class="input" required :aria-label="t('qqbot.group')" data-testid="qq-diagnose-group"><option value="">{{ t('qqbot.workspace.chooseGroup') }}</option><option v-for="id in groups" :key="id" :value="id">{{ groupCaption(id, config.group_policies?.find(p => p.group_id === id)?.label, groupNames[id]) }}</option></select>
             <QQMemberPicker v-model="member" :group-id="group" :app-id="config.app_id" :disabled="diagnosing" @select="selectMember" />
             <button class="btn btn-primary" :disabled="diagnosing">{{ t('qqbot.workspace.diagnoseAction') }}</button>
           </form>
@@ -32,12 +32,15 @@
   </AppLayout>
 </template>
 <script setup lang="ts">
+import { useQQIdentityLabels } from '@/composables/useQQIdentityLabels'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import { qqbotAPI, type QQBotConfig, type QQBotRuntime, type QQOverview, type QQDiagnosticCheck, type QQMemberOption } from '@/api/qqbot'
+import { useQQGroupNames } from '@/composables/useQQGroupNames'
 import QQMemberPicker from '@/components/admin/qqbot/QQMemberPicker.vue'
+const { groupCaption } = useQQIdentityLabels()
 const { t } = useI18n()
 const route = useRoute()
 const config = ref<QQBotConfig>(), overview = ref<QQOverview>(), runtime = ref<QQBotRuntime>()
@@ -51,6 +54,10 @@ watch(() => config.value?.app_id, (current, previous) => {
 })
 function selectMember(selected: QQMemberOption) { group.value = selected.group_id; member.value = selected.member_id }
 const groups = computed(() => [...new Set([...(config.value?.allowed_groups || []), ...(runtime.value?.groups.map(g => g.id) || [])])])
+const { names: groupNames } = useQQGroupNames(() => {
+  const c = config.value
+  return c ? { appID: c.app_id, sandbox: c.sandbox, revision: c.section_versions?.connection || '', groups: groups.value } : null
+})
 const stats = computed(() => overview.value ? [
  { label: 'qqbot.workspace.chatRemaining', value: `${overview.value.chat_remaining} / ${config.value?.total_daily_chat_limit}` },
  { label: 'qqbot.workspace.imageRemaining', value: `${overview.value.image_remaining} / ${config.value?.total_daily_image_limit}` },

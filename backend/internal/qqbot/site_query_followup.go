@@ -20,24 +20,23 @@ func siteQueryFollowup(text string, previous SiteQueryDecision) (*siteQuery, boo
 	text = strings.TrimSpace(mentionPrefix.ReplaceAllString(strings.TrimSpace(text), ""))
 	text = strings.TrimRightFunc(text, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("。.!！?？", r) })
 	query := siteQuery{Kind: previous.Kind, Model: previous.Model, Activity: previous.Activity, Page: previous.Page}
-	if query.Page == 0 {
+	if query.Page == 0 || query.Kind != "activity_rules" {
 		query.Page = 1
 	}
 	switch text {
+	case "再查一次", "重新查询", "刷新查询", "再查一下":
 	case "下一页", "下页":
-		query.Page++
-	case "上一页", "上页":
-		if query.Page <= 1 {
+		if query.Kind != "activity_rules" {
 			return nil, false
 		}
+		query.Page++
+	case "上一页", "上页":
 		query.Page--
-	case "再查一次", "重新查询", "刷新查询", "再查一下":
 	default:
-		if m := siteQueryPageFollowup.FindStringSubmatch(text); m != nil {
+		if m := siteQueryPageFollowup.FindStringSubmatch(text); m != nil && query.Kind == "activity_rules" {
 			query.Page, _ = strconv.Atoi(m[1])
 		} else if m := siteQueryModelFollowup.FindStringSubmatch(text); m != nil && query.Kind == "model_price" {
 			query.Model = m[1]
-			query.Page = 1
 		} else {
 			return nil, false
 		}
@@ -54,8 +53,10 @@ func (s *Service) resolveSiteQueryFollowup(ctx context.Context, c Config, j Job,
 	if s.db == nil || j.MemberID == "" || j.GroupID == "" {
 		return nil, nil
 	}
-	if _, ok := siteQueryFollowup(text, SiteQueryDecision{Kind: "model_price", Model: "probe", Page: 2}); !ok {
-		return nil, nil
+	if _, ok := siteQueryFollowup(text, SiteQueryDecision{Kind: "activity_rules", Page: 2}); !ok {
+		if _, ok := siteQueryFollowup(text, SiteQueryDecision{Kind: "model_price", Model: "probe"}); !ok {
+			return nil, nil
+		}
 	}
 	at := j.CreatedAt
 	if at.IsZero() {

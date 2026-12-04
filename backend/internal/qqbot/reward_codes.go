@@ -11,6 +11,8 @@ import (
 var ErrRewardCodeRequest = errors.New("奖励记录参数不正确或记录状态已变化，请刷新后重试")
 
 type RewardCode struct {
+	Nickname          string     `json:"nickname,omitempty"`
+	TargetName        string     `json:"target_name,omitempty"`
 	CouponTemplateID  int64      `json:"coupon_template_id,omitempty"`
 	SourceKind        string     `json:"source_kind"`
 	ID                int64      `json:"id"`
@@ -74,21 +76,25 @@ func (s *Service) ListRewardCodes(ctx context.Context, search, status string, pa
 		return out, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	const from = ` FROM qq_bot_reward_codes r LEFT JOIN users u ON u.id=r.user_id WHERE
+	const from = ` FROM qq_bot_reward_codes r LEFT JOIN users u ON u.id=r.user_id
+ LEFT JOIN qq_bot_bindings b ON b.app_id=r.app_id AND b.member_id=r.member_id AND b.user_id=r.user_id
+ LEFT JOIN users target ON target.id=r.target_user_id
+ LEFT JOIN qq_bot_bindings tb ON tb.app_id=r.app_id AND tb.user_id=r.target_user_id WHERE
  ($1='' OR strpos(lower(r.batch_name),lower($1))>0 OR strpos(lower(r.code_hint),lower($1))>0 OR r.id::text=$1 OR r.user_id::text=$1 OR r.target_user_id::text=$1 OR strpos(lower(COALESCE(u.email,'')),lower($1))>0)
  AND ($2='' OR CASE WHEN r.status='unused' AND r.expires_at<=NOW() THEN 'expired' ELSE r.status END=$2)`
 	if err = tx.QueryRowContext(ctx, `SELECT COUNT(*)`+from, search, status).Scan(&out.Total); err != nil {
 		return out, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.app_id,r.code_hint,r.batch_name,r.reward_type,r.amount,r.quantity,r.prize_name,r.claim_instructions,r.target_user_id,r.expires_at,
- CASE WHEN r.status='unused' AND r.expires_at<=NOW() THEN 'expired' ELSE r.status END,r.user_id,COALESCE(u.email,''),r.member_id,r.redeemed_at,r.fulfilled_at,r.fulfillment_note,r.created_at,r.source_kind,COALESCE(r.coupon_template_id,0)`+from+` ORDER BY r.id DESC LIMIT 20 OFFSET $3`, search, status, (page-1)*20)
+ CASE WHEN r.status='unused' AND r.expires_at<=NOW() THEN 'expired' ELSE r.status END,r.user_id,COALESCE(u.email,''),r.member_id,r.redeemed_at,r.fulfilled_at,r.fulfillment_note,r.created_at,r.source_kind,COALESCE(r.coupon_template_id,0),
+ COALESCE(NULLIF(b.nickname,''),u.username,''), COALESCE(NULLIF(tb.nickname,''),NULLIF(target.username,''),target.email,'')`+from+` ORDER BY r.id DESC LIMIT 20 OFFSET $3`, search, status, (page-1)*20)
 	if err != nil {
 		return out, err
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var r RewardCode
-		if err = rows.Scan(&r.ID, &r.AppID, &r.CodeHint, &r.BatchName, &r.RewardType, &r.Amount, &r.Quantity, &r.PrizeName, &r.ClaimInstructions, &r.TargetUserID, &r.ExpiresAt, &r.Status, &r.UserID, &r.Email, &r.MemberID, &r.RedeemedAt, &r.FulfilledAt, &r.FulfillmentNote, &r.CreatedAt, &r.SourceKind, &r.CouponTemplateID); err != nil {
+		if err = rows.Scan(&r.ID, &r.AppID, &r.CodeHint, &r.BatchName, &r.RewardType, &r.Amount, &r.Quantity, &r.PrizeName, &r.ClaimInstructions, &r.TargetUserID, &r.ExpiresAt, &r.Status, &r.UserID, &r.Email, &r.MemberID, &r.RedeemedAt, &r.FulfilledAt, &r.FulfillmentNote, &r.CreatedAt, &r.SourceKind, &r.CouponTemplateID, &r.Nickname, &r.TargetName); err != nil {
 			return out, err
 		}
 		out.Items = append(out.Items, r)

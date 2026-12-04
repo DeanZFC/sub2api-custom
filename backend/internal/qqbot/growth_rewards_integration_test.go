@@ -136,9 +136,9 @@ func TestGrowthUsageTokensAndActualSpending(t *testing.T) {
 	require.Contains(t, text, "已自动发放")
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM qq_bot_reward_codes`).Scan(&count))
 	require.Equal(t, 2, count)
-	text, err = s.myRewards(ctx, c, j)
+	summary, err := s.myRewards(ctx, c, j)
 	require.NoError(t, err)
-	require.Contains(t, text, "成长：USD 1.25")
+	require.Contains(t, summary.Sources, rewardAmount{"成长", 1.25})
 }
 
 func TestStreakTypedRewardsAndLegacyClaims(t *testing.T) {

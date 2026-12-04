@@ -61,7 +61,7 @@ func (entry groupHistoryEntry) message(role string) Message {
 }
 
 func groupUserMessage(c Config, e Event, input Message) Message {
-	entry := groupHistoryEntry{Speaker: groupSpeaker(c.AppID, e.GroupID, e.Author.MemberID), Nickname: limitText(e.Author.Username, 32), ID: groupHistoryID(c.AppID, e.GroupID, e.ID), Text: input.Content}
+	entry := groupHistoryEntry{Speaker: groupSpeaker(c.AppID, e.GroupID, e.Author.MemberID), Nickname: limitText(e.displayNickname(), 32), ID: groupHistoryID(c.AppID, e.GroupID, e.ID), Text: input.Content}
 	if id := e.referenceID(); id != "" {
 		entry.ReplyTo = groupHistoryID(c.AppID, e.GroupID, id)
 	}

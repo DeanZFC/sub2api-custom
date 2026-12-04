@@ -3,7 +3,7 @@
     <p class="text-sm text-gray-500">{{ t('qqbot.workspace.groupPolicyHelp') }}</p>
     <p class="text-xs text-gray-500">{{ t('qqbot.simplified.configPreview') }}</p>
     <article v-for="group in groups" :key="group" class="space-y-3 rounded-lg border p-4 dark:border-dark-700">
-      <p v-if="policy(group).label || names?.[group]" class="break-all font-medium">{{ policy(group).label || names?.[group] }}</p>
+      <p class="break-all font-medium">{{ groupName(group, policy(group).label, names?.[group]) }}</p>
       <code class="block break-all text-xs">{{ group }}</code>
       <label class="block text-sm">{{ t('qqbot.workspace.groupLabel') }}<input class="input" :value="policy(group).label" :placeholder="names?.[group]" maxlength="60" @input="update(group, { label: ($event.target as HTMLInputElement).value })" /></label>
       <dl class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="group-effective-config">
@@ -35,12 +35,15 @@
   </div>
 </template>
 <script setup lang="ts">
+import { useQQIdentityLabels } from '@/composables/useQQIdentityLabels'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { QQBotConfig, QQGroupPolicy } from '@/api/qqbot'
+import { defaultGroupPolicy } from './configSections'
 import QQQuotaInput from './QQQuotaInput.vue'
 const model = defineModel<QQGroupPolicy[]>({ required: true })
 const props = defineProps<{ groups: string[]; names?: Record<string, string>; config: QQBotConfig }>()
+const { groupName } = useQQIdentityLabels()
 const { t } = useI18n()
 const switches = ['disable_chat', 'disable_images', 'disable_activities', 'disable_notifications', 'disable_autonomous', 'disable_moderation'] as const
 const quotas = ['chat_daily_limit', 'image_daily_limit'] as const
@@ -105,7 +108,7 @@ function notifications(group: string) {
   if (quiet?.enabled) summaries.push({ label: t('qqbot.workspace.quietHours'), status: t('qqbot.simplified.quietHours', { start: quiet.start_hour, end: quiet.end_hour }) })
   return summaries
 }
-function policy(group: string): QQGroupPolicy { return model.value.find(p => p.group_id === group) || { group_id: group, label: '', disable_chat: false, disable_images: false, disable_activities: false, disable_notifications: false, chat_daily_limit: null, image_daily_limit: null } }
+function policy(group: string): QQGroupPolicy { return model.value.find(p => p.group_id === group) || defaultGroupPolicy(group) }
 function update(group: string, patch: Partial<QQGroupPolicy>) { const next = { ...policy(group), ...patch }; model.value = [...model.value.filter(p => p.group_id !== group), next] }
 function hasOverrides(group: string) { const p = policy(group); return switches.some(key => p[key]) || quotas.some(key => p[key] != null) }
 function restore(group: string) { update(group, { disable_chat: false, disable_images: false, disable_activities: false, disable_notifications: false, disable_autonomous: false, disable_moderation: false, chat_daily_limit: null, image_daily_limit: null }) }

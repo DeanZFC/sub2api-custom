@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><style>
+* { box-sizing:border-box }
+body { margin:0; width:1440px; min-height:1080px; padding:54px 60px; color:#173139; background:linear-gradient(125deg,#e7f4ef,#f3f7fa 80%); font:26px/1.45 "Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif; font-variant-numeric:tabular-nums }
+header { display:flex; align-items:center; justify-content:space-between; gap:30px; margin-bottom:30px }
+h1,h2,p { margin:0 } h1 { font-size:54px; overflow-wrap:anywhere } h2 { font-size:30px; color:#1d5b54 }
+header p, footer { color:#4f6971; font-size:24px; white-space:pre-line }
+.page { white-space:nowrap; font-size:24px; color:#426268 }
+.panel { background:white; border:1px solid #dbe6e5; border-radius:24px; padding:24px 32px; margin-bottom:20px }
+.boards { display:grid; grid-template-columns:1fr 1fr; gap:24px }
+.rank { display:grid; grid-template-columns:62px minmax(0,1fr); align-items:baseline; gap:12px; padding:13px 0; border-top:1px solid #e3ecea }
+.rank b { color:#2c776b; text-align:center } .boards h2 { margin-bottom:20px }
+.email,.name,.value,.detail { overflow-wrap:anywhere }
+.empty { color:#617782; padding:18px 0 }
+.row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,33%); gap:20px; align-items:center; border-top:1px solid #e3ecea; padding:20px 0 }
+.row:first-of-type { margin-top:13px } .name { font-weight:650; font-size:28px } .detail { color:#506b73; font-size:23px; white-space:pre-line } .value { text-align:right; color:#256b61; font-weight:600 }
+progress { display:block; appearance:none; width:100%; max-width:480px; height:10px; border:0; border-radius:8px; overflow:hidden; margin-top:12px }
+progress::-webkit-progress-bar { background:#e6efed } progress::-webkit-progress-value { background:#36947f; border-radius:8px }
+.tick { color:#22835e; margin-right:8px } footer { margin:16px 2px 0 }
+</style></head><body><header><div><h1>{{plain .Title}}</h1>{{if .Subtitle}}<p>{{.Subtitle}}</p>{{end}}</div>{{if gt .Pages 1}}<span class="page">第 {{.Page}} / {{.Pages}} 页</span>{{end}}</header>
+{{if .Boards}}<main class="boards">{{range .Boards}}<section class="panel"><h2>{{.Title}}</h2>{{range .Rows}}<div class="rank"><b>{{.Rank}}</b><span class="email">{{.Email}}</span></div>{{else}}<p class="empty">暂无上榜账号。</p>{{end}}</section>{{end}}</main>{{end}}
+{{if .Rows}}<main class="panel">{{$section := ""}}{{range .Rows}}{{if ne $section .Section}}<h2>{{.Section}}</h2>{{$section = .Section}}{{end}}<div class="row"><div><div class="name">{{if .Done}}<span class="tick">✓</span>{{end}}{{plain .Name}}</div><div class="detail">{{plain .Detail}}</div>{{if ge .Percent 0}}<progress value="{{.Percent}}" max="100"></progress>{{end}}</div><span class="value">{{plain .Value}}</span></div>{{end}}</main>{{end}}
+{{if .Footer}}<footer>{{.Footer}}</footer>{{end}}</body></html>

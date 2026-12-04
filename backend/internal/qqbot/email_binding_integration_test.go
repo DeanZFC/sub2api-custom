@@ -60,6 +60,10 @@ func (m *bindingMailStub) token(t *testing.T) string {
 func emailFixture(t *testing.T) (*Service, *bindingMailStub, Config, Event, int64) {
 	db := testDB(t)
 	s := savedBot(t, db)
+	metadata, _ := groupInfoTestService(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"group_name":"技术交流群"}`))
+	})
+	s.qqURL, s.tokenURL = metadata.qqURL, metadata.tokenURL
 	m := &bindingMailStub{db: db}
 	s.SetBindingEmailDelivery(m)
 	c, err := s.Config(context.Background())
@@ -76,7 +80,7 @@ func emailFixture(t *testing.T) (*Service, *bindingMailStub, Config, Event, int6
 func requestBindingEmail(s *Service, ctx context.Context, c Config, e Event, email string) string {
 	reply, pending := s.prepareEmailBinding(ctx, c, e, email)
 	if pending != nil {
-		s.deliverBindingEmail(ctx, e, pending)
+		s.deliverBindingEmail(ctx, c, e, pending)
 	}
 	return reply
 }
@@ -96,6 +100,10 @@ func testEmailBindingWorkerAndConfirmation(t *testing.T, eventType string) {
 	qq := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/token" {
 			_, _ = w.Write([]byte(`{"access_token":"test-token","expires_in":7200}`))
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/v2/groups/group/info" {
+			_, _ = w.Write([]byte(`{"group_name":"技术交流群"}`))
 			return
 		}
 		require.Equal(t, "/v2/groups/group/messages", r.URL.Path)
@@ -141,6 +149,7 @@ func testEmailBindingWorkerAndConfirmation(t *testing.T, eventType string) {
 		preview, err := s.PreviewEmailBinding(ctx, token)
 		require.NoError(t, err)
 		require.Equal(t, "member", preview.MemberID)
+		require.Equal(t, "技术交流群", preview.GroupName)
 	}
 	_, err = s.ConfirmEmailBinding(ctx, token, "another-member")
 	require.ErrorIs(t, err, ErrEmailBindingInvalid)

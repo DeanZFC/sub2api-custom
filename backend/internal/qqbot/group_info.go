@@ -21,6 +21,35 @@ type GroupInfo struct {
 	Status            string `json:"status"`
 	RetryAfterSeconds int    `json:"retry_after_seconds,omitempty"`
 }
+
+// GroupDisplayContext lets admin record pages resolve names for the same bot
+// that produced the page, including groups without a configured remark.
+type GroupDisplayContext struct {
+	AppID   string            `json:"app_id"`
+	Sandbox bool              `json:"sandbox"`
+	Labels  map[string]string `json:"labels"`
+}
+
+func (c Config) groupDisplayContext() GroupDisplayContext {
+	labels := make(map[string]string)
+	for _, policy := range c.GroupPolicies {
+		if name := strings.TrimSpace(policy.Label); name != "" && name != policy.GroupID {
+			labels[policy.GroupID] = name
+		}
+	}
+	return GroupDisplayContext{AppID: c.AppID, Sandbox: c.Sandbox, Labels: labels}
+}
+
+// Binding previews can show the QQ-provided name, but operator remarks are private.
+func (s *Service) BindingGroupName(ctx context.Context, c Config, group string) string {
+	if !validGroupInfoID(group) || !c.allows(group) {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return s.loadGroupInfo(ctx, c, group).Name
+}
+
 type groupInfoEntry struct {
 	info    GroupInfo
 	expires time.Time

@@ -129,7 +129,7 @@ func recommendationSections(c RecommendationConfig, arg string) []replySection {
 	if !c.Enabled {
 		return []replySection{{Lines: []string{
 			"模型推荐尚未开启。",
-			"可发送「价格 模型名」查询价格，或发送「渠道状态」查看分组情况。",
+			"可发送「价格 模型名」查询价格，或发送「渠道状态 运营商」查看分组情况。",
 		}}}
 	}
 	items := enabledRecommendations(c)
@@ -182,7 +182,7 @@ func recommendationSections(c RecommendationConfig, arg string) []replySection {
 		sections = append(sections, section)
 	}
 	return append(sections, replySection{Title: "说明", Lines: []string{
-		"推荐由管理员维护；价格与可用性以「价格 模型名」「渠道状态」为准。",
+		"推荐由管理员维护；价格与可用性以「价格 模型名」「渠道状态 运营商」为准。",
 		"发送「推荐 场景」可按场景筛选。",
 	}})
 }

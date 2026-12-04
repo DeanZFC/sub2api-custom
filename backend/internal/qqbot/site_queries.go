@@ -28,6 +28,9 @@ func (q siteQuery) validate() error {
 	if q.Page < 0 || q.Page > 10000 {
 		return errors.New("查询页码须为 1 到 10000 的整数")
 	}
+	if (q.Kind == "model_price" || q.Kind == "channel_status") && q.Page > 1 {
+		return errors.New("模型价格和渠道状态查询无需翻页")
+	}
 	switch q.Kind {
 	case "model_price":
 		if q.Activity != "" {
@@ -70,8 +73,10 @@ type SiteQueryDecision struct {
 	DurationMS int64  `json:"duration_ms"`
 }
 type SiteQueryResult struct {
-	Text     string            `json:"text"`
-	Decision SiteQueryDecision `json:"decision"`
+	blocks    []string          // Complete price tiers or channel groups for QQ delivery.
+	usageCard *todayUsageReport // Private delivery only. Never serialized or stored in chat history.
+	Text      string            `json:"text"`
+	Decision  SiteQueryDecision `json:"decision"`
 }
 
 func siteQueryOutcome(text, status, code string) SiteQueryResult {
@@ -96,7 +101,7 @@ func (s *Service) querySiteInfoDetailed(ctx context.Context, c Config, j Job, q 
 	case "model_price":
 		result = s.querySiteModelPrice(queryCtx, c, j, q, now)
 	case "channel_status":
-		result = s.querySiteChannelStatus(queryCtx, q)
+		result = s.querySiteChannelStatus(queryCtx)
 	case "activity_rules":
 		result = s.querySiteActivityRules(queryCtx, c, j, q)
 	case "account_balance", "today_usage", "lottery_chances":
@@ -104,7 +109,13 @@ func (s *Service) querySiteInfoDetailed(ctx context.Context, c Config, j Job, q 
 	}
 	result.Decision.Kind, result.Decision.Model, result.Decision.Activity, result.Decision.Page = q.Kind, q.Model, q.Activity, q.Page
 	result.Decision.DurationMS = time.Since(now).Milliseconds()
-	result.Text += "\n\n查询时间：" + time.Now().In(time.FixedZone("Asia/Shanghai", 8*3600)).Format("2006-01-02 15:04:05（北京时间）")
+	if result.usageCard == nil {
+		stamp := "查询时间：" + time.Now().In(time.FixedZone("Asia/Shanghai", 8*3600)).Format("2006-01-02 15:04:05（北京时间）")
+		result.Text += "\n\n" + stamp
+		if len(result.blocks) > 0 {
+			result.blocks = append(result.blocks, stamp)
+		}
+	}
 	return result, nil
 }
 
@@ -123,10 +134,10 @@ func (s *Service) querySiteModelPrice(ctx context.Context, c Config, j Job, q si
 	if len(blocks) == 0 {
 		return siteQueryOutcome("未找到该模型价格，请核对名称或查看网站。", "not_found", "model_not_found")
 	}
-	return siteQueryPageResult(blocks, q.Page, "价格 "+replyPlainLabel(q.Model))
+	return siteQueryBlocksResult(blocks)
 }
 
-func (s *Service) querySiteChannelStatus(ctx context.Context, q siteQuery) SiteQueryResult {
+func (s *Service) querySiteChannelStatus(ctx context.Context) SiteQueryResult {
 	if s.channelStatus == nil {
 		return siteQueryOutcome("渠道状态暂时不可用，请稍后重试。", "unavailable", "provider_unavailable")
 	}
@@ -141,52 +152,32 @@ func (s *Service) querySiteChannelStatus(ctx context.Context, q siteQuery) SiteQ
 			return siteQueryOutcome("渠道状态查询失败，请稍后重试。", "failed", "provider_failed")
 		}
 	}
-	return siteQueryPageResult(formatChannelStatus(report), q.Page, "渠道状态")
+	return siteQueryBlocksResult(formatChannelStatus(report))
 }
-func siteQueryPageResult(blocks []string, page int, command string) SiteQueryResult {
-	status, code := "succeeded", ""
-	if len(blocks) == 0 {
-		status, code = "not_found", "no_data"
-	} else if page < 0 || page > (len(blocks)+4)/5 {
-		status, code = "not_found", "page_out_of_range"
-	}
-	return siteQueryOutcome(siteQueryPage(blocks, page, command), status, code)
+func siteQueryBlocksResult(blocks []string) SiteQueryResult {
+	result := siteQueryOutcome(strings.Join(blocks, "\n\n"), "succeeded", "")
+	result.blocks = blocks
+	return result
 }
 
-// Keep complete provider blocks and reuse the command's five-block page size.
-// Large results remain explicitly accessible instead of truncating price tiers.
-func siteQueryPage(blocks []string, page int, command string) string {
+func siteActivityRulesPage(blocks []string, page int) SiteQueryResult {
 	if len(blocks) == 0 {
-		return "暂无内容。"
-	}
-	if page == 0 {
-		page = 1
+		return siteQueryOutcome("暂无内容。", "not_found", "no_data")
 	}
 	pages := (len(blocks) + 4) / 5
 	if page < 1 || page > pages {
-		return fmt.Sprintf("共 %d 页，请指定页码。", pages)
+		return siteQueryOutcome(fmt.Sprintf("共 %d 页，请指定页码。", pages), "not_found", "page_out_of_range")
 	}
 	body := strings.Join(blocks[(page-1)*5:min(page*5, len(blocks))], "\n\n")
 	if utf8.RuneCountInString(body) > 5000 {
-		if command == "" {
-			return "内容较多，请指定活动。"
-		}
-		if page > 1 {
-			command += fmt.Sprintf(" %d", page)
-		}
-		return "内容较多，请发送「" + command + "」查看。"
-	}
-	if pages > 1 {
+		body = "内容较多，请指定活动。"
+	} else if pages > 1 {
 		body += fmt.Sprintf("\n\n第 %d/%d 页", page, pages)
 		if page < pages {
-			if command != "" {
-				body += fmt.Sprintf("\n下一页：%s %d", command, page+1)
-			} else {
-				body += fmt.Sprintf("\n可继续查询第 %d 页", page+1)
-			}
+			body += fmt.Sprintf("\n可继续查询第 %d 页", page+1)
 		}
 	}
-	return body
+	return siteQueryOutcome(body, "succeeded", "")
 }
 
 func (s *Service) querySiteActivityRules(ctx context.Context, c Config, j Job, q siteQuery) SiteQueryResult {
@@ -240,7 +231,7 @@ func (s *Service) querySiteActivityRules(ctx context.Context, c Config, j Job, q
 		return siteQueryOutcome("活动规则查询失败，请稍后重试。", "failed", "config_read_failed")
 	}
 	body := strings.Join(sections, "\n\n") + "\n\n以上仅为当前活动规则；未查询个人资格或进度，未执行签到、抽奖或发奖。"
-	return siteQueryPageResult(paginateCommand(body), q.Page, "")
+	return siteActivityRulesPage(paginateCommand(body), q.Page)
 }
 
 func siteRuleMoney(amount float64) string {

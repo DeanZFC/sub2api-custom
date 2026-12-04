@@ -7,7 +7,7 @@ import en from '@/i18n/locales/en'
 import QQBotRecordsView from '../QQBotRecordsView.vue'
 import type { QQActivityRecord } from '@/api/qqbot'
 
-const api = vi.hoisted(() => ({ activityRecords: vi.fn() }))
+const api = vi.hoisted(() => ({ activityRecords: vi.fn(), groupInfo: vi.fn() }))
 vi.mock('@/api/qqbot', () => ({ qqbotAPI: api }))
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<main><slot /></main>' } }))
 const participant = { member_id: 'invitee-openid', user_id: 0, email: '', nickname: '', bound: false, user_status: '', user_deleted: false }
@@ -36,6 +36,24 @@ describe('QQ activity records', () => {
     api.activityRecords.mockResolvedValue(page())
   })
   afterEach(() => vi.restoreAllMocks())
+
+  it('labels known and unnamed identities on both record layouts using the page bot scope', async () => {
+    api.activityRecords.mockResolvedValue({
+      ...page([invitation, { ...invitation, id: 'other', group_id: 'other-group' }]),
+      group_context: { app_id: 'app', sandbox: false, labels: { 'group-openid': '已备注的群' } }
+    })
+    api.groupInfo.mockResolvedValue({ app_id: 'app', sandbox: false, group_id: 'other-group', name: 'QQ 群名称', status: 'available' })
+    const { wrapper: w } = await setup('zh', '?tab=invite')
+    expect(api.groupInfo).toHaveBeenCalledTimes(1)
+    for (const selector of ['article', 'tbody tr']) {
+      const rows = w.findAll(selector)
+      expect(rows[0]!.text()).toContain('已备注的群')
+      expect(rows[0]!.text()).toContain('暂无昵称')
+      expect(rows[1]!.text()).toContain('QQ 群名称')
+      expect(rows[1]!.text()).toContain('other-group')
+    }
+    w.unmount()
+  })
 
   it.each(['zh', 'en'] as const)('%s shows QQ invitation relationships and current bindings', async locale => {
     api.activityRecords.mockResolvedValue(page([invitation]))

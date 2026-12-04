@@ -107,17 +107,18 @@ type ReportRecord struct {
 }
 
 type RewardReport struct {
-	StartDate string         `json:"start_date"`
-	EndDate   string         `json:"end_date"`
-	Timezone  string         `json:"timezone"`
-	Summary   ReportMetrics  `json:"summary"`
-	Daily     []ReportDay    `json:"daily"`
-	ByKind    []ReportKind   `json:"by_kind"`
-	TopUsers  []ReportUser   `json:"top_users"`
-	Items     []ReportRecord `json:"items"`
-	Total     int64          `json:"total"`
-	Page      int            `json:"page"`
-	PageSize  int            `json:"page_size"`
+	GroupContext GroupDisplayContext `json:"group_context"`
+	StartDate    string              `json:"start_date"`
+	EndDate      string              `json:"end_date"`
+	Timezone     string              `json:"timezone"`
+	Summary      ReportMetrics       `json:"summary"`
+	Daily        []ReportDay         `json:"daily"`
+	ByKind       []ReportKind        `json:"by_kind"`
+	TopUsers     []ReportUser        `json:"top_users"`
+	Items        []ReportRecord      `json:"items"`
+	Total        int64               `json:"total"`
+	Page         int                 `json:"page"`
+	PageSize     int                 `json:"page_size"`
 }
 
 const reportMetricSelect = `COUNT(*) AS reward_count,COUNT(DISTINCT user_id) AS user_count,
@@ -130,7 +131,7 @@ const reportMetricSelect = `COUNT(*) AS reward_count,COUNT(DISTINCT user_id) AS 
 // Balance awards have one authoritative ledger. Non-balance fulfillment rows
 // and lottery snapshots add independent components, never another balance sum.
 // Historical chance grants without an application ID are excluded from app reports.
-const rewardReportSQL = `WITH draw_records AS (
+var rewardReportSQL = `WITH draw_records AS (
  SELECT d.id,d.user_id,d.member_id,d.group_id,d.prize_name,d.config_snapshot,r.created_at AS reward_at
  FROM qq_bot_rewards r JOIN qq_bot_lottery_draws d
  ON r.reward_key='lottery:'||d.id::text AND d.app_id=r.app_id AND d.user_id=r.user_id
@@ -159,12 +160,12 @@ const rewardReportSQL = `WITH draw_records AS (
  ('coupon',COALESCE((d.config_snapshot->>'coupon_quantity')::bigint,0))) v(reward_type,quantity)
  WHERE v.quantity>0
 ), report AS MATERIALIZED (
- SELECT r.*,u.email,COALESCE(b.nickname,'') AS nickname,(r.created_at AT TIME ZONE 'Asia/Shanghai')::date::text AS date
+ SELECT r.*,u.email,COALESCE(NULLIF(b.nickname,''),NULLIF(u.username,''),` + recentMemberNicknameSQL("$1", "r.group_id", "r.member_id") + `,'') AS nickname,(r.created_at AT TIME ZONE 'Asia/Shanghai')::date::text AS date
  FROM raw_rewards r JOIN users u ON u.id=r.user_id
  LEFT JOIN qq_bot_bindings b ON b.app_id=$1 AND b.user_id=r.user_id AND b.member_id=r.member_id
  WHERE ($4='' OR r.group_id=$4) AND ($5='' OR r.kind=$5) AND ($6='' OR r.reward_type=$6)
  AND ($7='' OR r.user_id::text=$7 OR strpos(lower(u.email),lower($7))>0
- OR strpos(lower(r.member_id),lower($7))>0 OR strpos(lower(COALESCE(b.nickname,'')),lower($7))>0)
+ OR strpos(lower(r.member_id),lower($7))>0 OR strpos(lower(COALESCE(NULLIF(b.nickname,''),u.username,'')),lower($7))>0)
 )
 SELECT
  (SELECT row_to_json(m) FROM (SELECT ` + reportMetricSelect + ` FROM report) m),
@@ -192,6 +193,7 @@ func (s *Service) RewardReport(ctx context.Context, filter ReportFilter) (Reward
 	if err != nil {
 		return out, err
 	}
+	out.GroupContext = cfg.groupDisplayContext()
 	var raw [5][]byte
 	err = tx.QueryRowContext(ctx, rewardReportSQL, cfg.AppID, start, end.AddDate(0, 0, 1), f.GroupID, f.Kind, f.RewardType, f.Search, f.PageSize, (f.Page-1)*f.PageSize).Scan(&raw[0], &raw[1], &raw[2], &raw[3], &raw[4])
 	if err != nil {

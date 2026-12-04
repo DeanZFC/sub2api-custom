@@ -7,10 +7,11 @@ import (
 )
 
 type ModerationPage struct {
-	Items    []ModerationRecord `json:"items"`
-	Total    int                `json:"total"`
-	Page     int                `json:"page"`
-	PageSize int                `json:"page_size"`
+	GroupContext GroupDisplayContext `json:"group_context"`
+	Items        []ModerationRecord  `json:"items"`
+	Total        int                 `json:"total"`
+	Page         int                 `json:"page"`
+	PageSize     int                 `json:"page_size"`
 }
 
 // Filter incidents before pagination; operation status matches any operation of an incident.
@@ -32,6 +33,7 @@ func (s *Service) ListModerationRecords(ctx context.Context, f JobFilter) (Moder
 	if err != nil {
 		return out, err
 	}
+	out.GroupContext = c.groupDisplayContext()
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return out, err
@@ -48,7 +50,7 @@ func (s *Service) ListModerationRecords(ctx context.Context, f JobFilter) (Moder
 	rows, err := tx.QueryContext(ctx, `SELECT i.id,i.group_id,i.member_id,i.reason,i.mute_seconds,i.created_at,
  COALESCE(MAX(o.status) FILTER(WHERE o.kind='mute'),''),COUNT(o.id) FILTER(WHERE o.kind='recall'),
  COUNT(o.id) FILTER(WHERE o.kind='recall' AND o.status='succeeded'),COUNT(o.id) FILTER(WHERE o.status IN ('queued','started')),
- COALESCE(string_agg(DISTINCT NULLIF(o.error,''),'; '),'')
+ COALESCE(string_agg(DISTINCT NULLIF(o.error,''),'; '),''),`+recordMemberNameSQL+`
  FROM (SELECT i.*`+filter+` ORDER BY created_at DESC,id DESC LIMIT $8 OFFSET $9) i
  LEFT JOIN qq_bot_moderation_operations o ON o.incident_id=i.id
  GROUP BY i.id,i.group_id,i.member_id,i.reason,i.mute_seconds,i.created_at ORDER BY i.created_at DESC,i.id DESC`, append(args, f.PageSize, (f.Page-1)*f.PageSize)...)
@@ -58,9 +60,10 @@ func (s *Service) ListModerationRecords(ctx context.Context, f JobFilter) (Moder
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var r ModerationRecord
-		if err = rows.Scan(&r.ID, &r.GroupID, &r.MemberID, &r.Reason, &r.MuteSeconds, &r.CreatedAt, &r.MuteStatus, &r.RecallTotal, &r.RecallSucceeded, &r.Pending, &r.Error); err != nil {
+		if err = rows.Scan(&r.ID, &r.GroupID, &r.MemberID, &r.Reason, &r.MuteSeconds, &r.CreatedAt, &r.MuteStatus, &r.RecallTotal, &r.RecallSucceeded, &r.Pending, &r.Error, &r.MemberName); err != nil {
 			return out, err
 		}
+		r.MemberName = c.memberDisplayName(r.GroupID, r.MemberID, r.MemberName)
 		out.Items = append(out.Items, r)
 	}
 	if err = rows.Err(); err != nil {

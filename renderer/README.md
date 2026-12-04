@@ -56,3 +56,9 @@ docker compose -f deploy/docker-compose.local.yml -f deploy/docker-compose.custo
 ```
 
 该检查只渲染本地动画，不调用付费模型。
+
+## QQ 渠道状态卡片
+
+`POST /render` 可传 `{"html":"...","profile":"channel-status"}`。该模式沿用同一隔离环境和单并发槽，禁用 JavaScript，生成一张宽 1440 像素、高度随全部渠道卡片增长的 PNG；最小高度 1080、最大高度 16384，图片仍限制为 2 MiB。超过限制返回固定错误码，QQ 端改发带运营商筛选的文字结果。省略 `profile` 时仍按原有 960×720、四帧协议渲染质量评审作品。
+
+使用记录图片复用上述静态卡片协议，个人数据仅在内存中的 HTML/PNG 请求内流转；后端按当前 QQ 绑定校验后私发，不经群文件端点、不存为公开资源。渲染日志仍仅输出固定诊断码。

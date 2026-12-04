@@ -23,6 +23,7 @@ func TestSiteQueryRejectsInvalidArgumentsBeforeReading(t *testing.T) {
 		{Kind: "balance"}, {Kind: "transfer"}, {Kind: "model_price"},
 		{Kind: "model_price", Model: "gpt-5\n/转账"},
 		{Kind: "model_price", Model: strings.Repeat("x", 201)},
+		{Kind: "model_price", Model: "gpt-5", Page: 2}, {Kind: "channel_status", Page: 2},
 		{Kind: "channel_status", Page: -1}, {Kind: "channel_status", Page: 10001},
 		{Kind: "activity_rules", Activity: "settle"},
 		{Kind: "model_price", Model: "gpt-5", Activity: "all"},
@@ -38,7 +39,7 @@ func TestSiteQueryRejectsInvalidArgumentsBeforeReading(t *testing.T) {
 	}
 }
 
-func TestSiteQueryModelPriceUsesBoundIdentityAndCompletePages(t *testing.T) {
+func TestSiteQueryModelPriceUsesBoundIdentityAndAllTiers(t *testing.T) {
 	for _, bound := range []bool{false, true} {
 		t.Run(map[bool]string{true: "bound", false: "public"}[bound], func(t *testing.T) {
 			db, mock, err := sqlmock.New()
@@ -62,14 +63,55 @@ func TestSiteQueryModelPriceUsesBoundIdentityAndCompletePages(t *testing.T) {
 			}))
 			c := DefaultConfig()
 			c.AppID = "trusted-app"
-			text, err := s.querySiteInfo(context.Background(), c, Job{MemberID: "trusted-member"}, siteQuery{Kind: "model_price", Model: "gpt-5", Page: 2})
+			text, err := s.querySiteInfo(context.Background(), c, Job{MemberID: "trusted-member"}, siteQuery{Kind: "model_price", Model: "gpt-5"})
 			require.NoError(t, err)
 			require.Contains(t, text, "group6: complete tier 1\ncomplete tier 2")
-			require.NotContains(t, text, "group5")
-			require.Contains(t, text, "第 2/2 页")
+			require.Contains(t, text, "group1\n\ngroup2\n\ngroup3\n\ngroup4\n\ngroup5")
+			require.NotContains(t, text, "页")
 			require.Contains(t, text, "查询时间：")
 			require.Contains(t, text, "北京时间")
 			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
+
+func TestModelPriceCommandRepliesWithImageOrTextFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		renderErr error
+		msgType   int
+	}{
+		{"image", nil, 7},
+		{"renderer offline", errors.New("renderer offline"), 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, replies := channelStatusSender(t, 0)
+			mock := helpTestDatabase(t, s)
+			c := DefaultConfig()
+			c.AppID = "app"
+			j := Job{EventType: groupMessageCreate, GroupID: "group", MemberID: "member", MessageID: "query", CreatedAt: time.Now()}
+			mock.ExpectQuery("SELECT b.user_id FROM qq_bot_bindings").WithArgs(c.AppID, j.MemberID).
+				WillReturnRows(sqlmock.NewRows([]string{"user_id"}))
+			blocks := []string{"**公开报价**\n标准组 USD 1.00", "**公开报价**\n订阅组 USD 0.50"}
+			s.SetModelPriceProvider(siteModelPriceFunc(func(_ context.Context, model string, uid int64, _ time.Time) ([]string, error) {
+				require.Equal(t, "gpt-5", model)
+				require.Zero(t, uid)
+				return blocks, nil
+			}))
+			s.SetUsageRecordsRenderer(usageRecordsRendererFunc(func(_ context.Context, html string) ([]byte, error) {
+				require.Contains(t, html, "标准组 USD 1.00")
+				require.Contains(t, html, "订阅组 USD 0.50")
+				return []byte("image"), tc.renderErr
+			}))
+			mock.ExpectExec("INSERT INTO qq_bot_message_references").WillReturnResult(sqlmock.NewResult(0, 1))
+			require.NoError(t, s.message(context.Background(), c, &j, Event{Content: "价格 gpt-5"}))
+			require.Len(t, *replies, 1)
+			reply := (*replies)[0]
+			require.Equal(t, tc.msgType, reply.MsgType)
+			require.Equal(t, 1, reply.Sequence)
+			if tc.renderErr != nil {
+				require.Contains(t, reply.Content, strings.Join(blocks, "\n\n"))
+			}
 		})
 	}
 }
@@ -142,8 +184,8 @@ func TestSiteQueryRulesKeepRewardPrecisionAndDoNotPromiseExecution(t *testing.T)
 	require.NotContains(t, text, "已到账")
 }
 
-func TestSiteQueryPageBoundsAndWholeBlocks(t *testing.T) {
-	require.Contains(t, siteQueryPage([]string{"one"}, 2, "渠道状态"), "共 1 页")
-	require.Contains(t, siteQueryPage([]string{strings.Repeat("长", 10001)}, 1, "价格 model"), "价格 model")
-	require.NotContains(t, siteQueryPage([]string{"1", "2", "3", "4", "5", "6"}, 1, ""), "指令：")
+func TestSiteActivityRulesPagination(t *testing.T) {
+	require.Contains(t, siteActivityRulesPage([]string{"one"}, 2).Text, "共 1 页")
+	require.Contains(t, siteActivityRulesPage([]string{strings.Repeat("长", 10001)}, 1).Text, "请指定活动")
+	require.Contains(t, siteActivityRulesPage([]string{"1", "2", "3", "4", "5", "6"}, 1).Text, "可继续查询第 2 页")
 }

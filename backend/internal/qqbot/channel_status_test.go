@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +18,12 @@ type channelStatusProviderFunc func(context.Context) (*ChannelStatusReport, erro
 
 func (f channelStatusProviderFunc) ChannelStatus(ctx context.Context) (*ChannelStatusReport, error) {
 	return f(ctx)
+}
+
+type channelStatusCommandProvider struct{ channelStatusProviderFunc }
+
+func (p channelStatusCommandProvider) ChannelStatusFiltered(ctx context.Context, platform string, cards bool) (*ChannelStatusReport, error) {
+	return p.ChannelStatus(ctx)
 }
 
 func channelStatusFixture() *ChannelStatusReport {
@@ -117,6 +122,7 @@ func TestChannelStatusSplitsWithoutLosingOrBreakingGroups(t *testing.T) {
 type channelStatusReply struct {
 	Content  string `json:"content"`
 	Sequence int    `json:"msg_seq"`
+	MsgType  int    `json:"msg_type"`
 }
 
 func channelStatusSender(t *testing.T, failAt int) (*Service, *[]channelStatusReply) {
@@ -126,9 +132,11 @@ func channelStatusSender(t *testing.T, failAt int) (*Service, *[]channelStatusRe
 		switch r.URL.Path {
 		case "/token":
 			_, _ = w.Write([]byte(`{"access_token":"test-only","expires_in":7200}`))
+		case "/v2/groups/group/files":
+			_, _ = w.Write([]byte(`{"file_info":"uploaded"}`))
 		case "/v2/groups/group/messages":
 			message := readQQTestReply(t, r)
-			body := channelStatusReply{Content: message.text(), Sequence: message.Sequence}
+			body := channelStatusReply{Content: message.text(), Sequence: message.Sequence, MsgType: message.MsgType}
 			replies = append(replies, body)
 			if failAt > 0 && body.Sequence == failAt {
 				w.WriteHeader(500)
@@ -148,18 +156,47 @@ func channelStatusSender(t *testing.T, failAt int) (*Service, *[]channelStatusRe
 	return s, &replies
 }
 
+func TestQueryReplyDeliversOverflowInLastAvailableSlot(t *testing.T) {
+	s, replies := channelStatusSender(t, 0)
+	var blocks []string
+	for i := range 7 {
+		blocks = append(blocks, fmt.Sprintf("**档位%d** %s", i, strings.Repeat("价", 800)))
+	}
+	blocks[6] += replyPlainLabel(" <tag>*")
+	renders := 0
+	s.SetUsageRecordsRenderer(usageRecordsRendererFunc(func(_ context.Context, html string) ([]byte, error) {
+		renders++
+		require.NotContains(t, html, "档位2")
+		for i := 3; i < 7; i++ {
+			require.Contains(t, html, fmt.Sprintf("<article>档位%d ", i))
+		}
+		require.Contains(t, html, "&lt;tag&gt;*")
+		return []byte("image"), nil
+	}))
+	j := Job{GroupID: "group", MessageID: "query", CreatedAt: time.Now()}
+	require.NoError(t, s.sendQueryBlocks(context.Background(), DefaultConfig(), j, blocks, 2, priceOverflowHint, true))
+	require.Len(t, *replies, 4)
+	for i, reply := range (*replies)[:3] {
+		require.Equal(t, i+2, reply.Sequence)
+		require.Equal(t, blocks[i], reply.Content)
+	}
+	require.Equal(t, 1, renders)
+	require.Equal(t, 7, (*replies)[3].MsgType)
+	require.Equal(t, 5, (*replies)[3].Sequence)
+}
+
 func TestChannelStatusCommandMentionModesAndHelp(t *testing.T) {
 	s, replies := channelStatusSender(t, 0)
 	calls := 0
-	s.SetChannelStatusProvider(channelStatusProviderFunc(func(ctx context.Context) (*ChannelStatusReport, error) {
+	s.SetChannelStatusProvider(channelStatusCommandProvider{func(ctx context.Context) (*ChannelStatusReport, error) {
 		calls++
 		deadline, ok := ctx.Deadline()
 		require.True(t, ok)
 		require.LessOrEqual(t, time.Until(deadline), 15*time.Second)
 		return channelStatusFixture(), nil
-	}))
+	}})
 	for _, eventType := range []string{groupMessageCreate, groupAtMessageCreate} {
-		e := Event{Content: "/渠道状态"}
+		e := Event{Content: "/渠道状态 OpenAI"}
 		require.True(t, shouldQueueGroupMessage(eventType, e))
 		j := Job{EventType: eventType, GroupID: "group", MemberID: "member", MessageID: eventType, CreatedAt: time.Now()}
 		require.NoError(t, s.message(context.Background(), DefaultConfig(), &j, e))
@@ -179,17 +216,22 @@ func TestChannelStatusCommandFailures(t *testing.T) {
 		name, arg, want string
 		provider        ChannelStatusProvider
 	}{
-		{name: "not wired", want: "渠道状态暂时不可用"},
+		{name: "not wired", arg: "OpenAI", want: "渠道状态暂时不可用"},
+		{name: "missing provider", want: "用法：渠道状态"},
+		{name: "unfiltered provider", arg: "OpenAI", provider: channelStatusProviderFunc(func(context.Context) (*ChannelStatusReport, error) {
+			t.Fatal("unexpected unfiltered query")
+			return nil, nil
+		}), want: "暂不支持按运营商"},
 		{name: "invalid page", arg: "0", want: "用法：渠道状态"},
 		{name: "invalid argument", arg: "24h", want: "用法：渠道状态"},
 		{name: "overflow", arg: strings.Repeat("9", 30), want: "用法：渠道状态"},
-		{name: "disabled", provider: channelStatusProviderFunc(func(context.Context) (*ChannelStatusReport, error) { return nil, ErrChannelStatusDisabled }), want: "渠道监控未开启"},
-		{name: "v1", provider: channelStatusProviderFunc(func(context.Context) (*ChannelStatusReport, error) { return nil, ErrChannelStatusUnsupported }), want: "被动监控未开启"},
-		{name: "query failed", provider: channelStatusProviderFunc(func(context.Context) (*ChannelStatusReport, error) {
+		{name: "disabled", arg: "OpenAI", provider: channelStatusCommandProvider{func(context.Context) (*ChannelStatusReport, error) { return nil, ErrChannelStatusDisabled }}, want: "渠道监控未开启"},
+		{name: "v1", arg: "OpenAI", provider: channelStatusCommandProvider{func(context.Context) (*ChannelStatusReport, error) { return nil, ErrChannelStatusUnsupported }}, want: "被动监控未开启"},
+		{name: "query failed", arg: "OpenAI", provider: channelStatusCommandProvider{func(context.Context) (*ChannelStatusReport, error) {
 			return nil, errors.New("internal database detail")
-		}), want: "渠道状态查询失败"},
-		{name: "nil report", provider: channelStatusProviderFunc(func(context.Context) (*ChannelStatusReport, error) { return nil, nil }), want: "渠道状态查询失败"},
-		{name: "page out of range", arg: "99", provider: channelStatusProviderFunc(func(context.Context) (*ChannelStatusReport, error) { return channelStatusFixture(), nil }), want: "共 1 页"},
+		}}, want: "渠道状态查询失败"},
+		{name: "nil report", arg: "OpenAI", provider: channelStatusCommandProvider{func(context.Context) (*ChannelStatusReport, error) { return nil, nil }}, want: "渠道状态查询失败"},
+		{name: "obsolete page argument", arg: "99", provider: channelStatusProviderFunc(func(context.Context) (*ChannelStatusReport, error) { return channelStatusFixture(), nil }), want: "用法：渠道状态"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s, replies := channelStatusSender(t, 0)
@@ -203,7 +245,7 @@ func TestChannelStatusCommandFailures(t *testing.T) {
 	}
 }
 
-func TestChannelStatusCommandPaginationAndDeliveryFailure(t *testing.T) {
+func TestChannelStatusTextHonorsQQReplyLimitAndDeliveryFailure(t *testing.T) {
 	report := channelStatusFixture()
 	report.Groups = nil
 	for i := 0; i < 100; i++ {
@@ -211,28 +253,21 @@ func TestChannelStatusCommandPaginationAndDeliveryFailure(t *testing.T) {
 	}
 	chunks := formatChannelStatus(report)
 	require.Greater(t, len(chunks), 5)
-	provider := channelStatusProviderFunc(func(context.Context) (*ChannelStatusReport, error) { return report, nil })
+	provider := channelStatusCommandProvider{func(context.Context) (*ChannelStatusReport, error) { return report, nil }}
 	s, replies := channelStatusSender(t, 0)
 	s.SetChannelStatusProvider(provider)
 	j := Job{EventType: groupMessageCreate, GroupID: "group", MemberID: strings.Repeat("m", 128), MessageID: "query", CreatedAt: time.Now()}
-	pages := (len(chunks) + 4) / 5
-	for page := 1; page <= pages; page++ {
-		before := len(*replies)
-		require.NoError(t, s.sendChannelStatus(context.Background(), DefaultConfig(), j, strconv.Itoa(page)))
-		batch := (*replies)[before:]
-		require.Len(t, batch, min(5, len(chunks)-(page-1)*5))
-		for i, reply := range batch {
-			require.Equal(t, i+1, reply.Sequence)
-			require.LessOrEqual(t, utf8.RuneCountInString(reply.Content), 1800)
-			require.Contains(t, reply.Content, chunks[(page-1)*5+i])
-		}
-		if page < pages {
-			require.Contains(t, batch[len(batch)-1].Content, fmt.Sprintf("渠道状态 %d", page+1))
-		}
+	require.NoError(t, s.sendChannelStatus(context.Background(), DefaultConfig(), j, "OpenAI"))
+	require.Len(t, *replies, 5)
+	for i, reply := range *replies {
+		require.Equal(t, i+1, reply.Sequence)
+		require.LessOrEqual(t, utf8.RuneCountInString(reply.Content), 1800)
+		require.Contains(t, reply.Content, chunks[i])
+		require.NotContains(t, reply.Content, "页")
 	}
-	require.Len(t, *replies, len(chunks))
+	require.Contains(t, (*replies)[4].Content, channelOverflowHint)
 	s, replies = channelStatusSender(t, 2)
 	s.SetChannelStatusProvider(provider)
-	require.Error(t, s.sendChannelStatus(context.Background(), DefaultConfig(), j, ""))
+	require.Error(t, s.sendChannelStatus(context.Background(), DefaultConfig(), j, "OpenAI"))
 	require.Len(t, *replies, 2)
 }

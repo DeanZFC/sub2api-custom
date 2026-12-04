@@ -148,7 +148,7 @@ func TestHelpListsAllCommandsInOneMessage(t *testing.T) {
 				name := "/" + strings.Repeat("长", 30) + fmt.Sprintf("%02d", i)
 				require.Contains(t, reply.text(), "**"+replyPlainLabel(strings.TrimPrefix(name, "/"))+"**　自定义回复")
 			}
-			for _, absent := range []string{"disabled", "福利", "兑换", "翻页", "下一页", "上一页", "更多服务", "第 1/", "举报垃圾信息"} {
+			for _, absent := range []string{"disabled", "福利", "兑换", "翻页", "下一页", "上一页", "更多服务", "第 1/", "举报垃圾信息", "我的优惠券"} {
 				require.NotContains(t, reply.text(), absent)
 			}
 			for _, section := range []string{"查询", "账户", "活动", "工具"} {
@@ -197,7 +197,7 @@ func TestHelpRejectsArgumentsAndPageCallbacks(t *testing.T) {
 		require.Nil(t, (*replies)[len(*replies)-1].Keyboard)
 		require.Equal(t, "用法：帮助 [指令名或全部]", (*replies)[len(*replies)-1].text())
 	}
-	for _, action := range []string{"", "checkin\n/抽奖", "bind", "redeem", "image", "transfer", "report_spam", "custom:/举报垃圾信息", "custom:/disabled", "custom:/签到", "page:0", "page:01", "page:1", "page:2", "page:4", "prices", "growth_claim", "/转账 1 someone@example.com"} {
+	for _, action := range []string{"", "checkin\n/抽奖", "bind", "redeem", "image", "transfer", "report_spam", "custom:/举报垃圾信息", "custom:/disabled", "custom:/签到", "page:0", "page:01", "page:1", "page:2", "page:4", "prices", "channels", "growth_claim", "/转账 1 someone@example.com"} {
 		_, ok := helpActionCommand(c, action)
 		require.False(t, ok, action)
 	}
@@ -269,7 +269,7 @@ func TestHelpDetailsUseCurrentCommandsWithoutExecutingActions(t *testing.T) {
 	c.CustomCommands = []CustomCommand{{Command: "/指南", Reply: "guide", Enabled: true}}
 	for _, test := range []struct{ input, want string }{
 		{"帮助 抽奖", "抽奖 5"}, {"帮助 /余额", "我的余额"},
-		{"帮助 价格", "价格 模型名"}, {"帮助 生图", "生图 --gif"},
+		{"帮助 价格", "价格 模型名"}, {"帮助 渠道状态", "渠道状态 OpenAI"}, {"帮助 生图", "生图 --gif"},
 		{"帮助 转账", "邮件确认"}, {"帮助 指南", "自定义回复"},
 		{"帮助 成长任务", "成长任务 [页码]"},
 	} {
@@ -279,6 +279,9 @@ func TestHelpDetailsUseCurrentCommandsWithoutExecutingActions(t *testing.T) {
 		require.NoError(t, s.message(context.Background(), c, &j, Event{Content: test.input}))
 		reply := (*replies)[len(*replies)-1]
 		require.Contains(t, reply.text(), test.want)
+		if test.input == "帮助 价格" || test.input == "帮助 渠道状态" {
+			require.NotContains(t, reply.text(), "页")
+		}
 		require.NotNil(t, reply.Keyboard)
 		for _, row := range reply.Keyboard.Content.Rows {
 			for _, button := range row.Buttons {
@@ -298,7 +301,7 @@ func TestHelpHidesDisabledActions(t *testing.T) {
 		require.NotContains(t, text, hidden)
 	}
 	require.NotContains(t, text, "已停用")
-	for _, retained := range []string{"我的余额", "我的奖励", "我的订单", "我的优惠券", "今日排行榜", "绑定", "教程", "报错"} {
+	for _, retained := range []string{"我的余额", "我的奖励", "我的订单", "今日排行榜", "绑定", "教程", "报错"} {
 		require.Contains(t, text, retained)
 	}
 	require.NotContains(t, text, "帮助 全部")

@@ -29,7 +29,8 @@ func TestQQBotBindingEmailInputAndLink(t *testing.T) {
 	}
 	e := Event{GroupID: "<img src=x>"}
 	e.Author.Username = "<script>alert(1)</script>"
-	body := bindingEmailBody(link, e)
+	body := bindingEmailBody(link, e, "<测试群>")
+	require.Contains(t, body, "&lt;测试群&gt;")
 	require.NotContains(t, body, "<script>")
 	require.NotContains(t, body, "<img")
 	require.Contains(t, body, "&lt;script&gt;")

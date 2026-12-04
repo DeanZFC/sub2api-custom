@@ -18,9 +18,18 @@
           </section>
           <section v-if="step === 1" class="card space-y-5 p-6">
             <h2 class="text-lg font-semibold">{{ t('qqbot.simple.groupsAI') }}</h2>
-            <QQGroupPicker v-model="form.allowed_groups" :groups="knownGroups" :policies="form.group_policies" :label="t('qqbot.allowedGroups')" />
+            <QQGroupPicker v-model="form.allowed_groups" :groups="knownGroups" :policies="form.group_policies" :names="groupNames" :label="t('qqbot.allowedGroups')" />
+            <p v-if="loadingNames" role="status" class="text-xs text-gray-500">{{ t('qqbot.workspace.groupNamesLoading') }}</p>
+            <p v-if="nameStatus" role="status" class="text-sm text-amber-700">{{ t(`qqbot.workspace.groupNamesStatus.${nameStatus}`) }}</p>
+            <details v-if="form.allowed_groups.length">
+              <summary class="cursor-pointer text-sm">{{ t('qqbot.workspace.groupLabel') }}</summary>
+              <label v-for="id in form.allowed_groups" :key="id" class="mt-2 block break-all text-sm">
+                {{ groupCaption(id, form.group_policies?.find(p => p.group_id === id)?.label, groupNames[id]) }}
+                <input class="input" maxlength="60" :value="form.group_policies?.find(p => p.group_id === id)?.label" @input="setGroupLabel(id, ($event.target as HTMLInputElement).value)" />
+              </label>
+            </details>
             <p class="text-sm text-gray-500">{{ t('qqbot.simple.discoverHelp') }}</p>
-            <button type="button" class="btn btn-secondary" @click="refreshGroups">{{ t('qqbot.simple.refreshGroups') }}</button>
+            <button type="button" class="btn btn-secondary" @click="refreshGroups().then(refreshNames)">{{ t('qqbot.simple.refreshGroups') }}</button>
             <details><summary class="cursor-pointer text-sm">{{ t('qqbot.simple.manualGroups') }}</summary><textarea v-model="manualGroups" class="input mt-3" rows="3" /></details>
             <label class="flex items-center gap-2"><input :checked="!form.chat_disabled" type="checkbox" @change="form.chat_disabled = !($event.target as HTMLInputElement).checked" />{{ t('qqbot.simple.chatCapability') }}</label>
             <QQBotSiteAISettings v-if="!form.chat_disabled" ref="siteAISettings" v-model="form" v-model:quota="quota" v-model:regenerate="regenerateSiteKey" />
@@ -34,7 +43,7 @@
             <p v-if="form.autonomous?.enabled" class="text-sm text-gray-500">{{ t('qqbot.autonomous.simpleHelp') }} <RouterLink to="/admin/qqbot/config?tab=autonomous" class="text-primary-600 underline">{{ t('qqbot.autonomous.workspaceTitle') }}</RouterLink></p>
             <label v-if="form.moderation" class="flex items-center gap-2"><input v-model="form.moderation.enabled" type="checkbox" />{{ t('qqbot.moderation.title') }}</label>
             <label v-if="form.moderation?.enabled" class="flex items-center gap-2 text-sm"><input v-model="form.moderation.inherit_groups" type="checkbox" />{{ t('qqbot.simple.inheritGroups') }}</label>
-            <QQGroupPicker v-if="form.moderation?.enabled && !form.moderation.inherit_groups" v-model="form.moderation.groups" :groups="form.allowed_groups" :label="t('qqbot.moderation.groups')" />
+            <QQGroupPicker v-if="form.moderation?.enabled && !form.moderation.inherit_groups" v-model="form.moderation.groups" :groups="form.allowed_groups" :policies="form.group_policies" :names="groupNames" :label="t('qqbot.moderation.groups')" />
             <p class="text-sm text-gray-500">{{ t('qqbot.simple.permissions') }}</p>
             <details><summary class="cursor-pointer text-sm">{{ t('qqbot.simple.usageLimits') }}</summary><div class="mt-3 grid gap-3 sm:grid-cols-2"><QQQuotaInput v-for="item in limits" :key="item.key" :label="t('qqbot.' + item.label)" :model-value="form[item.key]" :max="100000" @update:model-value="form[item.key] = $event ?? 0" /></div></details>
             <p class="rounded-lg bg-gray-50 p-3 text-sm dark:bg-dark-800">{{ t('qqbot.simple.activitiesLater') }} <RouterLink to="/admin/qqbot/activities?tab=templates" class="text-primary-600 underline">{{ t('qqbot.simple.templates') }}</RouterLink></p>
@@ -52,6 +61,7 @@
   </AppLayout>
 </template>
 <script setup lang="ts">
+import { useQQIdentityLabels } from '@/composables/useQQIdentityLabels'
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -61,9 +71,11 @@ import QQBotImageAISettings from '@/components/admin/qqbot/QQBotImageAISettings.
 import QQQuotaInput from '@/components/admin/qqbot/QQQuotaInput.vue'
 import QQBotDiagnostics from '@/components/admin/qqbot/QQBotDiagnostics.vue'
 import { enableAutonomousChat } from '@/components/admin/qqbot/autonomousDefaults'
+import { useQQGroupNames } from '@/composables/useQQGroupNames'
 import { useQQDraft } from '@/components/admin/qqbot/useQQDraft'
-import { cloneConfig, configSections, pickSection, type ConfigSection } from '@/components/admin/qqbot/configSections'
+import { cloneConfig, defaultGroupPolicy, configSections, pickSection, type ConfigSection } from '@/components/admin/qqbot/configSections'
 import { qqbotAPI, defaultAutonomousConfig, defaultModerationConfig, type QQBotConfig } from '@/api/qqbot'
+const { groupCaption } = useQQIdentityLabels()
 const { t } = useI18n()
 const form = ref<QQBotConfig>(), saved = ref<QQBotConfig>(), formElement = ref<HTMLFormElement>()
 const siteAISettings = ref<InstanceType<typeof QQBotSiteAISettings>>()
@@ -83,14 +95,27 @@ const { dirty, markSaved } = useQQDraft(() => form.value ? { config: form.value,
 const steps = ['credentials', 'groupsAI', 'capabilities', 'verify']
 const limits = [{ key: 'daily_chat_limit', label: 'dailyChat' }, { key: 'total_daily_chat_limit', label: 'totalChat' }, { key: 'daily_image_limit', label: 'dailyImage' }, { key: 'total_daily_image_limit', label: 'totalImage' }] as const
 const knownGroups = computed(() => [...new Set([...(form.value?.allowed_groups || []), ...discovered.value])])
+const { names: groupNames, status: nameStatus, loading: loadingNames, refresh: refreshNames } = useQQGroupNames(() => {
+  const c = saved.value
+  if (step.value === 0 || !c || form.value?.app_id !== c.app_id || form.value.sandbox !== c.sandbox) return null
+  return { appID: c.app_id, sandbox: c.sandbox, revision: c.section_versions?.connection || '', groups: [...new Set([...c.allowed_groups, ...discovered.value])] }
+})
+function setGroupLabel(id: string, label: string) {
+  if (!form.value) return
+  const policies = form.value.group_policies ??= []
+  const policy = policies.find(p => p.group_id === id)
+  if (policy) policy.label = label
+  else if (label.trim()) policies.push({ ...defaultGroupPolicy(id), label })
+}
 const manualGroups = computed({ get: () => form.value?.allowed_groups.join('\n') || '', set: value => { if (form.value) form.value.allowed_groups = [...new Set(value.split(/[\s,，]+/).filter(Boolean))] } })
 const webhookURL = computed(() => window.location.origin + '/api/v1/qqbot/webhook')
 let alive = true, request = 0
 function normalize(c: QQBotConfig): QQBotConfig { return { ...c, autonomous: { ...defaultAutonomousConfig(), ...c.autonomous }, moderation: { ...defaultModerationConfig(), ...c.moderation } } }
 async function reload() { if (dirty.value && !window.confirm(t('qqbot.workspace.leaveConfirm'))) return; busy.value = true; error.value = ''; const seq = ++request; try { const c = normalize(await qqbotAPI.config()); if (!alive || seq !== request) return; saved.value = cloneConfig(c); form.value = cloneConfig(c); markSaved(); if (!c.app_id) { form.value.ai_connection = 'site'; form.value.autonomous!.inherit_groups = true; form.value.moderation!.inherit_groups = true } ready.value = false; reviewed.value = false; step.value = 0; await refreshGroups() } catch (e) { if (alive) error.value = (e as Error).message } finally { if (alive) busy.value = false } }
-async function refreshGroups() { const identity = saved.value?.app_id; try { const r = await qqbotAPI.runtime(); if (alive && identity === saved.value?.app_id) discovered.value = r.groups.map(g => g.id) } catch (e) { if (alive) error.value = (e as Error).message } }
+async function refreshGroups() { const identity = saved.value; try { const r = await qqbotAPI.runtime(); if (alive && identity === saved.value) discovered.value = r.groups.map(g => g.id) } catch (e) { if (alive) error.value = (e as Error).message } }
 async function saveSections(sections: ConfigSection[]) {
   const pending = cloneConfig(form.value!)
+  if (sections.includes('groups') && pending.group_policies) pending.group_policies = pending.group_policies.filter(p => pending.allowed_groups.includes(p.group_id))
   const previous = cloneConfig(saved.value!)
   const unsaved = (Object.keys(configSections) as ConfigSection[]).filter(section => !sections.includes(section) && JSON.stringify(pickSection(pending, section)) !== JSON.stringify(pickSection(previous, section)))
   const result = normalize(await qqbotAPI.saveSetup({ config: pending, sections, versions: saved.value?.section_versions || {}, site_quota: quota.value, regenerate_site_key: regenerateSiteKey.value, image_site_quota: imageQuota.value, regenerate_image_site_key: regenerateImageSiteKey.value }))
@@ -98,6 +123,7 @@ async function saveSections(sections: ConfigSection[]) {
   warning.value = result.setup_warning || ''
   if (sections.includes('chat')) regenerateSiteKey.value = false
   if (sections.includes('images')) regenerateImageSiteKey.value = false
+  if (previous.app_id !== result.app_id || previous.sandbox !== result.sandbox) discovered.value = []
   saved.value = cloneConfig(result)
   form.value = cloneConfig(result)
   markSaved()

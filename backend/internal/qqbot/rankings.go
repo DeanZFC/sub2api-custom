@@ -88,41 +88,44 @@ func rankingTitle(kind string) string {
 	return "消费金额榜"
 }
 
-func (s *Service) todayRankings(ctx context.Context, now time.Time) (string, error) {
+type rankingBoard struct {
+	Title string
+	Rows  []rankingPublicRow
+}
+
+type rankingPublicRow struct {
+	Rank  int
+	Email string // Already masked before the row reaches any renderer.
+}
+
+func (s *Service) todayRankings(ctx context.Context, now time.Time) (activityReport, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return "", err
+		return activityReport{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	start := beijingDayStart(now)
 	entries, err := dailyRankingEntries(ctx, tx, start, now)
 	if err != nil {
-		return "", err
+		return activityReport{}, err
 	}
-	return formatTodayRankings(start.Format("2006-01-02"), entries), nil
+	return makeRankingsReport(start.Format("2006-01-02"), entries), nil
 }
 
-func formatTodayRankings(date string, entries []rankingEntry) string {
-	text := fmt.Sprintf("🏆 **今日排行榜**\n%s · 前 10 名（北京时间）", date)
+func makeRankingsReport(date string, entries []rankingEntry) activityReport {
+	report := activityReport{Title: "今日排行榜", Command: "今日排行榜", Subtitle: date + " · 前 10 名（北京时间）", Footer: "仅展示脱敏邮箱和名次；已开启的奖励次日 00:10（北京时间）自动发放。"}
 	for _, kind := range []string{"tokens", "amount"} {
-		text += "\n\n**" + rankingTitle(kind) + "**"
-		found := false
+		board := rankingBoard{Title: rankingTitle(kind)}
 		for _, entry := range entries {
-			if entry.Kind != kind {
-				continue
+			if entry.Kind == kind {
+				board.Rows = append(board.Rows, rankingPublicRow{Rank: entry.Rank, Email: maskRankingEmail(entry.Email)})
 			}
-			found = true
-			// Masking stars and email punctuation are literal text, never Markdown
-			// emphasis delimiters that can span neighboring leaderboard rows.
-			text += fmt.Sprintf("\n%d. %s", entry.Rank, replyPlainLabel(maskRankingEmail(entry.Email)))
 		}
-		if !found {
-			text += "\n暂无上榜账号。"
-		}
+		report.Boards = append(report.Boards, board)
 	}
-	return text + "\n\n仅展示脱敏邮箱和名次；已开启的奖励次日 00:10（北京时间）自动发放。"
+	return report
 }
 
 func (s *Service) startRankingMonitor(ctx context.Context) {

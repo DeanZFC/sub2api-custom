@@ -13,25 +13,24 @@ func rankingClaimName(date, kind string, rank int) string {
 	return fmt.Sprintf("%s %s 第 %d 名", date, rankingTitle(kind), rank)
 }
 
-func rankingGrowthTasks(ctx context.Context, tx *sql.Tx, appID string, uid int64) (string, error) {
+func rankingGrowthTasks(ctx context.Context, tx *sql.Tx, appID string, uid int64) ([]activityRow, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT r.ranking_day::text,r.ranking_kind,r.rank,r.reward,r.claimed_at,COALESCE(a.status,'') FROM qq_bot_ranking_claims r LEFT JOIN qq_bot_reward_codes a ON a.source_key=r.source_key WHERE r.app_id=$1 AND r.user_id=$2 ORDER BY r.ranking_day DESC,r.id DESC LIMIT 10`, appID, uid)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	text := "**排行奖励（最近 10 项）**"
-	count := 0
+	var result []activityRow
 	for rows.Next() {
 		var date, kind, fulfillment string
 		var rank int
 		var raw []byte
 		var claimed sql.NullTime
 		if err = rows.Scan(&date, &kind, &rank, &raw, &claimed, &fulfillment); err != nil {
-			return "", err
+			return nil, err
 		}
 		var reward GrowthReward
 		if err = json.Unmarshal(raw, &reward); err != nil {
-			return "", err
+			return nil, err
 		}
 		status := "已自动发放"
 		if !claimed.Valid {
@@ -42,16 +41,12 @@ func rankingGrowthTasks(ctx context.Context, tx *sql.Tx, appID string, uid int64
 				status = "待管理员发放"
 			}
 		}
-		text += fmt.Sprintf("\n\n**%s**\n%s · %s", rankingClaimName(date, kind, rank), reward.description(), status)
-		count++
+		result = append(result, activityRow{Section: "排行奖励（最近 10 项）", Name: rankingClaimName(date, kind, rank), Detail: status, Value: reward.description(), Percent: -1, Done: status == "已发放" || status == "已自动发放"})
 	}
 	if err = rows.Err(); err != nil {
-		return "", err
+		return nil, err
 	}
-	if count == 0 {
-		return "排行奖励：暂无记录", nil
-	}
-	return text, nil
+	return result, nil
 }
 
 func rankingRewardJob(ctx context.Context, tx *sql.Tx, appID string, uid int64) (Job, error) {

@@ -13,28 +13,32 @@ func TestCommandPagesShowDirectCommandsAndPrefillButtons(t *testing.T) {
 	s, replies := helpTestSender(t)
 	c := DefaultConfig()
 	j := Job{GroupID: "group", MessageID: "pages", CreatedAt: time.Now()}
-	body := strings.Repeat("规则", 400) + "\n\n" + strings.Repeat("规则", 400)
-	require.NoError(t, s.sendCommandPage(context.Background(), c, j, "成长任务", body, ""))
+	row := activityRow{Section: "任务", Name: strings.Repeat("规则", 400), Percent: -1}
+	report := activityReport{Command: "成长任务", Title: "成长任务", Rows: []activityRow{row, row}}
+	require.NoError(t, s.sendActivityPage(context.Background(), c, j, report, ""))
 	reply := (*replies)[0]
 	require.Contains(t, reply.text(), "翻页：成长任务 页码")
 	require.NotContains(t, reply.text(), "/成长任务")
 	require.NotNil(t, reply.Keyboard)
 	require.Equal(t, "成长任务 2", reply.Keyboard.Content.Rows[0].Buttons[0].Action.Data)
 
-	require.NoError(t, s.sendCommandPage(context.Background(), c, j, "成长任务", body, "bad"))
+	require.NoError(t, s.sendActivityPage(context.Background(), c, j, report, "bad"))
 	require.Equal(t, "用法：成长任务 [页码]", (*replies)[1].text())
-	require.NoError(t, s.sendCommandPage(context.Background(), c, j, "成长任务", body, "3"))
+	require.NoError(t, s.sendActivityPage(context.Background(), c, j, report, "3"))
 	require.Equal(t, "共 2 页，请发送 成长任务 页码。", (*replies)[2].text())
 }
 
 func TestRetiredCommandsNeverExecuteOrCallModels(t *testing.T) {
 	s, replies := helpTestSender(t) // No database or model endpoint.
 	c := DefaultConfig()
-	for _, name := range []string{"help", "我的", "福利", "领取任务", "画图", "奖励兑换", "举报垃圾信息"} {
+	for _, name := range []string{"help", "我的", "福利", "领取任务", "画图", "奖励兑换", "举报垃圾信息", "我的优惠券"} {
 		t.Run(name, func(t *testing.T) {
 			require.False(t, isBuiltinCommand(name))
 			require.Error(t, validateCustomCommands([]CustomCommand{{Command: "/" + name, Reply: "must not run", Enabled: true}}))
 			c.CustomCommands = []CustomCommand{{Command: "/" + name, Reply: "must not run", Enabled: true}}
+			for _, content := range []string{name, name + " 2"} {
+				require.False(t, unmentionedGroupCommand(Event{Content: content}, c.CustomCommands...))
+			}
 			for _, eventType := range []string{groupMessageCreate, groupAtMessageCreate} {
 				j := Job{EventType: eventType, GroupID: "group", MessageID: name, CreatedAt: time.Now()}
 				before := len(*replies)

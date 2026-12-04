@@ -16,10 +16,11 @@ type AdminBinding struct {
 }
 
 type AdminBindingsPage struct {
-	Items    []AdminBinding `json:"items"`
-	Total    int            `json:"total"`
-	Page     int            `json:"page"`
-	PageSize int            `json:"page_size"`
+	GroupContext GroupDisplayContext `json:"group_context"`
+	Items        []AdminBinding      `json:"items"`
+	Total        int                 `json:"total"`
+	Page         int                 `json:"page"`
+	PageSize     int                 `json:"page_size"`
 }
 
 func (s *Service) ListBindings(ctx context.Context, search string, page, pageSize int) (AdminBindingsPage, error) {
@@ -34,11 +35,12 @@ func (s *Service) ListBindings(ctx context.Context, search string, page, pageSiz
 	if err != nil {
 		return out, err
 	}
+	out.GroupContext = c.groupDisplayContext()
 	search = strings.TrimSpace(search)
 	// Literal substring matching keeps wildcard characters in email addresses literal.
 	const filter = ` FROM qq_bot_bindings b JOIN users u ON u.id=b.user_id WHERE b.app_id=$1
 AND ($2='' OR strpos(lower(u.email),lower($2))>0 OR strpos(lower(b.nickname),lower($2))>0
-OR strpos(lower(b.member_id),lower($2))>0 OR strpos(lower(b.group_id),lower($2))>0 OR b.user_id::text=$2)`
+OR strpos(lower(u.username),lower($2))>0 OR strpos(lower(b.member_id),lower($2))>0 OR strpos(lower(b.group_id),lower($2))>0 OR b.user_id::text=$2)`
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return out, err
@@ -47,7 +49,7 @@ OR strpos(lower(b.member_id),lower($2))>0 OR strpos(lower(b.group_id),lower($2))
 	if err = tx.QueryRowContext(ctx, `SELECT COUNT(*)`+filter, c.AppID, search).Scan(&out.Total); err != nil {
 		return out, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT b.app_id,b.member_id,b.user_id,b.nickname,b.group_id,b.created_at,u.email,u.status,u.deleted_at IS NOT NULL`+filter+` ORDER BY b.created_at DESC,b.member_id LIMIT $3 OFFSET $4`, c.AppID, search, pageSize, (page-1)*pageSize)
+	rows, err := tx.QueryContext(ctx, `SELECT b.app_id,b.member_id,b.user_id,COALESCE(NULLIF(b.nickname,''),`+recentMemberNicknameSQL("b.app_id", "b.group_id", "b.member_id")+`,u.username,''),b.group_id,b.created_at,u.email,u.status,u.deleted_at IS NOT NULL`+filter+` ORDER BY b.created_at DESC,b.member_id LIMIT $3 OFFSET $4`, c.AppID, search, pageSize, (page-1)*pageSize)
 	if err != nil {
 		return out, err
 	}
@@ -57,6 +59,7 @@ OR strpos(lower(b.member_id),lower($2))>0 OR strpos(lower(b.group_id),lower($2))
 			_ = rows.Close()
 			return out, err
 		}
+		b.Nickname = c.memberDisplayName(b.GroupID, b.MemberID, b.Nickname)
 		out.Items = append(out.Items, b)
 	}
 	err = rows.Err()

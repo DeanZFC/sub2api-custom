@@ -244,3 +244,32 @@ func TestMemberDirectoryAppChangeRequiresExplicitWhitelistClear(t *testing.T) {
 		})
 	}
 }
+
+func TestQQRecordDisplayNamesRespectGroupAndHintLifetime(t *testing.T) {
+	db := testDB(t)
+	s := savedBot(t, db)
+	ctx := context.Background()
+	c, err := s.Config(ctx)
+	require.NoError(t, err)
+	c.GroupPolicies = []GroupPolicy{{GroupID: "group", Label: "手填群名"}}
+	_, err = s.SaveConfig(ctx, c)
+	require.NoError(t, err)
+	uid := user(t, db)
+	bind(t, db, uid, "bound")
+	_, err = db.Exec(`UPDATE users SET username='网站昵称' WHERE id=$1`, uid)
+	require.NoError(t, err)
+	now := time.Now()
+	seedDirectoryJob(t, db, c.AppID, "group", "known", "群内昵称", "", now)
+	seedDirectoryJob(t, db, c.AppID, "other-group", "known", "其他群名片", "", now.Add(time.Minute))
+	seedDirectoryJob(t, db, c.AppID, "group", "bound", "", "", now)
+	seedDirectoryJob(t, db, c.AppID, "group", "expired", "过期昵称", "", now.Add(-25*time.Hour))
+
+	page, err := s.ListJobs(ctx, JobFilter{GroupID: "group", Page: 1, PageSize: 20})
+	require.NoError(t, err)
+	require.Equal(t, "手填群名", page.GroupContext.Labels["group"])
+	names := map[string]string{}
+	for _, job := range page.Items {
+		names[job.MemberID] = job.MemberName
+	}
+	require.Equal(t, map[string]string{"known": "群内昵称", "bound": "网站昵称", "expired": ""}, names)
+}

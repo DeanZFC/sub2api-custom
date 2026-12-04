@@ -9,7 +9,7 @@ import QQBotDiagnostics from '@/components/admin/qqbot/QQBotDiagnostics.vue'
 import QQBotActivityTemplates from '@/components/admin/qqbot/QQBotActivityTemplates.vue'
 import { configSections, pickSection, cloneConfig, type ConfigSection } from '@/components/admin/qqbot/configSections'
 import type { QQBotConfig, QQSetupRequest } from '@/api/qqbot'
-const api = vi.hoisted(() => ({ config: vi.fn(), runtime: vi.fn(), saveSetup: vi.fn(), setupOptions: vi.fn(), setupChecks: vi.fn(), setupProbe: vi.fn(), activityTemplates: vi.fn(), applyActivityTemplate: vi.fn(), saveSection: vi.fn() }))
+const api = vi.hoisted(() => ({ config: vi.fn(), groupInfo: vi.fn(), runtime: vi.fn(), saveSetup: vi.fn(), setupOptions: vi.fn(), setupChecks: vi.fn(), setupProbe: vi.fn(), activityTemplates: vi.fn(), applyActivityTemplate: vi.fn(), saveSection: vi.fn() }))
 vi.mock('@/api/qqbot', async original => ({ ...await original<typeof import('@/api/qqbot')>(), qqbotAPI: api }))
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<main><slot /></main>' } }))
 let server: QQBotConfig
@@ -27,6 +27,7 @@ beforeEach(() => {
  vi.spyOn(window, 'confirm').mockReturnValue(true)
  server = { enabled: false, app_id: '', app_secret: '', app_secret_set: false, sandbox: false, allowed_groups: [], base_url: '', api_key: '', api_key_set: false, chat_model: '', chat_protocol: 'chat_completions', image_enabled: false, image_base_url: '', image_api_key: '', image_api_key_set: false, image_model: '', image_size: '1024x1024', system_prompt: '', max_output_tokens: 2048, history_messages: 12, daily_chat_limit: 30, daily_image_limit: 2, total_daily_chat_limit: 500, total_daily_image_limit: 20, cooldown_seconds: 5, checkin_reward: 0, invite_enabled: false, invite_reward: 0, invite_daily_limit: 10, custom_commands: [], section_versions: Object.fromEntries(Object.keys(configSections).map(key => [key, key + '-1'])) }
  api.config.mockImplementation(async () => cloneConfig(server))
+ api.groupInfo.mockImplementation(async (app_id, group_id) => ({ app_id, group_id, sandbox: false, name: '', status: 'unavailable' }))
  api.runtime.mockResolvedValue({ groups: [{ id: 'group' }] })
  api.setupOptions.mockResolvedValue({ groups: [{ id: 2, name: 'Test group', models: ['model'] }], image_groups: [{ id: 20, name: 'Image group', models: ['image-model'] }], current_quota: 0, current_used: 0, current_image_quota: 0, current_image_used: 0 })
  api.saveSetup.mockImplementation(async (req: QQSetupRequest) => { for (const section of req.sections as ConfigSection[]) Object.assign(server, pickSection(req.config, section)); if (server.app_secret) server.app_secret_set = true; server.app_secret = ''; if (server.ai_connection === 'site') { server.api_key_set = true; server.site_api_key_id = 101 } return cloneConfig(server) })
@@ -35,6 +36,33 @@ beforeEach(() => {
 })
 afterEach(() => { wrappers.splice(0).forEach(w => w.unmount()); vi.restoreAllMocks() })
 describe('QQ quick setup', () => {
+ it('resolves QQ names in the wizard and saves an operator remark without changing the selected OpenID', async () => {
+  Object.assign(server, { app_id: 'app', app_secret_set: true, chat_disabled: true, allowed_groups: ['group'] })
+  api.groupInfo.mockResolvedValue({ app_id: 'app', group_id: 'group', sandbox: false, name: '技术交流群', status: 'available' })
+  const { wrapper: w } = await setup()
+  await next(w)
+  const picker = w.get('section fieldset')
+  expect(picker.text()).toContain('技术交流群')
+  expect(picker.get('code').text()).toBe('group')
+  await w.get('input[maxlength="60"]').setValue('客户交流群')
+  expect(picker.text()).toContain('客户交流群')
+  await next(w)
+  await next(w)
+  expect(server.allowed_groups).toEqual(['group'])
+  expect(server.group_policies).toEqual([expect.objectContaining({ group_id: 'group', label: '客户交流群' })])
+ })
+
+ it('keeps an unnamed group identifiable when QQ denies access and allows a nickname to be entered', async () => {
+  Object.assign(server, { app_id: 'app', app_secret_set: true, chat_disabled: true, allowed_groups: ['group'] })
+  api.groupInfo.mockResolvedValue({ app_id: 'app', group_id: 'group', sandbox: false, name: '', status: 'permission_required' })
+  const { wrapper: w } = await setup()
+  await next(w)
+  expect(w.get('section fieldset').text()).toContain('暂无群名')
+  expect(w.text()).toContain('QQ 尚未授予')
+  await w.get('input[maxlength="60"]').setValue('运营群')
+  expect(w.get('section fieldset').text()).toContain('运营群')
+ })
+
  it('saves credentials first, configures AI, then requires checks and review before activation', async () => {
   const { wrapper: w } = await setup()
   await w.get('[data-testid="setup-app-id"]').setValue('app'); await w.get('[data-testid="setup-secret"]').setValue('secret'); await next(w)

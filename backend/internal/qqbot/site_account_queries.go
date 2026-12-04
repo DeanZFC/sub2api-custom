@@ -36,12 +36,21 @@ func (s *Service) querySiteAccount(ctx context.Context, c Config, j Job, q siteQ
 		}
 		text = fmt.Sprintf("💳 余额：USD %.2f", balance)
 	case "today_usage":
-		text, err = s.todayUsage(ctx, current, j, at)
+		var report *todayUsageReport
+		report, err = s.todayUsage(ctx, current, j, at)
+		if errors.Is(err, sql.ErrNoRows) {
+			return siteQueryOutcome(bindFirst, "unavailable", "binding_required")
+		}
+		if err == nil {
+			return SiteQueryResult{usageCard: report, Decision: SiteQueryDecision{Status: "succeeded"}}
+		}
 	case "lottery_chances":
 		if current.groupPolicy(j.GroupID).DisableActivities {
 			return siteQueryOutcome("当前群未开启活动。", "unavailable", "activities_disabled")
 		}
-		text, err = s.lotteryInfo(ctx, current, j, false)
+		var info activityReport
+		info, err = s.lotteryInfo(ctx, current, j, false)
+		text = info.text()
 	}
 	if err != nil {
 		return siteQueryOutcome("账户查询失败，请稍后重试。", "failed", "account_query_failed")

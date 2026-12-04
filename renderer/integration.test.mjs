@@ -53,3 +53,13 @@ test('real Chromium renders animation frames and blocks outbound content', async
   assert.ok(new Set(hashes).size > 1, 'animation must advance between sampled frames')
   for (const frame of frames) assert.ok(Buffer.from(frame.png_base64, 'base64').length > 1000)
 })
+
+test('channel cards keep all rows in one PNG without executing page scripts', async () => {
+  const html = '<!doctype html><html><head><style>body{margin:0;background:white}.cards{height:1800px;background:linear-gradient(#d0fae7,white)}</style></head><body><div class="cards">渠道状态 · OpenAI · 全部分组</div><script>document.querySelector(".cards").style.height="3000px"</script></body></html>'
+  const { frames } = await renderHTML(html, launch, 'channel-status')
+  assert.equal(frames.length, 1)
+  assert.equal(frames[0].at_ms, 0)
+  const png = Buffer.from(frames[0].png_base64, 'base64')
+  assert.equal(png.readUInt32BE(16), 1440)
+  assert.equal(png.readUInt32BE(20), 1800)
+})

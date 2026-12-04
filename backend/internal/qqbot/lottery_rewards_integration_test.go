@@ -98,8 +98,8 @@ func TestLotteryBatchCreditsBalanceAndChancesWithPureChanceGuarantee(t *testing.
 	require.Equal(t, balance, rewards)
 	rules, err := s.lotteryInfo(ctx, c, Job{MemberID: "member"}, true)
 	require.NoError(t, err)
-	require.Contains(t, rules, "USD 0.12 + 抽奖次数 2 次")
-	require.Contains(t, rules, "保底次数：抽奖次数 3 次")
+	require.Contains(t, rules.text(), "USD 0.12 + 抽奖次数 2 次")
+	require.Contains(t, rules.text(), "保底次数：抽奖次数 3 次")
 }
 
 func TestLotteryChancePrizeTransactionRollbackAndBudget(t *testing.T) {

@@ -323,6 +323,7 @@ func (s *Service) moderateIncoming(ctx context.Context, snapshot Config, e Event
 }
 
 type ModerationRecord struct {
+	MemberName      string    `json:"member_name,omitempty"`
 	ID              string    `json:"id"`
 	GroupID         string    `json:"group_id"`
 	MemberID        string    `json:"member_id"`
@@ -349,7 +350,7 @@ func (s *Service) moderationRecords(ctx context.Context, c Config) ([]Moderation
 	rows, err := s.db.QueryContext(ctx, `SELECT i.id,i.group_id,i.member_id,i.reason,i.mute_seconds,i.created_at,
  COALESCE(MAX(o.status) FILTER(WHERE o.kind='mute'),''),COUNT(*) FILTER(WHERE o.kind='recall'),
  COUNT(*) FILTER(WHERE o.kind='recall' AND o.status='succeeded'),COUNT(*) FILTER(WHERE o.status IN ('queued','started')),
- COALESCE(string_agg(DISTINCT NULLIF(o.error,''),'; '),'')
+ COALESCE(string_agg(DISTINCT NULLIF(o.error,''),'; '),''),`+recordMemberNameSQL+`
  FROM (SELECT * FROM qq_bot_moderation_incidents WHERE app_id=$1 AND sandbox=$2 ORDER BY created_at DESC LIMIT 50) i
  JOIN qq_bot_moderation_operations o ON o.incident_id=i.id GROUP BY i.id,i.group_id,i.member_id,i.reason,i.mute_seconds,i.created_at ORDER BY i.created_at DESC`, c.AppID, c.Sandbox)
 	if err != nil {
@@ -359,9 +360,10 @@ func (s *Service) moderationRecords(ctx context.Context, c Config) ([]Moderation
 	out := []ModerationRecord{}
 	for rows.Next() {
 		var r ModerationRecord
-		if err = rows.Scan(&r.ID, &r.GroupID, &r.MemberID, &r.Reason, &r.MuteSeconds, &r.CreatedAt, &r.MuteStatus, &r.RecallTotal, &r.RecallSucceeded, &r.Pending, &r.Error); err != nil {
+		if err = rows.Scan(&r.ID, &r.GroupID, &r.MemberID, &r.Reason, &r.MuteSeconds, &r.CreatedAt, &r.MuteStatus, &r.RecallTotal, &r.RecallSucceeded, &r.Pending, &r.Error, &r.MemberName); err != nil {
 			return nil, err
 		}
+		r.MemberName = c.memberDisplayName(r.GroupID, r.MemberID, r.MemberName)
 		out = append(out, r)
 	}
 	return out, rows.Err()

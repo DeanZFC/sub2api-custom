@@ -1,7 +1,9 @@
 <template>
   <section class="card space-y-4 p-5">
     <form class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" @submit.prevent="search">
-      <label class="text-sm">{{ t('qqbot.group') }}<input v-model.trim="filters.group_id" class="input" maxlength="128" data-testid="qq-job-group" /></label>
+      <label class="text-sm">{{ t('qqbot.group') }}<input v-model.trim="filters.group_id" class="input" maxlength="128" data-testid="qq-job-group" list="qq-job-group-options" />
+        <datalist id="qq-job-group-options"><option v-for="(name, id) in groupLabels" :key="id" :value="id">{{ name }}</option></datalist>
+        <span v-if="filters.group_id" class="text-xs text-gray-500">{{ groupName(filters.group_id, groupLabels[filters.group_id]) }}</span></label>
       <QQMemberPicker v-model="filters.member_id" :group-id="filters.group_id" :app-id="appId" :disabled="loading" @select="selectMember" />
       <label class="text-sm">{{ t('qqbot.workspace.jobKind') }}<select v-model="filters.kind" class="input" data-testid="qq-job-kind"><option value="">{{ t('qqbot.workspace.all') }}</option><option v-for="kind in kinds" :key="kind" :value="kind">{{ kindLabel(kind) }}</option></select></label>
       <label class="text-sm">{{ t('common.status') }}<select v-model="filters.status" class="input"><option value="">{{ t('qqbot.workspace.all') }}</option><option v-for="status in statuses" :key="status" :value="status">{{ status }}</option></select></label>
@@ -15,7 +17,7 @@
     <p class="text-xs text-gray-500">{{ t('qqbot.workspace.recordsHelp') }}</p>
     <article v-for="job in data.items" :key="job.id" class="space-y-2 rounded-lg border p-4 text-sm dark:border-dark-700">
       <p class="flex flex-wrap justify-between gap-2"><strong>{{ kindLabel(job.kind || 'event') }} · {{ job.status }}</strong><time>{{ new Date(job.created_at).toLocaleString() }}</time></p>
-      <p class="break-all text-xs text-gray-500">{{ job.group_id }} · {{ job.member_id }} · {{ job.id }}</p>
+      <p class="break-all text-xs text-gray-500">{{ groupCaption(job.group_id, groupLabels[job.group_id]) }}<span v-if="job.member_id"> · {{ memberName(job.member_id, job.member_name) }} · {{ job.member_id }}</span> · {{ job.id }}</p>
       <p v-if="job.trigger_reason || job.decision_reason">{{ job.trigger_reason }} → {{ job.decision_reason || job.status }}</p>
       <div v-if="job.image_decision?.tool" class="rounded bg-gray-50 p-3 text-xs dark:bg-dark-800">
         <p>{{ t('qqbot.workspace.imageDecision') }}: {{ job.image_decision.tool }} → {{ job.image_decision.review }} → {{ job.image_decision.execution }}</p>
@@ -42,11 +44,14 @@
   </section>
 </template>
 <script setup lang="ts">
+import { useQQRecordGroupNames } from '@/composables/useQQGroupNames'
+import { useQQIdentityLabels } from '@/composables/useQQIdentityLabels'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { qqbotAPI, type QQJobPage, type QQMemberOption, type QQSiteQueryKind } from '@/api/qqbot'
 import QQMemberPicker from './QQMemberPicker.vue'
 const props = defineProps<{ notifications?: boolean; appId?: string }>()
+const { memberName, groupName, groupCaption } = useQQIdentityLabels()
 const { t, te } = useI18n()
 const filters = reactive({ group_id: '', member_id: '', kind: props.notifications ? 'notifications' : '', status: '', query_kind: '', query_status: '', from: '', to: '' })
 watch(() => filters.group_id, () => { filters.member_id = '' }, { flush: 'sync' })
@@ -61,6 +66,7 @@ const queryStatuses = ['succeeded', 'not_found', 'unavailable', 'failed']
 function queryLabel(group: 'kinds' | 'statuses', value: string) { const key = `qqbot.siteQuery.${group}.${value}`; return te(key) ? t(key) : value }
 const loading = ref(false), error = ref('')
 const data = ref<QQJobPage>({ items: [], total: 0, page: 1, page_size: 20 })
+const groupLabels = useQQRecordGroupNames(() => data.value)
 const pages = computed(() => Math.max(1, Math.ceil(data.value.total / data.value.page_size)))
 let request = 0
 async function load(page: number) {

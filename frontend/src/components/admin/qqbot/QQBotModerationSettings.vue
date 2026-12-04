@@ -22,7 +22,7 @@
         <label class="flex items-center gap-2 text-sm"><input v-model="value.inherit_groups" type="checkbox" />{{ t('qqbot.simple.inheritGroups') }}</label>
         <label v-for="group in value.inherit_groups ? [] : allGroups" :key="group" class="flex items-start gap-2 break-all text-sm">
           <input v-model="value.groups" :value="group" type="checkbox" data-testid="moderation-group" class="mt-1" />
-          <span>{{ groupLabels?.[group] || group }}<span v-if="!groups.includes(group)" class="ml-2 text-red-600">{{ t('qqbot.moderation.removedGroup') }}</span></span>
+          <span>{{ groupCaption(group, groupLabels?.[group]) }}<span v-if="!groups.includes(group)" class="ml-2 text-red-600">{{ t('qqbot.moderation.removedGroup') }}</span></span>
         </label>
       </fieldset>
       <fieldset :disabled="!moderationEnabled" class="space-y-3" data-testid="moderation-shared-exemptions">
@@ -32,7 +32,7 @@
         </div>
         <p class="text-xs text-gray-500">{{ t('qqbot.moderation.exemptionsHelp') }}</p>
         <div v-for="(exemption, index) in value.exemptions" :key="index" class="grid items-end gap-3 rounded-lg border p-3 md:grid-cols-[1fr_1fr_auto] dark:border-dark-700" data-testid="moderation-exemption-entry">
-          <label class="min-w-0 space-y-1 text-sm">{{ t('qqbot.memberPicker.internalGroup') }}<select :value="exemption.group_id" required class="input" data-testid="moderation-exempt-group" @change="changeExemptionGroup(index, $event)"><option v-for="group in [...new Set([...effectiveGroups, exemption.group_id])]" :key="group" :value="group">{{ groupLabels?.[group] || group }}</option></select></label>
+          <label class="min-w-0 space-y-1 text-sm">{{ t('qqbot.memberPicker.internalGroup') }}<select :value="exemption.group_id" required class="input" data-testid="moderation-exempt-group" @change="changeExemptionGroup(index, $event)"><option v-for="group in [...new Set([...effectiveGroups, exemption.group_id])]" :key="group" :value="group">{{ groupCaption(group, groupLabels?.[group]) }}</option></select></label>
           <div class="min-w-0 space-y-3" data-testid="moderation-exempt-member">
             <QQMemberPicker :key="JSON.stringify([appId, exemption.group_id])" :model-value="exemption.member_id" :group-id="exemption.group_id" :app-id="appId" :selected-label="exemption.nickname" :disabled="disabled || !moderationEnabled" required @update:model-value="updateExemptionMember(index, $event)" @select="selectExemption(index, $event)" />
             <label class="block space-y-1 text-sm">{{ t('qqbot.memberPicker.nickname') }}<input v-model.trim="exemption.nickname" class="input" maxlength="100" data-testid="moderation-exempt-nickname" /></label>
@@ -46,8 +46,8 @@
       <p class="text-xs text-gray-500">{{ t('qqbot.moderation.recordsHelp') }}</p>
       <p v-if="!runtime?.moderation_records?.length" class="text-sm text-gray-500">{{ t('qqbot.moderation.empty') }}</p>
       <article v-for="record in runtime?.moderation_records ?? []" :key="record.id" class="space-y-1 rounded-lg border p-3 text-sm dark:border-dark-700" data-testid="moderation-record">
-        <p class="break-all">{{ t('qqbot.memberPicker.internalGroup') }}: {{ record.group_id }}</p>
-        <p class="break-all">{{ t('qqbot.memberPicker.member') }}: {{ record.member_id }}</p>
+        <p class="break-all">{{ t('qqbot.memberPicker.internalGroup') }}: {{ groupCaption(record.group_id, groupLabels?.[record.group_id]) }}</p>
+        <p class="break-all">{{ t('qqbot.memberPicker.member') }}: {{ memberName(record.member_id, record.member_name) }} · {{ record.member_id }}</p>
         <p>{{ new Date(record.created_at).toLocaleString() }} · {{ label('reasons', record.reason) }}</p>
         <p>{{ t('qqbot.moderation.muteResult', { minutes: record.mute_seconds / 60, status: label('statuses', record.mute_status) }) }}</p>
         <p>{{ t('qqbot.moderation.recallResult', { succeeded: record.recall_succeeded, total: record.recall_total, pending: record.pending }) }}</p>
@@ -58,12 +58,14 @@
 </template>
 
 <script setup lang="ts">
+import { useQQIdentityLabels } from '@/composables/useQQIdentityLabels'
 import { computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { QQModerationConfig, QQBotRuntime, QQMemberOption } from '@/api/qqbot'
 import QQMemberPicker from './QQMemberPicker.vue'
 const value = defineModel<QQModerationConfig>({ required: true })
 const props = defineProps<{ groups: string[]; groupLabels?: Record<string, string>; appId?: string; runtime: QQBotRuntime | null; disabled: boolean }>()
+const { memberName, groupCaption } = useQQIdentityLabels()
 const { t, te } = useI18n()
 const allGroups = computed(() => [...new Set([...props.groups, ...value.value.groups])])
 const effectiveGroups = computed(() => value.value.inherit_groups ? props.groups : value.value.groups)

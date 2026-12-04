@@ -19,8 +19,8 @@
           <button type="button" class="shrink-0 text-sm text-red-600" :disabled="loading || unbinding" @click="selected = binding; dialogError = ''">{{ t('qqbot.unbind') }}</button>
         </div>
         <dl class="space-y-2 text-xs">
-          <div><dt class="text-gray-500">{{ t('qqbot.emailMember') }} · {{ binding.nickname || 'QQ' }}</dt><dd class="mt-1 break-all font-mono">{{ binding.member_id }}</dd></div>
-          <div><dt class="text-gray-500">{{ t('qqbot.group') }}</dt><dd class="mt-1 break-all font-mono">{{ binding.group_id }}</dd></div>
+          <div><dt class="text-gray-500">{{ t('qqbot.emailMember') }} · {{ memberName(binding.member_id, binding.nickname, binding.email) }}</dt><dd class="mt-1 break-all font-mono">{{ binding.member_id }}</dd></div>
+          <div><dt class="text-gray-500">{{ t('qqbot.group') }}</dt><dd class="mt-1 break-all font-mono">{{ groupCaption(binding.group_id, groupLabels[binding.group_id]) }}</dd></div>
           <div><dt class="text-gray-500">{{ t('qqbot.boundAt') }}</dt><dd class="mt-1">{{ formatDate(binding.created_at) }}</dd></div>
         </dl>
       </article>
@@ -31,8 +31,8 @@
         <tbody>
           <tr v-for="binding in data.items" :key="`${binding.app_id}:${binding.member_id}:${binding.created_at}`" class="border-t dark:border-dark-700">
             <td class="py-3 pr-4"><p class="max-w-64 break-all">{{ binding.email }}</p><p class="text-xs text-gray-500">ID: {{ binding.user_id }} · {{ binding.user_deleted ? t('qqbot.accountDeleted') : binding.user_status }}</p></td>
-            <td class="py-3 pr-4"><p class="max-w-48 break-all">{{ binding.nickname || 'QQ' }}</p><code class="block max-w-48 break-all text-xs">{{ binding.member_id }}</code></td>
-            <td class="py-3 pr-4"><code class="block max-w-48 break-all text-xs">{{ binding.group_id }}</code></td>
+            <td class="py-3 pr-4"><p class="max-w-48 break-all">{{ memberName(binding.member_id, binding.nickname, binding.email) }}</p><code class="block max-w-48 break-all text-xs">{{ binding.member_id }}</code></td>
+            <td class="py-3 pr-4"><QQGroupIdentity :id="binding.group_id" :label="groupLabels[binding.group_id]" /></td>
             <td class="whitespace-nowrap py-3 pr-4 text-xs">{{ formatDate(binding.created_at) }}</td>
             <td class="py-3"><button type="button" class="btn btn-secondary whitespace-nowrap text-red-600" :disabled="loading || unbinding" @click="selected = binding; dialogError = ''">{{ t('qqbot.unbind') }}</button></td>
           </tr>
@@ -52,8 +52,8 @@
         <p class="text-sm text-gray-600 dark:text-gray-300">{{ t('qqbot.unbindHelp') }}</p>
         <div class="space-y-2 rounded-lg bg-gray-50 p-3 text-sm dark:bg-dark-800">
           <p class="break-all">{{ selected.email }} · ID: {{ selected.user_id }}</p>
-          <p class="break-all">{{ selected.nickname || 'QQ' }} · {{ selected.member_id }}</p>
-          <p class="break-all text-xs">{{ t('qqbot.group') }}：{{ selected.group_id }}</p>
+          <p class="break-all">{{ memberName(selected.member_id, selected.nickname, selected.email) }} · {{ selected.member_id }}</p>
+          <p class="break-all text-xs">{{ t('qqbot.group') }}：{{ groupCaption(selected.group_id, groupLabels[selected.group_id]) }}</p>
         </div>
         <p v-if="dialogError" role="alert" class="text-sm text-red-600">{{ dialogError }}</p>
       </div>
@@ -68,14 +68,19 @@
 </template>
 
 <script setup lang="ts">
+import QQGroupIdentity from '@/components/admin/qqbot/QQGroupIdentity.vue'
+import { useQQRecordGroupNames } from '@/composables/useQQGroupNames'
+import { useQQIdentityLabels } from '@/composables/useQQIdentityLabels'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { qqbotAPI, type QQAdminBinding, type QQAdminBindingsPage } from '@/api/qqbot'
 
+const { memberName, groupCaption } = useQQIdentityLabels()
 const { t } = useI18n()
 const emit = defineEmits<{ changed: [] }>()
 const data = ref<QQAdminBindingsPage>({ items: [], total: 0, page: 1, page_size: 20 })
+const groupLabels = useQQRecordGroupNames(() => data.value)
 const search = ref('')
 const activeSearch = ref('')
 const loading = ref(false)
