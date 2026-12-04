@@ -43,7 +43,7 @@ describe('QQ activity records', () => {
     expect(w.findAll('[role="tab"]')).toHaveLength(3)
     expect(api.activityRecords).toHaveBeenCalledWith('invite', '', 1)
     const settingsLink = w.get('a[href^="/admin/qqbot/activities"]')
-    expect(router.resolve(settingsLink.attributes('href')).query).toEqual({ tab: 'growth', section: 'invite' })
+    expect(router.resolve(settingsLink.attributes('href')).query).toEqual({ tab: 'invite' })
     expect(w.text()).toContain(t('qqbot.recordsTitle'))
     expect(w.text()).toContain(t('qqbot.inviteRecordsHelp'))
     expect(w.text()).toContain('inviter-openid')

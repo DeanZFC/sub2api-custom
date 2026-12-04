@@ -3,6 +3,7 @@ package routes
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -21,6 +22,24 @@ type groupProbeContextKey struct{}
 type groupProbeCall struct {
 	group *service.Group
 	meter *service.GroupProbeMeter
+}
+
+//go:embed sn-api-cache-probe.json
+var gptProCacheProbePayload []byte
+
+func groupProbePayload(group *service.Group, model string) []byte {
+	if group.Platform == domain.PlatformOpenAI && model == "gpt-6.2-sol" &&
+		(group.Name == "GPT-Pro" || group.Name == "GPT-ProMax") {
+		return gptProCacheProbePayload
+	}
+	payload, _ := json.Marshal(gin.H{
+		"model":                 model,
+		"messages":              []gin.H{{"role": "user", "content": "Reply with OK."}},
+		"stream":                true,
+		"max_completion_tokens": service.GroupProbeOutputTokens,
+		"stream_options":        gin.H{"include_usage": true},
+	})
+	return payload
 }
 
 // No listener or public route is registered on this engine. Only a typed local
@@ -51,15 +70,8 @@ func NewGroupProbeExecutor(gateway *handler.GatewayHandler, openai *handler.Open
 	})
 	return func(ctx context.Context, g *service.Group, model string) service.GroupProbeResult {
 		meter := service.NewGroupProbeMeter(budget, billing, channels, g.ID, model)
-		payload, _ := json.Marshal(gin.H{
-			"model":                 model,
-			"messages":              []gin.H{{"role": "user", "content": "Reply with OK."}},
-			"stream":                true,
-			"max_completion_tokens": service.GroupProbeOutputTokens,
-			"stream_options":        gin.H{"include_usage": true},
-		})
 		ctx = context.WithValue(ctx, groupProbeContextKey{}, groupProbeCall{g, meter})
-		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", bytes.NewReader(payload))
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", bytes.NewReader(groupProbePayload(g, model)))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("User-Agent", "Sub2API-Group-Probe/1")
 		w := &groupProbeWriter{headers: make(http.Header), start: time.Now(), status: 200}

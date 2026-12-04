@@ -8,7 +8,7 @@
       <p v-if="error" role="alert" class="rounded-lg bg-red-50 p-4 text-red-700 dark:bg-red-950">{{ error }}</p>
       <p v-if="notice" role="status" class="rounded-lg bg-green-50 p-4 text-green-700 dark:bg-green-950">{{ notice }}</p>
       <p v-if="!form" class="text-gray-500">{{ t('common.loading') }}</p>
-      <RouterLink v-if="!groupMode" to="/admin/qqbot/setup" class="btn btn-primary">{{ t('qqbot.simple.setup') }}</RouterLink>
+      <RouterLink v-if="!groupMode" to="/admin/qqbot/setup" class="btn btn-secondary">{{ t('qqbot.simple.setup') }}</RouterLink>
       <form v-if="form" ref="settingsForm" novalidate @submit.prevent="save"><fieldset :disabled="busy" class="min-w-0 space-y-6">
         <p class="rounded-xl bg-blue-50 p-3 text-sm text-blue-800 dark:bg-blue-950 dark:text-blue-200">{{ t('qqbot.workspace.scopedSaveHelp') }}</p>
         <div v-if="!groupMode" class="flex flex-wrap gap-2"><button v-for="category in categories" :key="category.key" type="button" class="btn" :class="activeCategory === category.key ? 'btn-primary' : 'btn-secondary'" @click="selectCategory(category.key)">{{ t(category.label) }}</button></div>
@@ -52,7 +52,7 @@
           <p class="text-xs text-gray-500">{{ t('qqbot.workspace.groupNamesHelp') }}</p>
           <p v-if="groupNamesLoading" role="status" class="text-sm text-gray-500">{{ t('qqbot.workspace.groupNamesLoading') }}</p>
           <p v-if="groupNamesStatus" role="status" class="text-sm text-amber-700 dark:text-amber-300">{{ t(`qqbot.workspace.groupNamesStatus.${groupNamesStatus}`) }}</p>
-          <QQGroupPolicies v-model="groupPolicies" :groups="allowedGroups" :names="groupNames" />
+          <QQGroupPolicies v-model="groupPolicies" :groups="allowedGroups" :names="groupNames" :config="draft()" />
           <p class="text-sm text-gray-500">{{ t('qqbot.groupsHelp') }}</p>
           <div v-if="runtime?.groups.length" class="space-y-2">
             <p class="text-sm font-medium">{{ t('qqbot.discoveredGroups') }}</p>
@@ -117,6 +117,11 @@
             <label class="block space-y-1">{{ t('qqbot.customCommandReply') }}<textarea v-model="custom.reply" rows="4" class="input" :placeholder="t('qqbot.customReplyPlaceholder')" required /></label>
           </fieldset>
         </section>
+        <section v-show="activeTab === 'service'" id="qqbot-settings-panel-service" role="tabpanel" aria-labelledby="qqbot-settings-tab-service" class="card space-y-4 p-6">
+          <h2 class="text-lg font-semibold">{{ t('qqbot.serviceHelp.title') }}</h2>
+          <p class="text-sm text-gray-500">{{ t('qqbot.serviceHelp.help') }}</p>
+          <QQBotRecommendationSettings />
+        </section>
         <section v-show="activeTab === 'chat'" id="qqbot-settings-panel-chat" role="tabpanel" aria-labelledby="qqbot-settings-tab-chat" class="card space-y-4 p-6">
           <h2 class="text-lg font-semibold">{{ t('qqbot.ai') }}</h2>
           <label class="flex items-center gap-2"><input v-model="form.chat_disabled" type="checkbox" />{{ t('qqbot.workspace.chatDisabled') }}</label>
@@ -138,9 +143,6 @@
         <div v-show="activeTab === 'moderation'" id="qqbot-settings-panel-moderation" role="tabpanel" aria-labelledby="qqbot-settings-tab-moderation">
           <QQBotModerationSettings v-model="moderation" :app-id="form.app_id" :group-labels="groupLabels" :groups="allowedGroups" :runtime="form.app_id === savedAppId ? runtime : null" :disabled="busy" />
         </div>
-        <div v-show="activeTab === 'group-admins'" id="qqbot-settings-panel-group-admins" role="tabpanel" aria-labelledby="qqbot-settings-tab-group-admins">
-          <QQBotGroupAdminSettings v-model="groupAdmins" :app-id="form.app_id" :group-labels="groupLabels" :groups="allowedGroups" :runtime="form.app_id === savedAppId ? runtime : null" :disabled="busy" />
-        </div>
         <section v-show="activeTab === 'images'" id="qqbot-settings-panel-images" role="tabpanel" aria-labelledby="qqbot-settings-tab-images" class="card space-y-4 p-6">
           <div class="flex items-center justify-between"><h2 class="text-lg font-semibold">{{ t('qqbot.images') }}</h2><label class="flex items-center gap-2"><input v-model="form.image_enabled" type="checkbox" />{{ t('common.enabled') }}</label></div>
           <p class="text-sm text-gray-500 dark:text-gray-400">{{ t('qqbot.chatImageHelp') }}</p>
@@ -153,10 +155,11 @@
           <p class="text-sm text-gray-500">{{ t('qqbot.imageGIFHelp') }}</p>
         </section>
         <section v-show="activeTab === 'limits'" id="qqbot-settings-panel-limits" role="tabpanel" aria-labelledby="qqbot-settings-tab-limits" class="card space-y-4 p-6">
-          <label class="block space-y-1">{{ t('qqbot.workspace.rewardAlert') }}<input v-model.number="form.reward_alert_daily" class="input" type="number" min="0" max="1000000" step="0.01" /></label><p class="text-xs text-gray-500">{{ t('qqbot.workspace.rewardAlertHelp') }}</p>
+          <QQQuotaInput :label="t('qqbot.workspace.rewardAlert')" :model-value="form.reward_alert_daily" :zero-label="t('qqbot.simplified.alertOff')" :max="1000000" :step="0.01" @update:model-value="form.reward_alert_daily = $event ?? 0" /><p class="text-xs text-gray-500">{{ t('qqbot.workspace.rewardAlertHelp') }}</p>
           <h2 class="text-lg font-semibold">{{ t('qqbot.limits') }}</h2><p class="text-sm text-gray-500">{{ t('qqbot.limitsHelp') }}</p>
           <div class="grid gap-4 md:grid-cols-2">
-            <label v-for="field in limitFields" :key="field.key" class="space-y-1">{{ t(`qqbot.${field.label}`) }}<input v-model.number="form[field.key]" type="number" min="0" :max="field.max" class="input" /></label>
+            <QQQuotaInput v-for="field in limitFields" :key="field.key" :label="t(`qqbot.${field.label}`)" :model-value="form[field.key]" :max="field.max" @update:model-value="form[field.key] = $event ?? 0" />
+            <label class="space-y-1">{{ t('qqbot.cooldown') }}<input v-model.number="form.cooldown_seconds" type="number" min="0" max="3600" class="input" /><span class="block text-xs text-gray-500">{{ t('qqbot.simplified.cooldownHelp') }}</span></label>
           </div>
         </section>
         <div class="sm:sticky sm:bottom-3 z-10 flex flex-wrap items-center gap-3 rounded-xl border bg-white p-4 shadow-lg dark:border-dark-700 dark:bg-dark-900">
@@ -186,15 +189,16 @@ import QQBotImageAISettings from '@/components/admin/qqbot/QQBotImageAISettings.
 import QQCommandInventory from '@/components/admin/qqbot/QQCommandInventory.vue'
 import QQGroupPicker from '@/components/admin/qqbot/QQGroupPicker.vue'
 import QQGroupPolicies from '@/components/admin/qqbot/QQGroupPolicies.vue'
+import QQQuotaInput from '@/components/admin/qqbot/QQQuotaInput.vue'
 import { configSections, pickSection, cloneConfig, type ConfigSection } from '@/components/admin/qqbot/configSections'
 import type { QQConfigChange } from '@/api/qqbot'
 import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import QQBotAutonomousSettings from '@/components/admin/qqbot/QQBotAutonomousSettings.vue'
 import QQBotKnowledgeSettings from '@/components/admin/qqbot/QQBotKnowledgeSettings.vue'
+import QQBotRecommendationSettings from '@/components/admin/qqbot/QQBotRecommendationSettings.vue'
 import QQBotChatPreview from '@/components/admin/qqbot/QQBotChatPreview.vue'
 import QQBotAnnouncement from '@/components/admin/qqbot/QQBotAnnouncement.vue'
-import QQBotGroupAdminSettings from '@/components/admin/qqbot/QQBotGroupAdminSettings.vue'
 import QQBotModerationSettings from '@/components/admin/qqbot/QQBotModerationSettings.vue'
 import { defaultModerationConfig } from '@/api/qqbot'
 import { defaultAutonomousConfig } from '@/api/qqbot'
@@ -204,11 +208,11 @@ const tabs = [
   { key: 'connection', label: 'qqbot.connection' },
   { key: 'groups', label: 'qqbot.workspace.groups' },
   { key: 'chat', label: 'qqbot.ai' },
-  { key: 'group-admins', label: 'qqbot.groupAdmins.title' },
   { key: 'moderation', label: 'qqbot.moderation.title' },
   { key: 'autonomous', label: 'qqbot.autonomous.workspaceTitle' },
   { key: 'images', label: 'qqbot.images' },
   { key: 'commands', label: 'qqbot.customCommands' },
+  { key: 'service', label: 'qqbot.serviceHelp.tab' },
   { key: 'notifications', label: 'qqbot.priceNotifications.title' },
   { key: 'limits', label: 'qqbot.limits' }
 ] as const
@@ -217,14 +221,19 @@ const route = useRoute()
 const router = useRouter()
 const groupMode = computed(() => route?.path === '/admin/qqbot/groups')
 function resolveTab(value: unknown): SettingsTab {
-  return value === 'knowledge' ? 'autonomous' : tabs.find(tab => tab.key === value)?.key || (groupMode.value ? 'groups' : 'connection')
+  return value === 'group-admins' ? 'groups' : value === 'knowledge' ? 'autonomous' : tabs.find(tab => tab.key === value)?.key || (groupMode.value ? 'groups' : 'connection')
 }
 const activeTab = ref<SettingsTab>(resolveTab(route?.query.tab))
-function tabSections(tab: SettingsTab): ConfigSection[] { return tab === 'autonomous' ? ['autonomous', 'knowledge'] : [tab] }
+function tabSections(tab: SettingsTab): ConfigSection[] {
+  if (tab === 'autonomous') return ['autonomous', 'knowledge']
+  // The service tab owns an independent settings key and has no Config section.
+  if (tab === 'service') return []
+  return [tab]
+}
 function isTabDirty(tab: SettingsTab) { return (tab === 'chat' && regenerateSiteKey.value) || (tab === 'images' && regenerateImageSiteKey.value) || tabSections(tab).some(section => dirtySections.value.includes(section)) }
-const categories = computed(() => groupMode.value ? [{ key: 'groups', label: 'qqbot.workspace.groups', tabs: ['groups', 'group-admins', 'moderation'] }] : [
+const categories = computed(() => groupMode.value ? [{ key: 'groups', label: 'qqbot.workspace.groups', tabs: ['groups', 'moderation'] }] : [
   { key: 'connect', label: 'qqbot.workspace.connectCategory', tabs: ['connection', 'chat', 'images'] },
-  { key: 'behavior', label: 'qqbot.workspace.behaviorCategory', tabs: ['autonomous', 'commands'] },
+  { key: 'behavior', label: 'qqbot.workspace.behaviorCategory', tabs: ['autonomous', 'commands', 'service'] },
   { key: 'operations', label: 'qqbot.workspace.operationsCategory', tabs: ['notifications', 'limits'] }
 ])
 const activeCategory = computed(() => categories.value.find(c => c.tabs.includes(activeTab.value))?.key || categories.value[0]!.key)
@@ -240,10 +249,6 @@ const form = ref<QQBotConfig | null>(null)
 const siteKnowledge = computed({
   get: () => form.value?.site_knowledge ?? defaultSiteKnowledgeConfig(),
   set: value => { if (form.value) form.value.site_knowledge = value }
-})
-const groupAdmins = computed({
-  get: () => form.value?.group_admins ?? [],
-  set: value => { if (form.value) form.value.group_admins = value }
 })
 const runtime = ref<QQBotRuntime | null>(null)
 const savedAppId = ref('')
@@ -295,8 +300,7 @@ const limitFields = [
   { key: 'daily_chat_limit', label: 'dailyChat', max: 100000 },
   { key: 'daily_image_limit', label: 'dailyImage', max: 100000 },
   { key: 'total_daily_chat_limit', label: 'totalChat', max: 100000 },
-  { key: 'total_daily_image_limit', label: 'totalImage', max: 100000 },
-  { key: 'cooldown_seconds', label: 'cooldown', max: 3600 }
+  { key: 'total_daily_image_limit', label: 'totalImage', max: 100000 }
 ] as const
 function draft(): QQBotConfig {
  return { ...form.value!, custom_commands: form.value!.custom_commands.map(command => ({ ...command, command: command.command && !command.command.startsWith('/') ? `/${command.command}` : command.command })), allowed_groups: allowedGroups.value, group_policies: groupPolicies.value.filter(p => allowedGroups.value.includes(p.group_id)), autonomous: autonomous.value, moderation: moderation.value, price_notifications: { ...priceNotifications.value, groups: notificationGroups.value }, health_notifications: { ...healthNotifications.value, groups: healthGroups.value } }
@@ -372,6 +376,8 @@ async function save() {
   const invalidField = settingsForm.value?.querySelector<HTMLInputElement>(`#qqbot-settings-panel-${activeTab.value} input:invalid, #qqbot-settings-panel-${activeTab.value} textarea:invalid, #qqbot-settings-panel-${activeTab.value} select:invalid`)
   if (invalidField) { invalidField.closest('details')?.setAttribute('open', ''); invalidField.reportValidity(); return }
   const section = activeTab.value
+  // Service recommendations save through their own form and API.
+  if (section === 'service') return
   const pending = cloneConfig(draft())
   const previousBaseline = cloneConfig(baseline.value!)
   const sections = section === 'autonomous' ? tabSections(section).filter(key => dirtySections.value.includes(key)) : [section]
@@ -418,7 +424,7 @@ async function reloadModule() {
   error.value = ''
  } catch (e) { error.value = message(e) } finally { busy.value = false }
 }
-async function loadHistory(event: Event) { if (!(event.target as HTMLDetailsElement).open) return; try { history.value = (await qqbotAPI.configHistory()).filter(item => ['groups', 'group-admins', 'moderation'].includes(item.section) === groupMode.value) } catch (e) { error.value = message(e) } }
+async function loadHistory(event: Event) { if (!(event.target as HTMLDetailsElement).open) return; try { history.value = (await qqbotAPI.configHistory()).filter(item => item.section in configSections && ['groups', 'moderation'].includes(item.section) === groupMode.value) } catch (e) { error.value = message(e) } }
 function restoreDraft(item: QQConfigChange) {
  const section = item.section as ConfigSection
  if (!(section in configSections)) return
@@ -441,5 +447,5 @@ async function probe(kind: ProbeKind) {
   busy.value = true; error.value = ''; notice.value = ''
   try { notice.value = (await qqbotAPI.probe(kind)).message } catch (e) { error.value = message(e) } finally { busy.value = false }
 }
-onMounted(async () => { if (route?.path === '/admin/qqbot/config' && ['groups', 'group-admins', 'moderation'].includes(activeTab.value)) { await router.replace({ path: '/admin/qqbot/groups', query: { tab: activeTab.value } }) } busy.value = true; try { apply(await qqbotAPI.config()); await refreshRuntime() } catch (e) { error.value = message(e) } finally { busy.value = false } })
+onMounted(async () => { if (route?.path === '/admin/qqbot/config' && ['groups', 'moderation'].includes(activeTab.value)) { await router.replace({ path: '/admin/qqbot/groups', query: { ...route.query, tab: activeTab.value } }) } else if (route?.query.tab === 'group-admins') { await router.replace({ query: { ...route.query, tab: 'groups' } }) } busy.value = true; try { apply(await qqbotAPI.config()); await refreshRuntime() } catch (e) { error.value = message(e) } finally { busy.value = false } })
 </script>

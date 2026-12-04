@@ -70,7 +70,6 @@ func TestSpamReportSourcePolicyTracksModelAndSafetyChanges(t *testing.T) {
 		{"whitelist", func(c *Config) {
 			c.Moderation.Exemptions = []ModerationExemption{{GroupID: "group", MemberID: "target"}}
 		}},
-		{"bound_administrator", func(c *Config) { c.GroupAdmins = []GroupAdmin{{AppID: "app", GroupID: "group", MemberID: "target"}} }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			changed := c

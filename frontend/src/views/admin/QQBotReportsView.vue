@@ -5,6 +5,7 @@
         <div><h1 class="text-2xl font-semibold">{{ t('qqbot.reports.title') }}</h1><p class="mt-2 text-sm text-gray-500 dark:text-gray-400">{{ t('qqbot.reports.help') }}</p></div>
         <button type="button" class="btn btn-secondary" :disabled="loading" data-testid="report-refresh" @click="load(report?.page || 1)">{{ t('common.refresh') }}</button>
       </header>
+      <QQBotOperationsNav />
       <section class="card space-y-4 p-4 sm:p-5">
         <div class="flex flex-wrap gap-2" :aria-label="t('qqbot.reports.quickDates')">
           <button v-for="preset in presets" :key="preset" type="button" class="btn btn-secondary" :data-testid="`report-preset-${preset}`" @click="selectPreset(preset)">{{ t(`qqbot.reports.presets.${preset}`) }}</button>
@@ -71,6 +72,7 @@ import { useI18n } from 'vue-i18n'
 import { Chart as ChartJS, CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Legend } from 'chart.js'
 import { Line } from 'vue-chartjs'
 import AppLayout from '@/components/layout/AppLayout.vue'
+import QQBotOperationsNav from '@/components/admin/qqbot/QQBotOperationsNav.vue'
 import { qqbotAPI, type QQRewardReport, type QQRewardReportFilter, type QQRewardReportKind, type QQRewardReportType } from '@/api/qqbot'
 import { rewardReportAmount, rewardReportDates, rewardReportDailyCSV, validRewardReportDates, type RewardReportPreset } from '@/components/admin/qqbot/rewardReports'
 

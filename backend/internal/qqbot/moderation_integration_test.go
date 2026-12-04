@@ -207,9 +207,8 @@ func TestModerationBurstIsolationAndExemptions(t *testing.T) {
 		h.enqueue(t, e)
 	}
 	h.c.Moderation.Exemptions = []ModerationExemption{{GroupID: "group", MemberID: "white"}}
-	h.c.GroupAdmins = []GroupAdmin{{AppID: "app", GroupID: "group", MemberID: "bound-admin"}}
 	h.save(t)
-	for _, member := range []string{"white", "bound-admin"} {
+	for _, member := range []string{"white"} {
 		for i := 0; i < 12; i++ {
 			e := moderationEvent(fmt.Sprintf("%s-%d", member, i), "spam")
 			e.Author.MemberID = member
@@ -440,4 +439,20 @@ func TestModerationIndependentWindowsWithManyMessages(t *testing.T) {
 			require.Equal(t, recalls, records[0].RecallTotal)
 		})
 	}
+}
+
+func TestModerationDoesNotExemptLegacyChatAuthorization(t *testing.T) {
+	h := newModerationHarness(t)
+	seedLegacyChatAuthorization(t, h.db, "alice")
+	var err error
+	h.c, err = h.s.Config(context.Background())
+	require.NoError(t, err)
+	h.spam(t, "legacy-admin-")
+	records := h.records(t)
+	require.Len(t, records, 1)
+	require.Equal(t, "repeat", records[0].Reason)
+	h.drain(t)
+	records = h.records(t)
+	require.Equal(t, "succeeded", records[0].MuteStatus)
+	require.Equal(t, 3, records[0].RecallSucceeded)
 }

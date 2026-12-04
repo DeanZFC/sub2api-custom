@@ -1,6 +1,7 @@
 package qqbot
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -13,53 +14,73 @@ import (
 )
 
 const maxGrowthTasks = 12
-const lotteryRechargeTaskID = "lottery_recharge"
 
 var growthTaskIDPattern = regexp.MustCompile("^[a-z][a-z0-9_-]{0,63}$")
 
 type GrowthTask struct {
-	Reward              *GrowthReward `json:"reward,omitempty"`
-	ID                  string        `json:"id"`
-	Name                string        `json:"name"`
-	Kind                string        `json:"kind"`
-	Period              string        `json:"period,omitempty"`
-	Target              float64       `json:"target"`
-	DailyAmount         float64       `json:"daily_amount,omitempty"`
-	Chances             int           `json:"chances"`
-	Enabled             bool          `json:"enabled"`
-	LiveLotteryRecharge bool          `json:"live_lottery_recharge,omitempty"`
+	Reward                 *GrowthReward `json:"reward,omitempty"`
+	ID                     string        `json:"id"`
+	Name                   string        `json:"name"`
+	Kind                   string        `json:"kind"`
+	Period                 string        `json:"period,omitempty"`
+	Target                 float64       `json:"target"`
+	DailyAmount            float64       `json:"daily_amount,omitempty"`
+	Chances                int           `json:"chances"`
+	Enabled                bool          `json:"enabled"`
+	retiredLotteryRecharge bool
 }
 
-func newLotteryRechargeTask(target float64, chances int) GrowthTask {
-	return GrowthTask{
-		ID: lotteryRechargeTaskID, Name: "累计充值赠抽奖次数", Kind: "recharge_total",
-		Target: target, Chances: chances, Reward: &GrowthReward{Type: "chances", Quantity: chances},
-		Enabled: true, LiveLotteryRecharge: true,
+// Retired live lottery rules must never degrade into ordinary growth tasks
+// when reading old settings or receiving an old administration client's form.
+func (t *GrowthTask) UnmarshalJSON(data []byte) error {
+	type taskJSON GrowthTask
+	decoded := struct {
+		*taskJSON
+		Retired bool `json:"live_lottery_recharge"`
+	}{taskJSON: (*taskJSON)(t)}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
 	}
-}
-
-func (g *GrowthConfig) appendLotteryRechargeTask(target float64, chances int) {
-	task := newLotteryRechargeTask(target, chances)
-	ids := make(map[string]bool, len(g.Tasks)+len(g.PeriodicTasks))
-	for _, tasks := range [][]GrowthTask{g.tasks(), g.PeriodicTasks} {
-		for _, existing := range tasks {
-			ids[existing.ID] = true
-		}
-	}
-	for suffix := 1; ids[task.ID]; suffix++ {
-		task.ID = fmt.Sprintf("%s_%d", lotteryRechargeTaskID, suffix)
-	}
-	g.PeriodicTasks = append(g.PeriodicTasks, task)
-}
-
-// The draw quota uses the current valid recharge total, including refunds.
-func (g GrowthConfig) lotteryRechargeTask() *GrowthTask {
-	for i, task := range g.PeriodicTasks {
-		if task.LiveLotteryRecharge && task.Enabled {
-			return &g.PeriodicTasks[i]
-		}
-	}
+	t.retiredLotteryRecharge = decoded.Retired
 	return nil
+}
+
+func withoutRetiredLotteryTasks(tasks []GrowthTask) []GrowthTask {
+	if tasks == nil {
+		return nil
+	}
+	out := make([]GrowthTask, 0, len(tasks))
+	for _, task := range tasks {
+		if !task.retiredLotteryRecharge {
+			out = append(out, task)
+		}
+	}
+	return out
+}
+
+func (g *GrowthConfig) UnmarshalJSON(data []byte) error {
+	type growthJSON GrowthConfig
+	decoded := growthJSON(*g)
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	decoded.Tasks = withoutRetiredLotteryTasks(decoded.Tasks)
+	decoded.PeriodicTasks = withoutRetiredLotteryTasks(decoded.PeriodicTasks)
+	// omitempty omits an empty periodic list on the wire; keep section
+	// version hashes stable after that JSON round trip. Tasks intentionally
+	// retain [] because it suppresses legacy default achievements.
+	if len(decoded.PeriodicTasks) == 0 {
+		decoded.PeriodicTasks = nil
+	}
+	*g = GrowthConfig(decoded)
+	return nil
+}
+
+func (g GrowthConfig) MarshalJSON() ([]byte, error) {
+	type growthJSON GrowthConfig
+	g.Tasks = withoutRetiredLotteryTasks(g.Tasks)
+	g.PeriodicTasks = withoutRetiredLotteryTasks(g.PeriodicTasks)
+	return json.Marshal(growthJSON(g))
 }
 
 func (g GrowthConfig) tasks() []GrowthTask {
@@ -97,12 +118,6 @@ func validateGrowth(c CheckinConfig) error {
 	if len(tasks) > maxGrowthTasks {
 		return fmt.Errorf("最多配置 %d 项成长任务", maxGrowthTasks)
 	}
-	for _, task := range tasks {
-		if task.LiveLotteryRecharge {
-			return errors.New("充值赠抽奖次数须配置在循环任务中")
-		}
-	}
-	liveRecharge := 0
 	for _, task := range c.Growth.PeriodicTasks {
 		if growthTaskPeriod(task) != "once" {
 			return errors.New("循环任务按累计进度结算，不能同时设置每日或每周重置")
@@ -112,23 +127,16 @@ func validateGrowth(c CheckinConfig) error {
 		default:
 			return errors.New("周期任务仅支持累计消费、Token、调用、充值、签到或按日金额达标任务")
 		}
-		if task.LiveLotteryRecharge {
-			liveRecharge++
-			reward := task.reward()
-			if task.Kind != "recharge_total" || reward.Type != "chances" || reward.Quantity < 1 {
-				return errors.New("实时抽奖次数任务须使用累计有效充值条件，奖励至少 1 次抽奖")
-			}
-		}
 	}
-	if liveRecharge > 1 {
-		return errors.New("仅能配置一项实时抽奖次数任务")
-	}
-	if len(c.Growth.PeriodicTasks)-liveRecharge > maxGrowthTasks {
+	if len(c.Growth.PeriodicTasks) > maxGrowthTasks {
 		return fmt.Errorf("最多配置 %d 项普通周期任务", maxGrowthTasks)
 	}
 	tasks = append(append([]GrowthTask(nil), tasks...), c.Growth.PeriodicTasks...)
 	ids := make(map[string]bool, len(tasks))
 	for _, task := range tasks {
+		if task.retiredLotteryRecharge {
+			return errors.New("充值赠抽奖次数规则已停用")
+		}
 		period := growthTaskPeriod(task)
 		if period != "once" && period != "daily" && period != "weekly" {
 			return errors.New("成长任务周期仅支持一次性、每日或每周")
@@ -189,11 +197,6 @@ func validateGrowth(c CheckinConfig) error {
 			}
 		case "recharge_total", "usage_amount":
 			validAmount := validRechargeThreshold(task.Target)
-			if task.LiveLotteryRecharge {
-				// Honor the precision tolerance of saved lottery rules.
-				amount := task.Target
-				validAmount = amount <= 1e9 && math.Abs(amount*100-math.Round(amount*100)) <= .001
-			}
 			if task.Target < .01 || !validAmount {
 				return errors.New("累计金额目标须为 0.01～1000000000 USD，最多两位小数")
 			}

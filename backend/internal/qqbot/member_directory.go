@@ -119,11 +119,6 @@ func memberDirectoryConfigured(c Config, f MemberDirectoryFilter) []memberDirect
 			hints = append(hints, memberDirectoryHint{GroupID: group, MemberID: member, Nickname: memberHintText(nickname, 100)})
 		}
 	}
-	for _, admin := range c.GroupAdmins {
-		if admin.AppID == c.AppID {
-			add(admin.GroupID, admin.MemberID, admin.Nickname)
-		}
-	}
 	for _, exemption := range c.Moderation.Exemptions {
 		add(exemption.GroupID, exemption.MemberID, exemption.Nickname)
 	}

@@ -1,10 +1,13 @@
 package qqbot
 
 import (
+	"context"
 	"encoding/json"
 	"math"
 	"testing"
+	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -105,25 +108,69 @@ func TestLotteryProbabilityDistributionAndValidation(t *testing.T) {
 	}
 }
 
-func TestGrowthLotteryRechargeRuleValidation(t *testing.T) {
-	require.NoError(t, validateGrowth(CheckinConfig{}))
-	valid := newLotteryRechargeTask(50, 1)
-	require.NoError(t, validateGrowth(CheckinConfig{Growth: GrowthConfig{PeriodicTasks: []GrowthTask{valid}}}))
-	require.Error(t, validateGrowth(CheckinConfig{Growth: GrowthConfig{Tasks: []GrowthTask{valid}}}))
-	duplicate := valid
-	duplicate.ID += "_1"
-	require.Error(t, validateGrowth(CheckinConfig{Growth: GrowthConfig{PeriodicTasks: []GrowthTask{valid, duplicate}}}))
-	for _, mutate := range []func(*GrowthTask){
-		func(task *GrowthTask) { task.Target = 0 },
-		func(task *GrowthTask) { task.Target = .001 },
-		func(task *GrowthTask) { task.Target = math.NaN() },
-		func(task *GrowthTask) { task.Reward.Quantity = 0 },
-		func(task *GrowthTask) { task.Reward.Quantity = 1001 },
-		func(task *GrowthTask) { task.Reward.Type = "physical" },
-		func(task *GrowthTask) { task.Kind = "usage_amount" },
-	} {
-		task := newLotteryRechargeTask(50, 1)
-		mutate(&task)
-		require.Error(t, validateGrowth(CheckinConfig{Growth: GrowthConfig{PeriodicTasks: []GrowthTask{task}}}))
+func TestLotteryIgnoresRetiredRechargeFields(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	mock.ExpectQuery("SELECT value FROM settings").WithArgs(lotteryConfigKey).
+		WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow(
+			`{"enabled":true,"title":"抽奖","recharge_rule_version":1,"recharge_step":50,"chances_per_step":2,"prizes":[{"name":"win","amount":1,"probability_bps":10000}]}`))
+	cfg, err := (&Service{db: db}).LotteryConfig(context.Background())
+	require.NoError(t, err)
+	require.NoError(t, validateLottery(cfg))
+	raw, err := json.Marshal(cfg)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "recharge")
+	require.NotContains(t, string(raw), "chances_per_step")
+	// A lottery read no longer depends on checkin/growth configuration.
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestGrowthDiscardsRetiredLiveTasksOnReadAndWrite(t *testing.T) {
+	var cfg CheckinConfig
+	require.NoError(t, json.Unmarshal([]byte(`{"growth":{
+		"lottery_recharge":{"recharge_step":10,"chances_per_step":1},
+		"tasks":[{"id":"legacy_once","live_lottery_recharge":true}],
+		"periodic_tasks":[
+			{"id":"retired","live_lottery_recharge":true,"enabled":true},
+			{"id":"disabled_retired","live_lottery_recharge":true,"enabled":false},
+			{"id":"lottery_recharge","name":"正常任务","kind":"usage_count","target":2,"chances":1,"enabled":true}
+		]}}`), &cfg))
+	require.Empty(t, cfg.Growth.Tasks)
+	require.Len(t, cfg.Growth.PeriodicTasks, 1)
+	require.Equal(t, "lottery_recharge", cfg.Growth.PeriodicTasks[0].ID)
+	require.NoError(t, validateGrowth(cfg))
+	raw, err := json.Marshal(cfg)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "live_lottery_recharge")
+	require.NotContains(t, string(raw), "recharge_step")
+	var retired GrowthTask
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"old","name":"旧规则","kind":"recharge_total","target":10,"chances":1,"enabled":true,"live_lottery_recharge":true}`), &retired))
+	require.Error(t, validateGrowth(CheckinConfig{Growth: GrowthConfig{PeriodicTasks: []GrowthTask{retired}}}))
+	text, grants, changed, err := settlePeriodicGrowth(context.Background(), nil, Config{}, Job{}, 1,
+		[]GrowthTask{retired}, growthProgress{}, time.Now())
+	require.NoError(t, err)
+	require.Empty(t, text)
+	require.Zero(t, grants)
+	require.False(t, changed)
+	out := activityTemplate(ActivityBundle{Checkin: CheckinConfig{Growth: GrowthConfig{PeriodicTasks: []GrowthTask{retired}}}, Lottery: defaultLotteryConfig()}, "active")
+	require.Empty(t, out.Checkin.Growth.PeriodicTasks)
+	raw, err = json.Marshal(out)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "live_lottery_recharge")
+	require.NotContains(t, string(raw), "chances_per_step")
+}
+
+func TestRetiredGrowthTasksKeepSectionVersionStable(t *testing.T) {
+	var cfg CheckinConfig
+	require.NoError(t, json.Unmarshal([]byte(`{"growth":{"tasks":[{"live_lottery_recharge":true}],"periodic_tasks":[{"live_lottery_recharge":true}]}}`), &cfg))
+	require.NotNil(t, cfg.Growth.Tasks)
+	require.Nil(t, cfg.Growth.PeriodicTasks)
+	raw, err := json.Marshal(cfg)
+	require.NoError(t, err)
+	var restored CheckinConfig
+	require.NoError(t, json.Unmarshal(raw, &restored))
+	for _, section := range []string{"tasks", "periodic_tasks"} {
+		require.Equal(t, CheckinSectionVersion(cfg, section), CheckinSectionVersion(restored, section))
 	}
 }

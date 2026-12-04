@@ -71,7 +71,7 @@ func TestQQBotSaveConflictsReturn409WithoutWriting(t *testing.T) {
 					b, _ := json.Marshal(map[string]any{"version": version, "config": map[string]any{}})
 					body = string(b)
 				case "lottery":
-					body = `{"title":"Test","recharge_step":10,"chances_per_step":1,"prizes":[{"name":"Test","amount":1,"probability_bps":10000}]}`
+					body = `{"title":"Test","prizes":[{"name":"Test","amount":1,"probability_bps":10000}]}`
 				}
 				r := gin.New()
 				r.Use(func(c *gin.Context) { c.Set(string(middleware.ContextKeyUserRole), "admin"); c.Next() })

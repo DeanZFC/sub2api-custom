@@ -62,8 +62,6 @@ func spamReportOperationCancellation(reason spamReportSourceReason, kind string)
 	switch reason {
 	case spamSourceWhitelist:
 		detail = "发送者受本群消息治理白名单保护。"
-	case spamSourceChatAuthorized:
-		detail = "发送者受本群聊天授权成员保护。"
 	case spamSourceQQAdmin:
 		detail = "原消息回调标记发送者为 QQ 群主或管理员。"
 	case spamSourceBot:

@@ -293,13 +293,6 @@ func reconcileRemovedGroups(c *Config) {
 		}
 	}
 	c.GroupPolicies = policies
-	admins := []GroupAdmin{}
-	for _, a := range c.GroupAdmins {
-		if c.allows(a.GroupID) {
-			admins = append(admins, a)
-		}
-	}
-	c.GroupAdmins = admins
 	exemptions := []ModerationExemption{}
 	for _, e := range c.Moderation.Exemptions {
 		if c.allows(e.GroupID) {

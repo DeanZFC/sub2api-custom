@@ -334,6 +334,28 @@ export default {
 
   // Payment System
   payment: {
+    qqCheckout: {
+      title: 'QQ 充值付款',
+      intro: '无需登录。付款将充值到发起本次指令的 QQ 已绑定账户，到账账户和金额不可更改。',
+      credit: '预计到账',
+      bonus: '其中赠送',
+      fee: '手续费率（已含在实付金额中）',
+      expires: '付款截止时间',
+      pending: '等待付款。请核对实付金额和币种，本页会自动更新支付结果。',
+      confirming: '正在确认支付及余额入账，请勿重复付款。',
+      completed: '充值已到账，可以返回 QQ 查询余额。',
+      expired: '订单已过期，请勿继续付款。如需充值，请在 QQ 重新发起指令。',
+      closed: '订单状态：{status}。本订单已停止收款，请勿再次付款。',
+      missing: '付款链接不完整，请打开 QQ 机器人发送的完整链接。',
+      invalid: '付款链接无效或已失效，请返回 QQ 查询充值结果；需要充值时重新发起指令。',
+      loadFailed: '暂时无法加载付款信息，请稍后刷新。若已经付款，请勿重复支付。',
+      unavailable: '本单付款信息暂不可用，请刷新或返回 QQ 查看提示。',
+      openPayment: '打开支付页面',
+      refresh: '刷新支付状态',
+      copied: '已复制',
+      copyFailed: '复制失败，请手动复制上方内容。',
+      footer: '此链接仅用于本次充值。请勿转发付款链接。',
+    },
     usdt: {
       "title": "USDT 充值",
       liveRate: '实时汇率',

@@ -4,8 +4,9 @@
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div><h1 class="text-2xl font-semibold">{{ t('qqbot.activitiesTitle') }}</h1>
         <p class="mt-2 text-sm text-gray-500">{{ t('qqbot.activitiesHelp') }}</p></div>
-        <RouterLink v-if="recordsTab" class="btn btn-secondary" :to="{ path: '/admin/qqbot/records', query: { tab: recordsTab } }">{{ t('qqbot.recordsTitle') }}</RouterLink>
+        <RouterLink data-testid="qq-activity-records-link" v-if="recordsTab" class="btn btn-secondary" :to="{ path: '/admin/qqbot/records', query: { tab: recordsTab } }">{{ t('qqbot.recordsTitle') }}</RouterLink>
       </div>
+      <QQBotOperationsNav />
       <nav
         role="tablist"
         :aria-label="t('qqbot.activitiesTitle')"
@@ -39,7 +40,7 @@
           <component
             :is="activeTab.component"
             :key="activeTab.key"
-            v-bind="activeTab.key === 'growth' ? { section: growthSection } : activeTab.key === 'templates' ? { beforeApply } : {}"
+            v-bind="activeTab.key === 'overview' ? { beforeApply } : {}"
             @applied="activityRevision++"
           />
         </KeepAlive>
@@ -53,53 +54,57 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
-import QQBotActivityTemplates from '@/components/admin/qqbot/QQBotActivityTemplates.vue'
+import QQBotOperationsNav from '@/components/admin/qqbot/QQBotOperationsNav.vue'
 import { hasQQDrafts } from '@/components/admin/qqbot/useQQDraft'
 import QQBotCheckinSettings from '@/components/admin/qqbot/QQBotCheckinSettings.vue'
-import QQBotGrowthWorkspace from '@/components/admin/qqbot/QQBotGrowthWorkspace.vue'
+import QQBotGrowthSettings from '@/components/admin/qqbot/QQBotGrowthSettings.vue'
+import QQBotInviteSettings from '@/components/admin/qqbot/QQBotInviteSettings.vue'
+import QQBotOperationsOverview from '@/components/admin/qqbot/QQBotOperationsOverview.vue'
+import QQBotRankingSettings from '@/components/admin/qqbot/QQBotRankingSettings.vue'
 import QQBotLotterySettings from '@/components/admin/qqbot/QQBotLotterySettings.vue'
-import QQActivityPreview from '@/components/admin/qqbot/QQActivityPreview.vue'
 import QQBotRewardCodes from '@/components/admin/qqbot/QQBotRewardCodes.vue'
 
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
-const legacyGrowthSection = computed(() => {
-  const tab = route.query.tab
-  return tab === 'rankings' || tab === 'invite' ? tab : undefined
-})
-const growthSection = computed(() => {
-  const section = legacyGrowthSection.value ?? route.query.section
-  return section === 'rankings' || section === 'invite' ? section : undefined
-})
-watch([() => route.path, () => route.query.tab], ([path, tab]) => {
+// Old links nested invite/rankings under growth, and preview/templates were
+// standalone tabs. Keep bookmarks working after the module navigation change.
+function legacyTab(tab: unknown, section: unknown): string | undefined {
+  if (tab === 'growth' && (section === 'invite' || section === 'rankings')) return section as string
+  if (tab === 'preview' || tab === 'templates') return 'overview'
+  if (tab === 'redemption') return 'rewards'
+  return undefined
+}
+watch([() => route.path, () => route.query.tab, () => route.query.section], ([path, tab, section]) => {
   if (path !== '/admin/qqbot/activities') return
   if (tab === 'transfer') {
     void router.replace({ path: '/admin/qqbot/bindings', query: { tab: 'transfer' } })
-  } else if (legacyGrowthSection.value) {
-    void router.replace({ query: { ...route.query, tab: 'growth', section: legacyGrowthSection.value }, hash: route.hash })
+    return
+  }
+  const replacement = legacyTab(tab, section)
+  if (replacement) {
+    void router.replace({ query: { ...route.query, tab: replacement, section: undefined }, hash: route.hash })
   }
 }, { immediate: true })
 const activityRevision = ref(0)
 function beforeApply() { return !hasQQDrafts(router) || window.confirm(t('qqbot.simple.discardActivities')) }
 const tabs = [
+  { key: 'overview', label: 'qqbot.ops.overview', component: QQBotOperationsOverview },
   { key: 'checkin', label: 'qqbot.checkinTitle', component: QQBotCheckinSettings },
-  { key: 'growth', label: 'qqbot.growth.tab', component: QQBotGrowthWorkspace },
+  { key: 'growth', label: 'qqbot.growth.tab', component: QQBotGrowthSettings },
+  { key: 'invite', label: 'qqbot.inviteTitle', component: QQBotInviteSettings },
+  { key: 'rankings', label: 'qqbot.rankings.tab', component: QQBotRankingSettings },
   { key: 'lottery', label: 'qqbot.lotteryTitle', component: QQBotLotterySettings },
-  { key: 'preview', label: 'qqbot.workspace.preview', component: QQActivityPreview },
-  { key: 'templates', label: 'qqbot.simple.templates', component: QQBotActivityTemplates },
   { key: 'rewards', label: 'qqbot.redemption.title', component: QQBotRewardCodes }
 ] as const
 type ActivityTab = (typeof tabs)[number]['key']
 const activeTab = computed(() => {
-  const tab = route.query.tab
-  const key = legacyGrowthSection.value ? 'growth' : tab === 'redemption' ? 'rewards' : tab
-  return tabs.find(item => item.key === key) ?? tabs[0]
+  const tab = typeof route.query.tab === 'string' ? legacyTab(route.query.tab, route.query.section) ?? route.query.tab : undefined
+  return tabs.find(item => item.key === tab) ?? tabs[0]
 })
 const recordsTab = computed(() => {
   const tab = activeTab.value.key
-  if (tab === 'checkin' || tab === 'lottery') return tab
-  return tab === 'growth' && growthSection.value === 'invite' ? 'invite' : undefined
+  return tab === 'checkin' || tab === 'lottery' || tab === 'invite' ? tab : undefined
 })
 
 async function selectTab(tab: ActivityTab) {

@@ -63,38 +63,33 @@
         <fieldset class="min-w-0 space-y-4" :disabled="busy">
           <legend class="mb-2 font-medium">{{ t('qqbot.growth.repeatTitle') }}</legend>
           <p class="rounded-lg bg-gray-50 p-3 text-sm text-gray-600 dark:bg-dark-800 dark:text-gray-300">{{ t('qqbot.growth.periodicIdentityHelp') }}</p>
-          <article v-for="(task, index) in form.growth.periodic_tasks" :key="task.id" data-testid="periodic-task" class="space-y-4 rounded-lg border p-4 dark:border-dark-700">
+          <article v-for="(task, index) in visiblePeriodicTasks" :key="task.id" data-testid="periodic-task" class="space-y-4 rounded-lg border p-4 dark:border-dark-700">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <h3 class="font-medium">{{ t('qqbot.growth.taskNumber', { number: index + 1 }) }}</h3>
               <div class="flex items-center gap-4">
                 <label class="flex items-center gap-2 text-sm"><input v-model="task.enabled" :data-testid="'periodic-enabled-' + index" type="checkbox" />{{ t('qqbot.growth.enabled') }}</label>
-                <button type="button" class="text-sm text-red-600 hover:text-red-700 dark:text-red-400" :data-testid="'periodic-remove-' + index" :aria-label="t('qqbot.growth.removeTask', { number: index + 1 })" @click="form.growth.periodic_tasks.splice(index, 1)">{{ t('common.delete') }}</button>
+                <button type="button" class="text-sm text-red-600 hover:text-red-700 dark:text-red-400" :data-testid="'periodic-remove-' + index" :aria-label="t('qqbot.growth.removeTask', { number: index + 1 })" @click="removePeriodicTask(task.id)">{{ t('common.delete') }}</button>
               </div>
             </div>
             <div class="grid gap-4 sm:grid-cols-2">
               <label class="block space-y-1">{{ t('qqbot.growth.name') }}<input v-model="task.name" :data-testid="'periodic-name-' + index" maxlength="40" required class="input" /></label>
               <label class="block space-y-1">{{ t('qqbot.growth.kind') }}
-                <select v-if="task.live_lottery_recharge" class="input" :data-testid="'periodic-kind-' + index" disabled>
-                  <option>{{ t('qqbot.growth.lotteryRechargeKind') }}</option>
-                </select>
-                <select v-else v-model="task.kind" :data-testid="'periodic-kind-' + index" class="input" @change="changeTaskKind(task)">
+                <select v-model="task.kind" :data-testid="'periodic-kind-' + index" class="input" @change="changeTaskKind(task)">
                   <option v-for="kind in periodicKinds" :key="kind" :value="kind">{{ t('qqbot.growth.kinds.' + kind) }}</option>
                 </select>
               </label>
-              <label class="block space-y-1">{{ t('qqbot.growth.periodicTargets.' + task.kind) }}<input v-model.number="task.target" :data-testid="'periodic-target-' + index" type="number" :min="isAmountKind(task.kind) ? 0.01 : 1" :max="targetLimit(task.kind, task.period)" :step="task.live_lottery_recharge ? 'any' : isAmountKind(task.kind) ? 0.01 : 1" required class="input" /></label>
+              <label class="block space-y-1">{{ t('qqbot.growth.periodicTargets.' + task.kind) }}<input v-model.number="task.target" :data-testid="'periodic-target-' + index" type="number" :min="isAmountKind(task.kind) ? 0.01 : 1" :max="targetLimit(task.kind, task.period)" :step="isAmountKind(task.kind) ? 0.01 : 1" required class="input" /></label>
               <label v-if="isDailyAmountKind(task.kind)" class="block space-y-1">{{ t('qqbot.growth.dailyAmount') }}<input v-model.number="task.daily_amount" :data-testid="'periodic-daily-amount-' + index" type="number" min="0.01" max="1000000000" step="0.01" required class="input" /></label>
             </div>
-            <QQBotGrowthRewardFields v-model="task.reward" prefix="periodic" :index="index" :allowed-types="task.live_lottery_recharge ? ['chances'] : undefined" :minimum-quantity="task.live_lottery_recharge ? 1 : undefined" />
+            <QQBotGrowthRewardFields v-model="task.reward" prefix="periodic" :index="index" />
             <p class="text-sm text-gray-500">{{ t('qqbot.growth.typeHelp.' + task.kind) }}</p>
-            <p v-if="task.live_lottery_recharge" class="text-sm text-gray-500">{{ t('qqbot.growth.lotteryRechargeHelp') }}</p>
             <template v-if="isDailyAmountKind(task.kind)"><p class="text-sm text-gray-500">{{ t('qqbot.growth.dailyAmountHelp') }}</p><p class="text-sm text-gray-500">{{ t('qqbot.growth.periodicDailyAmountHelp') }}</p></template>
           </article>
-          <p v-if="!form.growth.periodic_tasks.length" class="rounded-lg border border-dashed p-6 text-center text-sm text-gray-500 dark:border-dark-700">{{ t('qqbot.growth.empty') }}</p>
+          <p v-if="!visiblePeriodicTasks.length" class="rounded-lg border border-dashed p-6 text-center text-sm text-gray-500 dark:border-dark-700">{{ t('qqbot.growth.empty') }}</p>
           <div class="flex flex-wrap items-end gap-3">
             <label class="min-w-0 flex-1 space-y-1">{{ t('qqbot.growth.preset') }}
               <select v-model="newPeriodicKind" data-testid="periodic-preset" class="input">
                 <option v-for="kind in periodicKinds" :key="kind" :value="kind">{{ t('qqbot.growth.kinds.' + kind) }}</option>
-                <option value="live_lottery_recharge" :disabled="hasLotteryRechargeTask">{{ t('qqbot.growth.lotteryRechargeKind') }}</option>
               </select>
             </label>
             <button type="button" class="btn btn-secondary" data-testid="add-periodic-task" :disabled="!canAddPeriodicTask" @click="addTask('periodic_tasks')">{{ t('qqbot.growth.addTask') }}</button>
@@ -125,14 +120,14 @@ const periodicKinds: QQGrowthTaskKind[] = ['usage_amount', 'usage_tokens', 'usag
 const targets: Record<QQGrowthTaskKind, number> = { binding: 1, usage_count: 10, checkin_total: 7, checkin_streak: 7, recharge_total: 10, usage_tokens: 1_000_000, usage_amount: 10, usage_days: 3, model_count: 3, invite_count: 3, usage_amount_days: 7, usage_amount_streak: 7, recharge_days: 7, recharge_streak: 7 }
 const maxTasks = 12
 const newTaskKind = ref<QQGrowthTaskKind>('usage_count')
-const newPeriodicKind = ref<QQGrowthTaskKind | 'live_lottery_recharge'>('usage_amount')
+const newPeriodicKind = ref<QQGrowthTaskKind>('usage_amount')
 const form = ref<QQCheckinConfig | null>(null)
 const persistedTaskIDs = ref(new Set<string>())
 const tasksDraft = useQQDraft(() => form.value?.growth.tasks)
 const periodicDraft = useQQDraft(() => form.value?.growth.periodic_tasks)
-const periodicTaskCount = computed(() => form.value?.growth.periodic_tasks.filter(task => !task.live_lottery_recharge).length ?? 0)
-const hasLotteryRechargeTask = computed(() => form.value?.growth.periodic_tasks.some(task => task.live_lottery_recharge) ?? false)
-const canAddPeriodicTask = computed(() => newPeriodicKind.value === 'live_lottery_recharge' ? !hasLotteryRechargeTask.value : periodicTaskCount.value < maxTasks)
+const visiblePeriodicTasks = computed(() => form.value?.growth.periodic_tasks ?? [])
+const periodicTaskCount = computed(() => visiblePeriodicTasks.value.length)
+const canAddPeriodicTask = computed(() => periodicTaskCount.value < maxTasks)
 const enabledTasks = computed(() => form.value?.growth.tasks.filter(task => task.enabled && rewardEnabled(task.reward)).length ?? 0)
 const busy = ref(false)
 const error = ref('')
@@ -186,10 +181,8 @@ function targetLimit(kind: QQGrowthTaskKind, period?: QQGrowthTaskPeriod) {
 function addTask(section: 'tasks' | 'periodic_tasks') {
   if (!form.value || busy.value) return
   if (section === 'tasks' ? form.value.growth.tasks.length >= maxTasks : !canAddPeriodicTask.value) return
-  const selectedKind = section === 'tasks' ? newTaskKind.value : newPeriodicKind.value
-  const liveLotteryRecharge = selectedKind === 'live_lottery_recharge'
-  const kind = liveLotteryRecharge ? 'recharge_total' : selectedKind
-  const name = t(liveLotteryRecharge ? 'qqbot.growth.lotteryRechargeName' : 'qqbot.growth.kinds.' + kind)
+  const kind = section === 'tasks' ? newTaskKind.value : newPeriodicKind.value
+  const name = t('qqbot.growth.kinds.' + kind)
   form.value.growth[section].push({
     id: 'task_' + crypto.randomUUID().replace(/-/g, ''),
     name: Array.from(name).slice(0, 40).join(''),
@@ -197,26 +190,27 @@ function addTask(section: 'tasks' | 'periodic_tasks') {
     target: targets[kind],
     ...(section === 'tasks' || isDailyAmountKind(kind) ? { period: 'once' as const } : {}),
     ...(isDailyAmountKind(kind) ? { daily_amount: 10 } : {}),
-    ...(liveLotteryRecharge ? { live_lottery_recharge: true } : {}),
     chances: 1,
     reward: normalizeGrowthReward(undefined, 1),
     enabled: false
   })
-  if (liveLotteryRecharge) newPeriodicKind.value = 'usage_amount'
+}
+
+function removePeriodicTask(id: string) {
+  if (!form.value || busy.value) return
+  const index = form.value.growth.periodic_tasks.findIndex(task => task.id === id)
+  if (index >= 0) form.value.growth.periodic_tasks.splice(index, 1)
 }
 
 function validTask(task: QQGrowthTask) {
   if (!Number.isFinite(task.target)) return false
-  const validTargetPrecision = task.live_lottery_recharge
-    ? Math.abs(task.target * 100 - Math.round(task.target * 100)) <= 0.001
-    : isAmountKind(task.kind) ? Number(task.target.toFixed(2)) === task.target : Number.isInteger(task.target)
+  const validTargetPrecision = isAmountKind(task.kind) ? Number(task.target.toFixed(2)) === task.target : Number.isInteger(task.target)
   return task.name.trim().length > 0 && Array.from(task.name).length <= 40 && !/[\r\n\t]/.test(task.name)
     && kinds.includes(task.kind) && taskKinds(task.period).includes(task.kind) && (!task.period || periods.includes(task.period)) && task.target >= (isAmountKind(task.kind) ? 0.01 : 1)
     && task.target <= targetLimit(task.kind, task.period)
     && validTargetPrecision
     && (!isDailyAmountKind(task.kind) || (typeof task.daily_amount === 'number' && Number.isFinite(task.daily_amount) && task.daily_amount >= 0.01 && task.daily_amount <= 1_000_000_000 && Number(task.daily_amount.toFixed(2)) === task.daily_amount))
     && validGrowthReward(task.reward)
-    && (!task.live_lottery_recharge || (task.kind === 'recharge_total' && task.reward.type === 'chances' && task.reward.quantity >= 1))
 }
 
 function updateSavedRevision(section: string, saved: QQCheckinConfig) {
@@ -230,8 +224,7 @@ async function save(section: 'tasks' | 'periodic_tasks') {
   if (!form.value || busy.value) return
   error.value = ''; notice.value = ''
   const tasks = form.value.growth[section]
-  const count = section === 'tasks' ? tasks.length : periodicTaskCount.value
-  if (count > maxTasks || !tasks.every(task => validTask(task) && (section === 'tasks' || periodicKinds.includes(task.kind)))) {
+  if (tasks.length > maxTasks || !tasks.every(task => validTask(task) && (section === 'tasks' || periodicKinds.includes(task.kind)))) {
     error.value = t('qqbot.growth.invalidTask')
     return
   }

@@ -153,9 +153,6 @@ func validateConfig(c Config) error {
 	if err := validateCustomCommands(c.CustomCommands); err != nil {
 		return err
 	}
-	if err := validateGroupAdmins(c); err != nil {
-		return err
-	}
 	if err := validateSiteKnowledge(c.SiteKnowledge); err != nil {
 		return err
 	}
@@ -307,7 +304,6 @@ func (s *Service) saveConfigTransaction(ctx context.Context, update func(*sql.Tx
 	c.SiteKnowledge = normalizeSiteKnowledge(old.SiteKnowledge, c.SiteKnowledge)
 	c.Autonomous = normalizeAutonomous(old.Autonomous, c.Autonomous)
 	c.AppID = strings.TrimSpace(c.AppID)
-	c.GroupAdmins = normalizeGroupAdmins(c.GroupAdmins)
 	c.Moderation.Exemptions = normalizeModerationExemptions(c.Moderation.Exemptions)
 	c.BaseURL = strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
 	c.ImageBaseURL = strings.TrimRight(strings.TrimSpace(c.ImageBaseURL), "/")
@@ -388,7 +384,7 @@ func (s *Service) saveConfigTransaction(ctx context.Context, update func(*sql.Tx
 		}
 		changedSections := []string{section}
 		if section == "groups" {
-			for _, dependent := range []string{"autonomous", "moderation", "notifications", "group-admins"} {
+			for _, dependent := range []string{"autonomous", "moderation", "notifications"} {
 				if sectionVersion(old, dependent) != sectionVersion(c, dependent) {
 					changedSections = append(changedSections, dependent)
 				}

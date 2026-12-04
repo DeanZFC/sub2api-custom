@@ -13,7 +13,7 @@ import (
 )
 
 func TestSplitCommandsKeepRepliesFocusedAndDeduplicateDraw(t *testing.T) {
-	s, db, c, uid, _ := lotteryFixture(t, 20)
+	s, db, c, uid, _ := lotteryFixture(t, 2)
 	insightsUsageTable(t, db)
 	ctx := context.Background()
 	require.NoError(t, s.SaveCheckinConfig(WithCheckinSection(ctx, "tasks"), CheckinConfig{
@@ -37,11 +37,11 @@ func TestSplitCommandsKeepRepliesFocusedAndDeduplicateDraw(t *testing.T) {
 		cmd, want string
 		absent    []string
 	}{
-		{"/我的余额", "USD 12.50", []string{"今日用量", "累计奖励", "剩余抽奖"}},
-		{"我的余额", "USD 12.50", []string{"今日用量", "累计奖励", "剩余抽奖"}},
-		{"/余额", "USD 12.50", []string{"今日用量", "累计奖励", "剩余抽奖"}},
-		{"余额", "USD 12.50", []string{"今日用量", "累计奖励", "剩余抽奖"}},
-		{"/今日用量", "今日用量", []string{"账户额度", "累计奖励", "抽奖次数"}},
+		{"/我的余额", "已私发", []string{"USD 12.50", "今日用量", "累计奖励", "剩余抽奖"}},
+		{"我的余额", "已私发", []string{"USD 12.50", "今日用量", "累计奖励", "剩余抽奖"}},
+		{"/余额", "已私发", []string{"USD 12.50", "今日用量", "累计奖励", "剩余抽奖"}},
+		{"余额", "已私发", []string{"USD 12.50", "今日用量", "累计奖励", "剩余抽奖"}},
+		{"/今日用量", "已私发", []string{"账户额度", "累计奖励", "抽奖次数"}},
 		{"/我的奖励", "奖励", []string{"今日用量", "抽奖规则", "成长任务"}},
 		{"/抽奖次数", "剩余", []string{"今日用量", "邀请规则"}},
 		{"/我的邀请", "邀请", []string{"今日用量", "成长任务"}},

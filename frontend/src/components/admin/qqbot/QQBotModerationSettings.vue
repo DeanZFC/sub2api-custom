@@ -32,10 +32,10 @@
         </div>
         <p class="text-xs text-gray-500">{{ t('qqbot.moderation.exemptionsHelp') }}</p>
         <div v-for="(exemption, index) in value.exemptions" :key="index" class="grid items-end gap-3 rounded-lg border p-3 md:grid-cols-[1fr_1fr_auto] dark:border-dark-700" data-testid="moderation-exemption-entry">
-          <label class="min-w-0 space-y-1 text-sm">{{ t('qqbot.groupAdmins.group') }}<select :value="exemption.group_id" required class="input" data-testid="moderation-exempt-group" @change="changeExemptionGroup(index, $event)"><option v-for="group in [...new Set([...effectiveGroups, exemption.group_id])]" :key="group" :value="group">{{ groupLabels?.[group] || group }}</option></select></label>
+          <label class="min-w-0 space-y-1 text-sm">{{ t('qqbot.memberPicker.internalGroup') }}<select :value="exemption.group_id" required class="input" data-testid="moderation-exempt-group" @change="changeExemptionGroup(index, $event)"><option v-for="group in [...new Set([...effectiveGroups, exemption.group_id])]" :key="group" :value="group">{{ groupLabels?.[group] || group }}</option></select></label>
           <div class="min-w-0 space-y-3" data-testid="moderation-exempt-member">
             <QQMemberPicker :key="JSON.stringify([appId, exemption.group_id])" :model-value="exemption.member_id" :group-id="exemption.group_id" :app-id="appId" :selected-label="exemption.nickname" :disabled="disabled || !moderationEnabled" required @update:model-value="updateExemptionMember(index, $event)" @select="selectExemption(index, $event)" />
-            <label class="block space-y-1 text-sm">{{ t('qqbot.groupAdmins.nickname') }}<input v-model.trim="exemption.nickname" class="input" maxlength="100" data-testid="moderation-exempt-nickname" /></label>
+            <label class="block space-y-1 text-sm">{{ t('qqbot.memberPicker.nickname') }}<input v-model.trim="exemption.nickname" class="input" maxlength="100" data-testid="moderation-exempt-nickname" /></label>
           </div>
           <button type="button" class="btn btn-secondary" :aria-label="t('qqbot.moderation.removeExemption', { index: index + 1 })" @click="value.exemptions.splice(index, 1)">{{ t('common.delete') }}</button>
         </div>
@@ -46,8 +46,8 @@
       <p class="text-xs text-gray-500">{{ t('qqbot.moderation.recordsHelp') }}</p>
       <p v-if="!runtime?.moderation_records?.length" class="text-sm text-gray-500">{{ t('qqbot.moderation.empty') }}</p>
       <article v-for="record in runtime?.moderation_records ?? []" :key="record.id" class="space-y-1 rounded-lg border p-3 text-sm dark:border-dark-700" data-testid="moderation-record">
-        <p class="break-all">{{ t('qqbot.groupAdmins.group') }}: {{ record.group_id }}</p>
-        <p class="break-all">{{ t('qqbot.groupAdmins.member') }}: {{ record.member_id }}</p>
+        <p class="break-all">{{ t('qqbot.memberPicker.internalGroup') }}: {{ record.group_id }}</p>
+        <p class="break-all">{{ t('qqbot.memberPicker.member') }}: {{ record.member_id }}</p>
         <p>{{ new Date(record.created_at).toLocaleString() }} · {{ label('reasons', record.reason) }}</p>
         <p>{{ t('qqbot.moderation.muteResult', { minutes: record.mute_seconds / 60, status: label('statuses', record.mute_status) }) }}</p>
         <p>{{ t('qqbot.moderation.recallResult', { succeeded: record.recall_succeeded, total: record.recall_total, pending: record.pending }) }}</p>

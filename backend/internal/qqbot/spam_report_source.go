@@ -36,7 +36,7 @@ func (c Config) reportsSpam(group string) bool {
 // Model and credential changes invalidate a verdict as well as policy changes.
 func spamReportPolicy(c Config) string {
 	raw, _ := json.Marshal([]any{"spam-report-v2-30m", c.Enabled, c.AppID, c.Sandbox, c.AllowedGroups,
-		c.Moderation, c.GroupAdmins, c.BaseURL, c.APIKey, c.ChatModel, c.ChatProtocol})
+		c.Moderation, c.BaseURL, c.APIKey, c.ChatModel, c.ChatProtocol})
 	mac := hmac.New(sha256.New, []byte(c.AppSecret))
 	_, _ = mac.Write(raw)
 	return hex.EncodeToString(mac.Sum(nil))
@@ -339,10 +339,6 @@ func resetSpamReports(ctx context.Context, tx *sql.Tx, old, current Config) erro
 	if err != nil {
 		return err
 	}
-	admins, err := json.Marshal(current.GroupAdmins)
-	if err != nil {
-		return err
-	}
 	groups := []string{}
 	for _, group := range current.Moderation.Groups {
 		if current.reportsSpam(group) {
@@ -354,22 +350,20 @@ func resetSpamReports(ctx context.Context, tx *sql.Tx, old, current Config) erro
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE qq_bot_spam_reports r SET status='cancelled',reason=CASE
- WHEN r.app_id<>$2 OR r.sandbox<>$3 THEN $7
+ WHEN r.app_id<>$2 OR r.sandbox<>$3 THEN $6
  WHEN EXISTS(SELECT 1 FROM jsonb_to_recordset(COALESCE(NULLIF($4::jsonb,'null'::jsonb),'[]'::jsonb)) AS e(group_id text,member_id text)
- WHERE e.group_id=r.group_id AND e.member_id=r.member_id) THEN $8
- WHEN EXISTS(SELECT 1 FROM jsonb_to_recordset(COALESCE(NULLIF($5::jsonb,'null'::jsonb),'[]'::jsonb)) AS a(app_id text,group_id text,member_id text)
- WHERE a.app_id=r.app_id AND a.group_id=r.group_id AND a.member_id=r.member_id) THEN $9
- WHEN NOT ($6::jsonb ? r.group_id) THEN $10 ELSE $7 END,finished_at=NOW()
+ WHERE e.group_id=r.group_id AND e.member_id=r.member_id) THEN $7
+ WHEN NOT ($5::jsonb ? r.group_id) THEN $8 ELSE $6 END,finished_at=NOW()
  WHERE app_id=$1 AND (status='evaluating' OR (status='queued' AND EXISTS
  (SELECT 1 FROM qq_bot_moderation_operations o WHERE o.incident_id=r.incident_id AND o.status IN ('queued','started'))))`, old.AppID,
-		current.AppID, current.Sandbox, string(exemptions), string(admins), string(activeGroups),
-		spamSourcePolicyChanged.audit(), spamSourceWhitelistChanged.audit(), spamSourceChatAuthorizationChanged.audit(), spamSourcePolicyDisabled.audit()); err != nil {
+		current.AppID, current.Sandbox, string(exemptions), string(activeGroups),
+		spamSourcePolicyChanged.audit(), spamSourceWhitelistChanged.audit(), spamSourcePolicyDisabled.audit()); err != nil {
 		return err
 	}
 	// Never copy arbitrary persisted reason text into an operation's public
 	// audit. Select a fixed, operation-specific explanation by known code only.
 	operationReasons := map[string]map[string]string{}
-	for _, reason := range []spamReportSourceReason{spamSourcePolicyChanged, spamSourceWhitelistChanged, spamSourceChatAuthorizationChanged, spamSourcePolicyDisabled} {
+	for _, reason := range []spamReportSourceReason{spamSourcePolicyChanged, spamSourceWhitelistChanged, spamSourcePolicyDisabled} {
 		operationReasons[string(reason)] = map[string]string{
 			"recall": spamReportOperationCancellation(reason, "recall"),
 			"mute":   spamReportOperationCancellation(reason, "mute"),

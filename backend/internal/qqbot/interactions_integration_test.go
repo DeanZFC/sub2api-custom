@@ -115,7 +115,7 @@ func TestHelpInteractionClickerIdentityAndConcurrentDeduplication(t *testing.T) 
 }
 
 func TestRetiredLotteryCallbackCannotSpend(t *testing.T) {
-	s, db, c, uid, _ := lotteryFixture(t, 20)
+	s, db, c, uid, _ := lotteryFixture(t, 2)
 	recorder := mockHelpInteractions(t, s, false)
 	ctx := context.Background()
 	old := testHelpInteraction("lottery-click", "lottery", "member")

@@ -386,6 +386,12 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/payment/qq',
+    name: 'QQPayment',
+    component: () => import('@/views/user/QQPaymentView.vue'),
+    meta: { requiresAuth: false, requiresAdmin: false, title: 'QQ Payment', titleKey: 'payment.qqCheckout.title', requiresPayment: false }
+  },
+  {
     path: '/payment/result',
     name: 'PaymentResult',
     component: () => import('@/views/user/PaymentResultView.vue'),
@@ -910,7 +916,7 @@ let authInitialized = false
 const navigationLoading = useNavigationLoadingState()
 // 延迟初始化预加载，传入 router 实例
 let routePrefetch: ReturnType<typeof useRoutePrefetch> | null = null
-const BACKEND_MODE_ALLOWED_PATHS = ['/login', '/key-usage', '/setup', '/payment/result', '/payment/airwallex', '/legal']
+const BACKEND_MODE_ALLOWED_PATHS = ['/login', '/key-usage', '/setup', '/payment/result', '/payment/qq', '/payment/airwallex', '/legal']
 const BACKEND_MODE_CALLBACK_PATHS = [
   '/qqbot/bind',
   '/qqbot/transfer',

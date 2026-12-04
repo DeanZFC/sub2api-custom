@@ -36,19 +36,21 @@ func TestNaturalBalanceRequestsReadSenderWithoutChatQuotaOrModels(t *testing.T) 
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = db.Close() })
 				query := mock.ExpectQuery(regexp.QuoteMeta(`SELECT u.balance FROM qq_bot_bindings b JOIN users u ON u.id=b.user_id WHERE b.app_id=$1 AND b.member_id=$2 AND u.deleted_at IS NULL AND u.status='active'`)).WithArgs("app", "sender")
-				want := "USD 12.50"
+				wantPrivate, wantGroup := "", ""
 				switch state {
 				case "bound":
 					query.WillReturnRows(sqlmock.NewRows([]string{"balance"}).AddRow(12.5))
+					wantPrivate, wantGroup = "USD 12.50", "已私发"
 				case "unbound":
 					query.WillReturnError(sql.ErrNoRows)
-					want = bindFirst
+					wantGroup = bindFirst
 				case "read failure":
 					query.WillReturnError(sql.ErrConnDone)
-					want = "账户信息查询失败，请稍后重试。"
+					wantPrivate, wantGroup = "账户信息查询失败，请稍后重试。", "已私发"
 				}
 				mock.ExpectExec("INSERT INTO qq_bot_message_references").WithArgs("app", "group", "sent", "", sqlmock.AnyArg(), false, false, "", "").WillReturnResult(sqlmock.NewResult(0, 1))
 				var replies []string
+				private := ""
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					switch r.URL.Path {
 					case "/token":
@@ -58,6 +60,9 @@ func TestNaturalBalanceRequestsReadSenderWithoutChatQuotaOrModels(t *testing.T) 
 					case "/v2/groups/group/messages":
 						replies = append(replies, readQQTestReply(t, r).text())
 						_, _ = w.Write([]byte(`{"id":"sent"}`))
+					case "/v2/users/sender/messages":
+						private = readQQTestReply(t, r).text()
+						_, _ = w.Write([]byte(`{"id":"private"}`))
 					default:
 						t.Errorf("personal query called unexpected endpoint: %s", r.URL.Path)
 						w.WriteHeader(http.StatusNotFound)
@@ -74,7 +79,13 @@ func TestNaturalBalanceRequestsReadSenderWithoutChatQuotaOrModels(t *testing.T) 
 				j := Job{AppID: c.AppID, EventType: eventType, GroupID: "group", MemberID: "sender", MessageID: "question", CreatedAt: time.Now()}
 				require.NoError(t, s.message(context.Background(), c, &j, e))
 				require.Len(t, replies, 1)
-				require.Contains(t, replies[0], want)
+				require.Contains(t, replies[0], wantGroup)
+				if wantPrivate == "" {
+					require.Empty(t, private, "unbound accounts get group guidance, not a private message")
+				} else {
+					require.Contains(t, private, wantPrivate)
+					require.NotContains(t, replies[0], wantPrivate, "private results never appear in the group")
+				}
 				require.False(t, j.ShareHistory)
 				require.NoError(t, mock.ExpectationsWereMet())
 			})

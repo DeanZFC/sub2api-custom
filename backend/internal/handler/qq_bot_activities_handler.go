@@ -197,3 +197,41 @@ func (h *QQBotHandler) ListLotteryDraws(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	response.Success(c, out)
 }
+
+func (h *QQBotHandler) GetRecommendationConfig(c *gin.Context) {
+	if !requireQQBotAdmin(c) {
+		return
+	}
+	cfg, err := h.bot.RecommendationConfig(c.Request.Context())
+	if err != nil {
+		response.InternalError(c, "读取模型推荐配置失败")
+		return
+	}
+	c.Header("ETag", `"`+qqbot.ConfigVersion(cfg)+`"`)
+	c.Header("Cache-Control", "no-store")
+	response.Success(c, cfg)
+}
+
+func (h *QQBotHandler) SaveRecommendationConfig(c *gin.Context) {
+	if !requireQQBotAdmin(c) {
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 65536)
+	var cfg qqbot.RecommendationConfig
+	if c.ShouldBindJSON(&cfg) != nil {
+		response.BadRequest(c, "模型推荐配置格式不正确")
+		return
+	}
+	if err := h.bot.SaveRecommendationConfig(qqbot.WithConfigVersion(c.Request.Context(), c.GetHeader("If-Match")), cfg); err != nil {
+		qqBotConfigError(c, err)
+		return
+	}
+	saved, readErr := h.bot.RecommendationConfig(c.Request.Context())
+	if readErr != nil {
+		response.InternalError(c, "配置已保存，重新加载失败")
+		return
+	}
+	c.Header("ETag", `"`+qqbot.ConfigVersion(saved)+`"`)
+	c.Header("Cache-Control", "no-store")
+	response.Success(c, saved)
+}

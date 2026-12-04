@@ -64,8 +64,8 @@ func normalizeAnnouncement(req AnnouncementRequest) (AnnouncementRequest, error)
 	if announcementMentionTag.MatchString(req.Text) {
 		return invalid("请使用“@所有人”开关，不要在正文填写 QQ 提及标签")
 	}
-	if len(req.Groups) < 1 || len(req.Groups) > 100 {
-		return invalid("请明确选择 1～100 个接收公告的群")
+	if len(req.Groups) > 100 {
+		return invalid("接收公告的群不能超过 100 个")
 	}
 	req.Groups = slices.Clone(req.Groups)
 	for _, group := range req.Groups {
@@ -102,6 +102,16 @@ func (s *Service) SendAnnouncement(ctx context.Context, req AnnouncementRequest)
 	}
 	if !c.Enabled || c.AppSecret == "" {
 		return out, ErrDisabled
+	}
+	// Single-group installs send to the allowed list by default. Explicit
+	// recipients remain supported for older clients.
+	if len(req.Groups) == 0 {
+		req.Groups = slices.Clone(c.AllowedGroups)
+		if len(req.Groups) == 0 {
+			return out, fmt.Errorf("%w：请先在群管理中保存允许群", ErrAnnouncementInvalid)
+		}
+		slices.Sort(req.Groups)
+		req.Groups = slices.Compact(req.Groups)
 	}
 	for _, group := range req.Groups {
 		if !c.allows(group) || c.groupPolicy(group).DisableNotifications {

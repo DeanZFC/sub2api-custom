@@ -40,13 +40,11 @@
       <form class="flex flex-wrap gap-3" @submit.prevent="lookup"><label class="min-w-0 flex-1"><span class="sr-only">{{ t('qqbot.userID') }}</span><input v-model="userID" class="input" :placeholder="t('qqbot.userID')" type="number" min="1" step="1" required /></label><button class="btn btn-secondary" :disabled="lookingUp">{{ t('common.search') }}</button></form>
       <p v-if="lookupError" role="alert" class="text-red-600">{{ lookupError }}</p>
       <dl v-if="state" class="grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
-        <div><dt class="text-gray-500">{{ t('qqbot.eligibleRecharge') }}</dt><dd class="mt-1 font-semibold">${{ state.recharge_total.toFixed(2) }}</dd></div>
         <div><dt class="text-gray-500">{{ t('qqbot.earnedChances') }}</dt><dd class="mt-1 font-semibold">{{ state.earned }}</dd></div>
         <div><dt class="text-gray-500">{{ t('qqbot.bonusChances') }}</dt><dd class="mt-1 font-semibold">{{ state.bonus_chances || 0 }}</dd></div>
         <div><dt class="text-gray-500">{{ t('qqbot.usedChances') }}</dt><dd class="mt-1 font-semibold">{{ state.used }}</dd></div>
         <div><dt class="text-gray-500">{{ t('qqbot.remainingChances') }}</dt><dd class="mt-1 font-semibold">{{ state.remaining }}</dd></div>
       </dl>
-      <p v-if="state && state.next_recharge > 0" class="text-sm text-gray-500">{{ t('qqbot.nextRecharge', { amount: state.next_recharge.toFixed(2) }) }}</p>
       <p v-if="state && state.draws_until_guarantee > 0" class="text-sm text-primary-600 dark:text-primary-400">{{ t('qqbot.guaranteeProgress', { every: state.guarantee_every, count: state.draws_until_guarantee }) }}</p>
     </section>
 
@@ -61,7 +59,7 @@ import { qqbotAPI, type QQLotteryConfig, type QQLotteryState } from '@/api/qqbot
 import { validCouponReward } from './rewardItems'
 const { t } = useI18n()
 const form = ref<QQLotteryConfig | null>(null)
-const { dirty, markSaved } = useQQDraft(form)
+const { dirty, markSaved } = useQQDraft(() => form.value)
 const saving = ref(false)
 const error = ref('')
 const notice = ref('')
@@ -98,7 +96,10 @@ function addPrize() { form.value?.prizes.push({ name: '', amount: 0, probability
 function addGuaranteePrize() { form.value?.guarantee_prizes.push({ name: '', amount: 0, probability_bps: Math.max(1, 10000 - guaranteeProbabilityTotal.value) }) }
 function normalizeConfig(config: QQLotteryConfig): QQLotteryConfig {
   return {
-    ...config,
+    _version: config._version,
+    enabled: config.enabled,
+    title: config.title,
+    prizes: config.prizes,
     guarantee_enabled: config.guarantee_enabled ?? false,
     guarantee_every: config.guarantee_every || 10,
     guarantee_prizes: config.guarantee_prizes?.length ? config.guarantee_prizes : [{ name: t('qqbot.defaultGuaranteePrize'), amount: 1, probability_bps: 10000 }]

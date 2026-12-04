@@ -341,7 +341,7 @@ func TestRemovedAndUnknownCommandsDoNotCallModelsOrAccessData(t *testing.T) {
 	require.NoError(t, s.message(context.Background(), c, &j, Event{Content: "/帮助"}))
 	help := strings.Join(replies[before:], "\n")
 	require.Contains(t, help, "我的余额")
-	require.Contains(t, help, "成长任务")
+	require.NotContains(t, help, "成长任务", "unconfigured activities must stay out of help")
 	for _, removed := range []string{"/查看结果", "/新对话", "/清空"} {
 		require.NotContains(t, help, removed)
 	}

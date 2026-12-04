@@ -29,7 +29,7 @@ func loadActivityBundle(ctx context.Context, db queryRower, c Config) (ActivityB
 	if b.Checkin, err = loadCheckinConfig(ctx, db, c.CheckinReward); err != nil {
 		return b, err
 	}
-	if b.Lottery, err = readLotteryConfig(ctx, db); err != nil {
+	if b.Lottery, err = loadLotteryConfig(ctx, db); err != nil {
 		return b, err
 	}
 	if b.Ranking, err = loadRankingConfig(ctx, db, c.AppID); err != nil {
@@ -90,19 +90,14 @@ func activityTemplate(old ActivityBundle, name string) ActivityBundle {
 		}
 	}
 	b.Checkin.Growth.Tasks = tasks
-	replacedRechargeTask := false
-	for i, task := range b.Checkin.Growth.PeriodicTasks {
-		if task.LiveLotteryRecharge {
-			rechargeTask := newLotteryRechargeTask(10, 1)
-			rechargeTask.ID = task.ID
-			b.Checkin.Growth.PeriodicTasks[i] = rechargeTask
-			replacedRechargeTask = true
-			break
+	// Drop retired live recharge tasks from templates as well.
+	periodic := b.Checkin.Growth.PeriodicTasks[:0]
+	for _, task := range b.Checkin.Growth.PeriodicTasks {
+		if !task.retiredLotteryRecharge {
+			periodic = append(periodic, task)
 		}
 	}
-	if !replacedRechargeTask {
-		b.Checkin.Growth.appendLotteryRechargeTask(10, 1)
-	}
+	b.Checkin.Growth.PeriodicTasks = periodic
 	b.Lottery.Enabled = name == "active"
 	b.Lottery.Title = "幸运抽奖"
 	b.Lottery.Prizes = []LotteryPrize{{Name: "普通奖励", Amount: .01, ProbabilityBPS: 9000}, {Name: "幸运奖励", Amount: .1, ProbabilityBPS: 1000}}

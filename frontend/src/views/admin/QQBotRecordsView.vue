@@ -135,7 +135,7 @@ const tabs = [
   { key: 'invite', label: 'qqbot.inviteRecords' }
 ] as const
 const activeTab = computed<QQActivityKind>(() => tabs.find(tab => tab.key === route.query.tab)?.key ?? 'checkin')
-const activitySettingsQuery = computed(() => activeTab.value === 'invite' ? { tab: 'growth', section: 'invite' } : { tab: activeTab.value })
+const activitySettingsQuery = computed(() => ({ tab: activeTab.value }))
 function emptyState() { return { search: '', appliedSearch: '', loading: false, loaded: false, error: '', data: { items: [], total: 0, page: 1, page_size: 20 } as QQActivityRecordsPage } }
 const states = reactive({ checkin: emptyState(), lottery: emptyState(), invite: emptyState() })
 const state = computed(() => states[activeTab.value])

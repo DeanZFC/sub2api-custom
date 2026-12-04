@@ -48,18 +48,23 @@ func periodicProgressText(kind string, remaining, target decimal.Decimal) string
 // and reward snapshots commit together. Historical retained data counts from
 // zero; a decreasing total (refund/retention) never resets consumed progress.
 func settlePeriodicGrowth(ctx context.Context, tx *sql.Tx, c Config, j Job, uid int64, tasks []GrowthTask, progress growthProgress, at time.Time) (string, int, bool, error) {
+	// Keep retired live rules inert even when tasks are passed directly
+	// rather than loaded through the GrowthConfig compatibility decoder.
+	visible := make([]GrowthTask, 0, len(tasks))
+	for _, task := range tasks {
+		if !task.retiredLotteryRecharge {
+			visible = append(visible, task)
+		}
+	}
+	if len(visible) == 0 {
+		return "", 0, false, nil
+	}
+	tasks = visible
 	text := "**周期性成长任务**"
 	grants, balanceChanged := 0, false
 	for i, task := range tasks {
 		reward := task.reward()
 		status := "未开启"
-		if task.LiveLotteryRecharge {
-			if task.Enabled {
-				status = "随有效充值变化 · 查询：抽奖次数"
-			}
-			text += fmt.Sprintf("\n\n**%d. %s**\n%s\n每满 %s：%s", i+1, replyPlainLabel(task.Name), status, money(task.Target), reward.description())
-			continue
-		}
 		if task.Enabled && reward.enabled() {
 			if isGrowthAmountDayKind(task.Kind) {
 				detail, n, changed, e := settlePeriodicAmountDays(ctx, tx, c, j, uid, task, progress, at)

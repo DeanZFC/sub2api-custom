@@ -99,6 +99,27 @@ export interface USDTOrderDetails {
   deposit_detected?: boolean
 }
 
+/** One QQ-created order, accessible only with its scoped checkout token. */
+export interface QQPaymentCheckout {
+  order_id: number
+  amount: number
+  pay_amount: number
+  fee_rate: number
+  bonus_amount: number
+  currency: string
+  payment_type: string
+  status: OrderStatus
+  expires_at: string
+  pay_url?: string
+  qr_code?: string
+  client_secret?: string
+  stripe_publishable_key?: string
+  intent_id?: string
+  country_code?: string
+  payment_env?: string
+  usdt?: USDTOrderDetails
+}
+
 export interface CheckoutInfoResponse {
   min_amount?: number
   max_amount?: number

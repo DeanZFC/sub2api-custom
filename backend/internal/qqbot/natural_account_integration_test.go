@@ -36,12 +36,16 @@ func TestQQNaturalAccountQueriesBypassModelAndKeepPrivate(t *testing.T) {
 	_, err = s.SaveConfig(ctx, c)
 	require.NoError(t, err)
 	var replies []string
+	var privateReplies []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/token":
 			fmt.Fprint(w, `{"access_token":"test-only","expires_in":7200}`)
 		case "/v2/groups/group/bot_state":
 			fmt.Fprint(w, `{"member_openid":"this-bot"}`)
+		case "/v2/users/member/messages":
+			privateReplies = append(privateReplies, readQQTestReply(t, r).text())
+			fmt.Fprintf(w, `{"id":"private-%d"}`, len(privateReplies))
 		case "/v2/groups/group/messages":
 			replies = append(replies, readQQTestReply(t, r).text())
 			fmt.Fprintf(w, `{"id":"direct-query-%d","ext_info":{"ref_idx":"direct-ref-%d"}}`, len(replies), len(replies))
@@ -54,10 +58,10 @@ func TestQQNaturalAccountQueriesBypassModelAndKeepPrivate(t *testing.T) {
 	s.qqURL, s.tokenURL = server.URL, server.URL+"/token"
 	before := siteQueryMutationSnapshot(t, db, uid)
 	for _, eventType := range []string{groupAtMessageCreate, groupMessageCreate} {
-		for i, test := range []struct{ question, want string }{
-			{"帮我看一下我的余额", "余额：USD 12.50"},
-			{"看看我今天的用量", "今日用量"},
-			{"我还有多少次抽奖", "剩余抽奖：0 次"},
+		for i, test := range []struct{ question, want, privateWant string }{
+			{"帮我看一下我的余额", "已私发", "余额：USD 12.50"},
+			{"看看我今天的用量", "已私发", "今日用量"},
+			{"我还有多少次抽奖", "剩余抽奖：0 次", ""},
 		} {
 			id := fmt.Sprintf("%s-direct-%d", eventType, i)
 			e := sharedTestEvent(id, "group", "member", "<@this-bot> "+test.question)
@@ -68,6 +72,10 @@ func TestQQNaturalAccountQueriesBypassModelAndKeepPrivate(t *testing.T) {
 			require.Equal(t, "completed", status)
 			require.Empty(t, preview)
 			require.Contains(t, replies[len(replies)-1], test.want)
+			if test.privateWant != "" {
+				require.Contains(t, privateReplies[len(privateReplies)-1], test.privateWant)
+				require.NotContains(t, replies[len(replies)-1], test.privateWant, "personal results stay out of the group")
+			}
 			require.Equal(t, before, siteQueryMutationSnapshot(t, db, uid), "query must not settle eligible binding rewards or reserve chat quota")
 		}
 	}

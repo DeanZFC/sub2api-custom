@@ -13,17 +13,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestLotteryBonusChancesCombineWithRechargeAndSurviveRuleChanges(t *testing.T) {
+func TestLotteryBonusChancesAccumulateAndSpendOnce(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, _ := lotteryFixture(t, 10)
+	s, db, c, uid, _ := lotteryFixture(t, 0)
 	_, err := db.Exec(`INSERT INTO qq_bot_lottery_chance_grants(source_key,user_id,chances) VALUES('legacy:test',$1,2)`, uid)
 	require.NoError(t, err)
 	state, err := s.LotteryState(ctx, uid)
 	require.NoError(t, err)
-	require.Equal(t, int64(3), state.Earned)
+	require.Equal(t, int64(2), state.Earned)
 	require.Equal(t, int64(2), state.BonusChances)
-	// Draw from the existing pool; changing balance recharge rules cannot erase grants.
-	saveLotteryRechargeTask(t, s, 100, 1)
+	_, err = db.Exec(`INSERT INTO payment_orders(user_id,amount) VALUES($1,100)`, uid)
+	require.NoError(t, err)
 	state, err = s.LotteryState(ctx, uid)
 	require.NoError(t, err)
 	require.Equal(t, int64(2), state.Remaining)
@@ -48,7 +48,5 @@ func TestLotteryBonusChancesCombineWithRechargeAndSurviveRuleChanges(t *testing.
 	state, err = s.LotteryState(ctx, uid)
 	require.NoError(t, err)
 	require.Zero(t, state.Remaining)
-	require.Equal(t, float64(90), state.NextRecharge)
-	// Activity winnings remain excluded from recharge-based earning.
-	require.Equal(t, float64(10), state.RechargeTotal)
+	require.Equal(t, int64(2), state.Used)
 }

@@ -18,6 +18,7 @@ import (
 
 type Service struct {
 	siteAI                SiteAIProvider
+	recharge              RechargeProvider
 	db                    *sql.DB
 	encryptor             Encryptor
 	encryptionReady       bool
@@ -469,6 +470,15 @@ func (s *Service) message(ctx context.Context, c Config, j *Job, e Event) error 
 	// chat quota. Match only this member's current, explicitly addressed text.
 	if cmd == "" && addressed && !hasImages && parts == "" && len(attachments) == 0 && e.referenceID() == "" {
 		cmd = naturalAccountCommand(e.Content)
+		if cmd == "" {
+			if argument, ok := naturalErrorArgument(e.Content); ok {
+				cmd, arg = "报错", argument
+			} else if topic, ok := naturalTutorialRequest(e.Content); ok {
+				cmd, arg = "教程", topic
+			} else if topic, ok := naturalRecommendationRequest(e.Content); ok {
+				cmd, arg = "推荐", topic
+			}
+		}
 	}
 	if strings.TrimSpace(mentionPrefix.ReplaceAllString(strings.TrimSpace(e.Content), "")) == "" && !hasImages && parts == "" && e.referenceID() == "" {
 		cmd = "帮助"
@@ -484,9 +494,15 @@ func (s *Service) message(ctx context.Context, c Config, j *Job, e Event) error 
 			return s.send(ctx, c, *j, "用法："+cmd+" [页码]", nil, 1)
 		}
 	}
+	if cmd == "我的订单" || cmd == "订单" {
+		if _, ok := commandPageNumber(arg); !ok {
+			return s.send(ctx, c, *j, "用法：我的订单 [页码]", nil, 1)
+		}
+	}
 	text := ""
 	var img []byte
 	imageEdited := false
+	privateAnswer := false
 	seq := 1
 	progressAttempted := false
 	sendImageProgress := func(notice string) {
@@ -522,17 +538,41 @@ func (s *Service) message(ctx context.Context, c Config, j *Job, e Event) error 
 		err := s.db.QueryRowContext(ctx, `SELECT u.balance FROM qq_bot_bindings b JOIN users u ON u.id=b.user_id WHERE b.app_id=$1 AND b.member_id=$2 AND u.deleted_at IS NULL AND u.status='active'`, c.AppID, j.MemberID).Scan(&balance)
 		if errors.Is(err, sql.ErrNoRows) {
 			text = bindFirst
-		} else if err != nil {
-			text = "账户信息查询失败，请稍后重试。"
-		} else {
-			text = fmt.Sprintf("💳 余额：USD %.2f", balance)
+			break
 		}
-	case "今日用量":
-		var err error
-		text, err = s.todayUsage(ctx, c, *j, time.Now())
 		if err != nil {
-			text = "用量查询失败，请稍后重试。"
+			return s.sendPrivateAnswer(ctx, c, *j, "账户信息查询失败，请稍后重试。")
 		}
+		return s.sendPrivateAnswer(ctx, c, *j, fmt.Sprintf("💳 余额：USD %.2f", balance))
+	case "今日用量":
+		usage, err := s.todayUsage(ctx, c, *j, time.Now())
+		if err != nil {
+			return s.sendPrivateAnswer(ctx, c, *j, "用量查询失败，请稍后重试。")
+		}
+		if usage == bindFirst {
+			text = bindFirst
+			break
+		}
+		return s.sendPrivateAnswer(ctx, c, *j, usage)
+	case "充值":
+		rechargeText, private, err := s.rechargeCommand(ctx, c, *j, arg)
+		if err != nil {
+			rechargeText, private = "充值暂时不可用，请稍后重试。", false
+		}
+		if private {
+			return s.sendPrivateAnswer(ctx, c, *j, rechargeText)
+		}
+		text = rechargeText
+	case "我的订单", "订单":
+		orders, err := s.myOrders(ctx, c, j, arg)
+		if err != nil {
+			return s.sendPrivateAnswer(ctx, c, *j, "订单查询失败，请稍后重试。")
+		}
+		if orders == bindFirst {
+			text = bindFirst
+			break
+		}
+		return s.sendPrivateAnswer(ctx, c, *j, orders)
 	case "我的奖励":
 		var err error
 		text, err = s.myRewards(ctx, c, *j)
@@ -593,6 +633,12 @@ func (s *Service) message(ctx context.Context, c Config, j *Job, e Event) error 
 		}
 	case "渠道状态":
 		return s.sendChannelStatus(ctx, c, *j, arg)
+	case "教程":
+		return s.sendTutorial(ctx, c, *j, arg)
+	case "报错":
+		return s.sendErrorGuide(ctx, c, *j, arg)
+	case "推荐":
+		return s.sendRecommendations(ctx, c, *j, arg)
 	case "绑定":
 		if arg == "" {
 			text = "用法：绑定 邮箱或绑定码"
@@ -647,8 +693,7 @@ func (s *Service) message(ctx context.Context, c Config, j *Job, e Event) error 
 			break
 		}
 		if cmd != "" && cmd != "生图" {
-			text = "未知指令，请发送 帮助。"
-			break
+			return s.sendUnknownCommand(ctx, c, *j, cmd)
 		}
 		kind := "chat"
 		imageConfig := c
@@ -703,7 +748,6 @@ func (s *Service) message(ctx context.Context, c Config, j *Job, e Event) error 
 			}
 		} else {
 			messages := s.historyForQuestion(ctx, c, *j, prompt)
-			messages = withGroupAdminChatInstructions(messages, c, *j, addressed)
 			messages = withChatCapabilities(messages, c, *j)
 			var input Message
 			input, err = s.chatMessageWithImageProgress(ctx, c, e, prompt, ref, func() {
@@ -735,6 +779,9 @@ func (s *Service) message(ctx context.Context, c Config, j *Job, e Event) error 
 					// Return the read-only backend result directly. Personal quotes
 					// must not be copied into conversational or shared history.
 					j.ShareHistory = false
+					// Decide the delivery boundary before reading personal data so
+					// failures in later bookkeeping cannot fall back to group text.
+					privateAnswer = turn.SiteQuery.Kind == "account_balance" || turn.SiteQuery.Kind == "today_usage"
 					var result SiteQueryResult
 					result, err = s.querySiteInfoDetailed(ctx, c, *j, *turn.SiteQuery)
 					if err == nil {
@@ -809,6 +856,11 @@ func (s *Service) message(ctx context.Context, c Config, j *Job, e Event) error 
 			if outputMessage := imageOutputMessage(err); outputMessage != "" {
 				text = outputMessage
 			}
+			if privateAnswer {
+				// The query may already have succeeded before an audit write or
+				// pending-plan cleanup failed. Never publish its result as an error.
+				text = "账户信息查询未完成，请稍后重试。"
+			}
 			j.Error = err.Error()
 			_, _ = s.db.ExecContext(ctx, `UPDATE qq_bot_jobs SET error=$2,input_tokens=$3,output_tokens=$4,chat_execution=$5 WHERE id=$1`, j.ID, j.Error, j.InputTokens, j.OutputTokens, nullableChatExecution(j.ChatExecution))
 			if sendErr := s.send(ctx, c, *j, text, nil, seq); sendErr != nil {
@@ -820,6 +872,9 @@ func (s *Service) message(ctx context.Context, c Config, j *Job, e Event) error 
 		if _, err = s.db.ExecContext(ctx, `UPDATE qq_bot_jobs SET result_text=$2,result_image=$3,image_type=$4,input_tokens=$5,output_tokens=$6,chat_execution=$7 WHERE id=$1`, j.ID, text, img, generatedImageType(img), j.InputTokens, j.OutputTokens, nullableChatExecution(j.ChatExecution)); err != nil {
 			return errors.New("生成成功但结果保存失败；未自动重新生成")
 		}
+	}
+	if privateAnswer {
+		return s.sendPrivateAnswer(ctx, c, *j, text)
 	}
 	if len(img) > 0 {
 		notice := "图片已生成。"

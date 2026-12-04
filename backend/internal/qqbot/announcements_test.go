@@ -17,7 +17,6 @@ func TestAnnouncementValidation(t *testing.T) {
 		name string
 		edit func(*AnnouncementRequest)
 	}{
-		{"empty groups", func(r *AnnouncementRequest) { r.Groups = nil }},
 		{"invalid group", func(r *AnnouncementRequest) { r.Groups = []string{"group\nother"} }},
 		{"too many groups", func(r *AnnouncementRequest) { r.Groups = make([]string, 101) }},
 		{"empty text", func(r *AnnouncementRequest) { r.Text = " \r\n\t" }},
@@ -43,4 +42,10 @@ func TestAnnouncementValidation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"group", "other-group"}, normalized.Groups)
 	require.Equal(t, []string{"other-group", "group", "group"}, r.Groups, "normalization must not mutate caller's groups")
+
+	empty := testAnnouncementRequest()
+	empty.Groups = nil
+	emptyNormalized, err := normalizeAnnouncement(empty)
+	require.NoError(t, err, "omitted recipients default to the allowed groups at send time")
+	require.Empty(t, emptyNormalized.Groups)
 }

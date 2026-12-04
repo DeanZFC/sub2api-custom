@@ -88,6 +88,9 @@ func RegisterPaymentRoutes(
 			publicRateLimiter.Limit("payment-public-order-verify", publicOrderVerifyRateLimit, publicOrderVerifyRateLimitWindow),
 			paymentHandler.VerifyOrderPublic)
 		public.POST("/orders/resolve", paymentHandler.ResolveOrderPublicByResumeToken)
+		public.POST("/qq/checkout",
+			publicRateLimiter.Limit("payment-public-qq-checkout", 30, time.Minute),
+			paymentHandler.GetQQCheckout)
 	}
 
 	// --- Webhook endpoints (no auth) ---

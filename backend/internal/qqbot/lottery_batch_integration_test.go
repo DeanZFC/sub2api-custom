@@ -32,7 +32,7 @@ func lotteryBatchTotals(t *testing.T, db *sql.DB, uid int64, wantDraws int, want
 
 func TestLotteryBatchAdvancesLifetimeGuaranteeAndReplaysImmutableResult(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, cfg := lotteryFixture(t, 80)
+	s, db, c, uid, cfg := lotteryFixture(t, 8)
 	cfg.GuaranteeEnabled, cfg.GuaranteeEvery = true, 3
 	cfg.GuaranteePrizes = []LotteryPrize{{Name: "guaranteed", Amount: 5, ProbabilityBPS: 10000}}
 	require.NoError(t, s.SaveLotteryConfig(ctx, cfg))
@@ -89,7 +89,7 @@ func TestLotteryBatchAdvancesLifetimeGuaranteeAndReplaysImmutableResult(t *testi
 
 func TestLotteryBatchInsufficientChancesDoNotPartiallyDraw(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, _ := lotteryFixture(t, 20)
+	s, db, c, uid, _ := lotteryFixture(t, 2)
 	result, err := s.drawLotteryCount(ctx, c, Job{ID: "too-many", GroupID: "group", MemberID: "member"}, 3)
 	require.NoError(t, err)
 	require.Contains(t, result, "抽奖次数不足")
@@ -114,7 +114,7 @@ func TestLotteryBatchInsufficientChancesDoNotPartiallyDraw(t *testing.T) {
 
 func TestLotteryBatchZeroPrizesConsumeChancesAndPreserveFractionalRewards(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, cfg := lotteryFixture(t, 50)
+	s, db, c, uid, cfg := lotteryFixture(t, 5)
 	cfg.Prizes = []LotteryPrize{{Name: "谢谢参与", Amount: 0, ProbabilityBPS: 10000}}
 	cfg.GuaranteeEnabled, cfg.GuaranteeEvery = true, 2
 	cfg.GuaranteePrizes = []LotteryPrize{{Name: "保底奖励", Amount: .12345678, ProbabilityBPS: 10000}}
@@ -148,7 +148,7 @@ func TestLotteryBatchZeroPrizesConsumeChancesAndPreserveFractionalRewards(t *tes
 
 func TestLotteryBatchFailureRollsBackEarlierDrawsAndGuaranteeProgress(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, cfg := lotteryFixture(t, 50)
+	s, db, c, uid, cfg := lotteryFixture(t, 5)
 	cfg.GuaranteeEnabled, cfg.GuaranteeEvery = true, 3
 	cfg.GuaranteePrizes = []LotteryPrize{{Name: "guaranteed", Amount: 5, ProbabilityBPS: 10000}}
 	require.NoError(t, s.SaveLotteryConfig(ctx, cfg))
@@ -179,7 +179,7 @@ func TestLotteryBatchFailureRollsBackEarlierDrawsAndGuaranteeProgress(t *testing
 
 func TestLotteryBatchConcurrentRequestsAndDuplicateMessagesCannotOverspend(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, _ := lotteryFixture(t, 70)
+	s, db, c, uid, _ := lotteryFixture(t, 7)
 	s2 := New(db, testEncryptor{}, true, nil)
 	type outcome struct {
 		text string
@@ -228,7 +228,7 @@ func TestLotteryBatchCommandRoutesCountAndKeepsDefaultSingleDraw(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			s, db, c, uid, _ := lotteryFixture(t, 200)
+			s, db, c, uid, _ := lotteryFixture(t, 20)
 			var replies []string
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {

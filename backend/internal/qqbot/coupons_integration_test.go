@@ -129,7 +129,7 @@ func TestCouponOnlyInviteIdempotency(t *testing.T) {
 }
 func TestCouponLotteryAtomicReplayAndCap(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, cfg := lotteryFixture(t, 100)
+	s, db, c, uid, cfg := lotteryFixture(t, 10)
 	tid := couponFixture(t, db)
 	cfg.Prizes = []LotteryPrize{{Name: "coupon", CouponTemplateID: tid, CouponQuantity: 2, ProbabilityBPS: 10000}}
 	require.NoError(t, s.SaveLotteryConfig(ctx, cfg))
@@ -224,7 +224,7 @@ func TestCouponRankingAndAdminBatchConcurrency(t *testing.T) {
 
 func TestCouponPeriodicMilestoneAndGuaranteedRewards(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, lottery := lotteryFixture(t, 100)
+	s, db, c, uid, lottery := lotteryFixture(t, 10)
 	insightsUsageTable(t, db)
 	tid := couponFixture(t, db)
 	reward := GrowthReward{Type: "coupon", CouponTemplateID: tid, Quantity: 1}

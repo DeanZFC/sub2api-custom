@@ -100,7 +100,7 @@ func TestQQSiteChatMenuAndDirectQueryDelivery(t *testing.T) {
 				case "menu":
 					require.Zero(t, chats.Load())
 					require.Zero(t, queries.Load())
-					require.Contains(t, text, "指令帮助")
+					require.Contains(t, text, "## 指令")
 					require.Contains(t, text, "价格 模型名")
 				case "quoted-how-to":
 					require.EqualValues(t, 1, chats.Load())

@@ -45,7 +45,7 @@ func validateChatPreviewRequest(req ChatPreviewRequest) error {
 	if strings.TrimSpace(req.Question) == "" || utf8.RuneCountInString(req.Question) > 6000 {
 		return errors.New("试问内容长度须为 1～6000 字")
 	}
-	if cmd, arg := command(req.Question); cmd != "" && (cmd != "帮助" || arg != "") {
+	if cmd, _ := command(req.Question); cmd != "" && cmd != "帮助" {
 		return errors.New("试问仅支持自然语言或“帮助”，不执行签到、抽奖、绑定、转账等指令")
 	}
 	return nil
@@ -86,9 +86,14 @@ func (s *Service) PreviewChat(ctx context.Context, req ChatPreviewRequest) (Chat
 			return out, errors.New("试问成员不在当前机器人的所选群成员目录中")
 		}
 	}
-	cmd, _ := command(req.Question)
+	cmd, arg := command(req.Question)
 	if naturalHelpRequest(req.Question) || cmd == "帮助" {
-		out.Action, out.Text = "menu", helpText(c)
+		h, err := s.loadHelpConfig(ctx, c)
+		if err != nil {
+			return out, errors.New("读取帮助配置失败，请稍后重试")
+		}
+		out.Action = "menu"
+		out.Text, _ = helpResponse(h, req.GroupID, arg)
 		out.DurationMS = time.Since(started).Milliseconds()
 		return out, nil
 	}

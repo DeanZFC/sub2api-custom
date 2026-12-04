@@ -69,6 +69,8 @@ func RegisterAdminRoutes(
 			bot.PUT("/transfer", h.QQBot.SaveTransferConfig)
 			bot.GET("/lottery", h.QQBot.GetLotteryConfig)
 			bot.PUT("/lottery", h.QQBot.SaveLotteryConfig)
+			bot.GET("/recommendations", h.QQBot.GetRecommendationConfig)
+			bot.PUT("/recommendations", h.QQBot.SaveRecommendationConfig)
 			bot.GET("/lottery/draws", h.QQBot.ListLotteryDraws)
 			bot.GET("/lottery/users/:user_id", h.QQBot.LotteryState)
 			bot.GET("/reward-codes", h.QQBot.ListRewardCodes)

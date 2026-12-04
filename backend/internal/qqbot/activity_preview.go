@@ -108,7 +108,7 @@ func (s *Service) PreviewActivities(ctx context.Context, uid int64) (ActivityPre
 	out.InviteEligible = out.Bound && c.Enabled && c.InviteEnabled && c.inviteHasReward() && c.InviteDailyLimit > 0 && invite.satisfied(invEligibility)
 	out.CheckinExpected = checkinExpectedAmount(checkin)
 	out.LotteryExpected = lotteryExpected(lottery)
-	out.Lottery, err = lotteryState(ctx, tx, lottery, uid, false)
+	out.Lottery, err = lotteryState(ctx, tx, lottery, uid)
 	if err != nil {
 		return out, err
 	}
@@ -142,24 +142,8 @@ func (s *Service) PreviewActivities(ctx context.Context, uid int64) (ActivityPre
 	}
 	progress := progressByPeriod["once"]
 	for _, task := range checkin.Growth.PeriodicTasks {
-		if task.LiveLotteryRecharge {
-			status := "未开启"
-			progress := "累计有效充值 " + money(out.Lottery.RechargeTotal)
-			if task.Enabled {
-				status = "抽奖次数实时计算"
-				if !lottery.Enabled {
-					status = "抽奖活动未开启"
-				}
-				progress += "，距下一档还差 " + money(out.Lottery.NextRecharge)
-			}
-			out.Tasks = append(out.Tasks, PreviewTask{
-				ID:       "periodic:" + task.ID,
-				Name:     task.Name,
-				Progress: progress,
-				Eligible: out.Bound && c.Enabled && lottery.Enabled && task.Enabled && out.Lottery.Earned > out.Lottery.BonusChances,
-				Status:   status,
-				Reward:   fmt.Sprintf("每满 %s 送 %d 次", money(task.Target), task.reward().Quantity),
-			})
+		if task.retiredLotteryRecharge {
+			// Retired live rules must not execute as ordinary growth tasks.
 			continue
 		}
 		if isGrowthAmountDayKind(task.Kind) {

@@ -18,29 +18,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func lotteryFixture(t *testing.T, amount float64) (*Service, *sql.DB, Config, int64, LotteryConfig) {
+func lotteryFixture(t *testing.T, chances int) (*Service, *sql.DB, Config, int64, LotteryConfig) {
 	t.Helper()
 	db := testDB(t)
 	s := savedBot(t, db)
 	uid := user(t, db)
 	bind(t, db, uid, "member")
-	_, err := db.Exec(`INSERT INTO payment_orders(user_id,amount) VALUES($1,$2)`, uid, amount)
-	require.NoError(t, err)
+	if chances > 0 {
+		_, err := db.Exec(`INSERT INTO qq_bot_lottery_chance_grants(source_key,user_id,chances) VALUES('fixture:grant',$1,$2)`, uid, chances)
+		require.NoError(t, err)
+	}
 	c, err := s.Config(context.Background())
 	require.NoError(t, err)
 	lottery := defaultLotteryConfig()
 	lottery.Enabled = true
 	lottery.Prizes = []LotteryPrize{{Name: "win", Amount: 1, ProbabilityBPS: 10000}}
 	require.NoError(t, s.SaveLotteryConfig(context.Background(), lottery))
-	saveLotteryRechargeTask(t, s, 10, 1)
+	lottery, err = s.LotteryConfig(context.Background())
+	require.NoError(t, err)
 	return s, db, c, uid, lottery
-}
-
-func saveLotteryRechargeTask(t *testing.T, s *Service, target float64, chances int) {
-	t.Helper()
-	ctx := WithCheckinSection(context.Background(), "periodic_tasks")
-	cfg := CheckinConfig{Growth: GrowthConfig{PeriodicTasks: []GrowthTask{newLotteryRechargeTask(target, chances)}}}
-	require.NoError(t, s.SaveCheckinConfig(ctx, cfg))
 }
 
 func TestCheckinRandomRangeLegacyAndZeroDedup(t *testing.T) {
@@ -84,7 +80,7 @@ func TestCheckinRandomRangeLegacyAndZeroDedup(t *testing.T) {
 }
 func TestLotteryConcurrentSpendingReplayAndRebinding(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, _ := lotteryFixture(t, 35)
+	s, db, c, uid, _ := lotteryFixture(t, 3)
 	var wg sync.WaitGroup
 	var won, failed atomic.Int32
 	// Two service instances simulate independent workers/processes.
@@ -113,7 +109,6 @@ func TestLotteryConcurrentSpendingReplayAndRebinding(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(3), state.Used)
 	require.Zero(t, state.Remaining)
-	require.Equal(t, float64(5), state.NextRecharge)
 	var key, result string
 	require.NoError(t, db.QueryRow(`SELECT request_key,result_text FROM qq_bot_lottery_draws ORDER BY id LIMIT 1`).Scan(&key, &result))
 	replay, err := s.drawLottery(ctx, c, Job{ID: strings.TrimPrefix(key, "app:"), GroupID: "group", MemberID: "member"})
@@ -137,7 +132,7 @@ func TestLotteryConcurrentSpendingReplayAndRebinding(t *testing.T) {
 	require.Equal(t, 3, page.Total)
 	require.Len(t, page.Items, 2)
 }
-func TestLotteryHistoricalPrincipalAndRefunds(t *testing.T) {
+func TestLotteryRechargeAndRefundsDoNotCreateChances(t *testing.T) {
 	ctx := context.Background()
 	s, db, _, uid, _ := lotteryFixture(t, 0)
 	_, err := db.Exec(`INSERT INTO payment_orders(user_id,amount,bonus_amount,status,refund_amount,order_type) VALUES
@@ -156,32 +151,30 @@ func TestLotteryHistoricalPrincipalAndRefunds(t *testing.T) {
 	require.NoError(t, err)
 	state, err := s.LotteryState(ctx, uid)
 	require.NoError(t, err)
-	require.Equal(t, float64(38), state.RechargeTotal)
-	require.Equal(t, int64(3), state.Remaining)
-	require.Equal(t, float64(2), state.NextRecharge)
-	// Exact decimal accumulation cannot drop an entitlement at 0.1 + 0.2 = 0.3.
+	require.Zero(t, state.Earned)
+	require.Zero(t, state.Remaining)
 	uid2 := user(t, db)
 	_, err = db.Exec(`INSERT INTO payment_orders(user_id,amount) VALUES($1,.1),($1,.2)`, uid2)
 	require.NoError(t, err)
-	saveLotteryRechargeTask(t, s, .3, 1)
 	state, err = s.LotteryState(ctx, uid2)
 	require.NoError(t, err)
-	require.Equal(t, int64(1), state.Remaining)
+	require.Zero(t, state.Remaining)
 }
-func TestLotteryRefundDeficitAndRuleChangesNeverResetUsage(t *testing.T) {
+func TestLotteryConfigAndRechargeChangesNeverResetSpentGrants(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, lottery := lotteryFixture(t, 20)
+	s, db, c, uid, lottery := lotteryFixture(t, 2)
+	_, err := db.Exec(`INSERT INTO payment_orders(user_id,amount) VALUES($1,20)`, uid)
+	require.NoError(t, err)
 	for i := range 2 {
 		_, err := s.drawLottery(ctx, c, Job{ID: fmt.Sprint(i), GroupID: "group", MemberID: "member"})
 		require.NoError(t, err)
 	}
-	_, err := db.Exec(`UPDATE payment_orders SET status='PARTIALLY_REFUNDED',refund_amount=15 WHERE user_id=$1`, uid)
+	_, err = db.Exec(`UPDATE payment_orders SET status='PARTIALLY_REFUNDED',refund_amount=15 WHERE user_id=$1`, uid)
 	require.NoError(t, err)
 	state, err := s.LotteryState(ctx, uid)
 	require.NoError(t, err)
 	require.Equal(t, int64(2), state.Used)
 	require.Zero(t, state.Remaining)
-	require.Equal(t, float64(25), state.NextRecharge)
 	lottery.Enabled = false
 	require.NoError(t, s.SaveLotteryConfig(ctx, lottery))
 	lottery.Enabled = true
@@ -191,10 +184,14 @@ func TestLotteryRefundDeficitAndRuleChangesNeverResetUsage(t *testing.T) {
 	require.Contains(t, text, "抽奖次数不足")
 	_, err = db.Exec(`INSERT INTO payment_orders(user_id,amount) VALUES($1,25)`, uid)
 	require.NoError(t, err)
-	text, err = s.drawLottery(ctx, c, Job{ID: "covered", GroupID: "group", MemberID: "member"})
+	text, err = s.drawLottery(ctx, c, Job{ID: "recharge-only", GroupID: "group", MemberID: "member"})
+	require.NoError(t, err)
+	require.Contains(t, text, "抽奖次数不足")
+	_, err = db.Exec(`INSERT INTO qq_bot_lottery_chance_grants(source_key,user_id,chances) VALUES('new:grant',$1,4)`, uid)
+	require.NoError(t, err)
+	text, err = s.drawLottery(ctx, c, Job{ID: "new-grant", GroupID: "group", MemberID: "member"})
 	require.NoError(t, err)
 	require.Contains(t, text, "到账：USD 1.")
-	saveLotteryRechargeTask(t, s, 5, 1)
 	state, err = s.LotteryState(ctx, uid)
 	require.NoError(t, err)
 	require.Equal(t, int64(6), state.Earned)
@@ -203,7 +200,7 @@ func TestLotteryRefundDeficitAndRuleChangesNeverResetUsage(t *testing.T) {
 }
 func TestLotteryAtomicRollbackAndZeroPrize(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, lottery := lotteryFixture(t, 10)
+	s, db, c, uid, lottery := lotteryFixture(t, 1)
 	_, err := db.Exec(`CREATE FUNCTION reject_lottery_ledger() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'ledger unavailable'; END $$; CREATE TRIGGER reject_ledger BEFORE INSERT ON redeem_codes FOR EACH ROW EXECUTE FUNCTION reject_lottery_ledger();`)
 	require.NoError(t, err)
 	j := Job{ID: "rollback", GroupID: "group", MemberID: "member"}
@@ -234,7 +231,7 @@ func TestLotteryAtomicRollbackAndZeroPrize(t *testing.T) {
 }
 func TestLotteryRequiresBindingAndActiveGroup(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, lottery := lotteryFixture(t, 10)
+	s, db, c, uid, lottery := lotteryFixture(t, 1)
 	for _, j := range []Job{{ID: "unbound", GroupID: "group", MemberID: "stranger"}, {ID: "group", GroupID: "forbidden", MemberID: "member"}} {
 		text, err := s.drawLottery(ctx, c, j)
 		require.NoError(t, err)
@@ -254,43 +251,30 @@ func TestLotteryRequiresBindingAndActiveGroup(t *testing.T) {
 	require.Contains(t, text, "绑定")
 }
 
-func TestLotteryWaitsForRefundBeforeEligibility(t *testing.T) {
+func TestLotteryDoesNotLockRechargeSources(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, _ := lotteryFixture(t, 10)
+	s, db, c, uid, _ := lotteryFixture(t, 1)
+	_, err := db.Exec(`INSERT INTO payment_orders(user_id,amount) VALUES($1,10)`, uid)
+	require.NoError(t, err)
 	tx, err := db.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
 	_, err = tx.ExecContext(ctx, `UPDATE payment_orders SET status='REFUNDED',refund_amount=amount WHERE user_id=$1`, uid)
 	require.NoError(t, err)
-	type result struct {
-		text string
-		err  error
-	}
-	done := make(chan result, 1)
-	go func() {
-		text, err := s.drawLottery(ctx, c, Job{ID: "refund-race", GroupID: "group", MemberID: "member"})
-		done <- result{text, err}
-	}()
-	select {
-	case r := <-done:
-		t.Fatalf("draw ignored locked refund: %+v", r)
-	case <-time.After(50 * time.Millisecond):
-	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	text, err := s.drawLottery(ctx, c, Job{ID: "refund-race", GroupID: "group", MemberID: "member"})
+	require.NoError(t, err)
+	require.Contains(t, text, "到账：USD 1.")
 	require.NoError(t, tx.Commit())
-	select {
-	case r := <-done:
-		require.NoError(t, r.err)
-		require.Contains(t, r.text, "抽奖次数不足")
-	case <-time.After(5 * time.Second):
-		t.Fatal("draw did not resume")
-	}
 	state, err := s.LotteryState(ctx, uid)
 	require.NoError(t, err)
-	require.Zero(t, state.Used)
+	require.Equal(t, int64(1), state.Used)
+	require.Zero(t, state.Remaining)
 }
 func TestQQWorkerLotteryCommandsAndMessageDedup(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, _ := lotteryFixture(t, 20)
+	s, db, c, uid, _ := lotteryFixture(t, 2)
 	insightsUsageTable(t, db)
 	var replies []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -334,12 +318,13 @@ func TestQQWorkerLotteryCommandsAndMessageDedup(t *testing.T) {
 	s.runOne(ctx)
 	chancesReply := replies[len(replies)-1]
 	require.Contains(t, chancesReply, "剩余抽奖：1 次")
-	require.Contains(t, chancesReply, "再充值 USD 10.00 获赠")
+	require.NotContains(t, chancesReply, "充值")
 	require.NotContains(t, chancesReply, "概率")
 	enqueue(groupAtMessageCreate, "rules", "/抽奖活动")
 	s.runOne(ctx)
 	rulesReply := replies[len(replies)-1]
-	require.Contains(t, rulesReply, "累计有效充值每满 USD 10.00 送 1 次")
+	require.NotContains(t, rulesReply, "充值")
+	require.Contains(t, rulesReply, "每抽消耗 1 次")
 	require.Contains(t, rulesReply, "概率 100.00%")
 	require.NotContains(t, rulesReply, "剩余抽奖")
 	// Durable message deduplication also survives pruning the job tombstone.

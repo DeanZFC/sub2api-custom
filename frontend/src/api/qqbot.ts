@@ -14,7 +14,6 @@ export interface QQSiteKnowledgeConfig { enabled: boolean; content: string; entr
 export function defaultSiteKnowledgeConfig(): QQSiteKnowledgeConfig {
   return { enabled: false, content: '' }
 }
-export interface QQGroupAdmin { app_id: string; group_id: string; member_id: string; nickname: string }
 export interface QQModerationConfig {
   inherit_groups?: boolean; enabled: boolean; groups: string[]; repeat_window_seconds: number; repeat_count: number
   burst_window_seconds: number; burst_count: number; mute_minutes: number
@@ -76,7 +75,6 @@ export interface QQBotConfig {
   allowed_groups: string[]; base_url: string; api_key: string; api_key_set: boolean
   custom_commands: QQBotCustomCommand[]
   site_knowledge?: QQSiteKnowledgeConfig
-  group_admins?: QQGroupAdmin[]
   price_notifications?: { enabled: boolean; scheduled: boolean; mention_all?: boolean; groups: string[] }
   chat_model: string; chat_protocol: 'chat_completions' | 'responses'
   image_enabled: boolean; image_base_url: string; image_api_key: string; image_api_key_set: boolean
@@ -153,7 +151,6 @@ export interface QQGrowthReward {
 export interface QQGrowthTask {
   period?: QQGrowthTaskPeriod
   daily_amount?: number
-  live_lottery_recharge?: boolean
   reward: QQGrowthReward
   id: string; name: string; kind: QQGrowthTaskKind; target: number; chances: number; enabled: boolean
 }
@@ -226,7 +223,20 @@ export interface QQLotteryConfig {
   enabled: boolean; title: string; prizes: QQLotteryPrize[]
   guarantee_enabled: boolean; guarantee_every: number; guarantee_prizes: QQLotteryPrize[]
 }
-export interface QQLotteryState { user_id: number; recharge_total: number; earned: number; bonus_chances?: number; used: number; remaining: number; next_recharge: number; guarantee_every: number; draws_until_guarantee: number }
+export interface QQLotteryState { user_id: number; earned: number; bonus_chances?: number; used: number; remaining: number; guarantee_every: number; draws_until_guarantee: number }
+export interface QQRecommendationItem {
+  id: string
+  scenario: string
+  model: string
+  note: string
+  enabled: boolean
+}
+export interface QQRecommendationConfig {
+  _version?: string
+  enabled: boolean
+  intro: string
+  items: QQRecommendationItem[]
+}
 export interface QQLotteryDraw { coupon_template_id?: number; coupon_quantity?: number; id: number; user_id: number; email: string; member_id: string; prize_name: string; amount: number; chances?: number; remaining: number; created_at: string; is_guaranteed: boolean }
 export interface QQLotteryDrawsPage { items: QQLotteryDraw[]; total: number; page: number; page_size: number }
 export type QQActivityKind = 'checkin' | 'lottery' | 'invite'
@@ -337,6 +347,8 @@ export const qqbotAPI = {
   saveTransfer: async (config: QQTransferConfig) => versionedPut('/admin/qqbot/transfer', config),
   lotteryConfig: async () => versionedGet<QQLotteryConfig>('/admin/qqbot/lottery'),
   saveLottery: async (config: QQLotteryConfig) => versionedPut('/admin/qqbot/lottery', config),
+  recommendationConfig: async () => versionedGet<QQRecommendationConfig>('/admin/qqbot/recommendations'),
+  saveRecommendations: async (config: QQRecommendationConfig) => versionedPut('/admin/qqbot/recommendations', config),
   lotteryState: async (userID: number) => (await apiClient.get<QQLotteryState>(`/admin/qqbot/lottery/users/${userID}`)).data,
   lotteryDraws: async (search: string, page: number) => (await apiClient.get<QQLotteryDrawsPage>('/admin/qqbot/lottery/draws', { params: { search, page } })).data,
   config: async () => versionedGet<QQBotConfig>('/admin/qqbot/config'),

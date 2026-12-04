@@ -73,8 +73,6 @@ type LotteryPrize struct {
 type LotteryConfig struct {
 	Enabled          bool           `json:"enabled"`
 	Title            string         `json:"title"`
-	RechargeStep     float64        `json:"-"`
-	ChancesPerStep   int64          `json:"-"`
 	Prizes           []LotteryPrize `json:"prizes"`
 	GuaranteeEnabled bool           `json:"guarantee_enabled"`
 	GuaranteeEvery   int64          `json:"guarantee_every"`
@@ -125,19 +123,10 @@ func readLotteryConfig(ctx context.Context, db queryRower) (LotteryConfig, error
 	return c, err
 }
 func loadLotteryConfig(ctx context.Context, db queryRower) (LotteryConfig, error) {
-	c, err := readLotteryConfig(ctx, db)
-	if err != nil {
-		return c, err
-	}
-	var checkin CheckinConfig
-	_, err = readActivityConfig(ctx, db, checkinConfigKey, &checkin)
-	if task := checkin.Growth.lotteryRechargeTask(); task != nil {
-		c.RechargeStep, c.ChancesPerStep = task.Target, int64(task.reward().Quantity)
-	}
-	return c, err
+	return readLotteryConfig(ctx, db)
 }
 func (s *Service) LotteryConfig(ctx context.Context) (LotteryConfig, error) {
-	return readLotteryConfig(ctx, s.db)
+	return loadLotteryConfig(ctx, s.db)
 }
 func validRewardAmount(n float64) bool {
 	return !math.IsNaN(n) && !math.IsInf(n, 0) && n >= 0 && n <= 1000 && math.Abs(n*1e8-math.Round(n*1e8)) <= .001
@@ -316,7 +305,23 @@ func (s *Service) saveActivityConfig(ctx context.Context, key string, lock int64
 		}
 		c = next
 	case lotteryConfigKey:
-		current, e := readLotteryConfig(ctx, tx)
+		current, e := loadLotteryConfig(ctx, tx)
+		if e != nil {
+			return e
+		}
+		if e = checkConfigVersion(ctx, current); e != nil {
+			return e
+		}
+		next, ok := c.(LotteryConfig)
+		if !ok {
+			return errors.New("invalid lottery configuration")
+		}
+		if e = validateLottery(next); e != nil {
+			return e
+		}
+		c = next
+	case recommendationConfigKey:
+		current, e := readRecommendationConfig(ctx, tx)
 		if e != nil {
 			return e
 		}

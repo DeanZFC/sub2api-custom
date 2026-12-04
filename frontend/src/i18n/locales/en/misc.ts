@@ -310,6 +310,28 @@ export default {
 
   // Payment System
   payment: {
+    qqCheckout: {
+      title: 'QQ recharge payment',
+      intro: 'No sign-in required. Payment credits the account linked to the QQ that requested this order. The recipient and amount cannot be changed.',
+      credit: 'Expected account credit',
+      bonus: 'Included bonus',
+      fee: 'Fee rate (included in payment)',
+      expires: 'Payment deadline',
+      pending: 'Awaiting payment. Check the amount and currency. This page updates the payment result automatically.',
+      confirming: 'Confirming payment and account credit. Do not pay again.',
+      completed: 'Recharge credited. You can check your balance in QQ.',
+      expired: 'This order has expired. Do not pay it. Start a new recharge command in QQ if needed.',
+      closed: 'Order status: {status}. This order no longer accepts payment. Do not pay again.',
+      missing: 'The payment link is incomplete. Open the complete link sent by the QQ bot.',
+      invalid: 'This payment link is invalid or has expired. Check the recharge result in QQ, or start a new recharge if needed.',
+      loadFailed: 'Payment information could not be loaded. Refresh later. If you have paid, do not pay again.',
+      unavailable: 'Payment details are unavailable. Refresh or check the instructions in QQ.',
+      openPayment: 'Open payment page',
+      refresh: 'Refresh payment status',
+      copied: 'Copied',
+      copyFailed: 'Copy failed. Copy the details above manually.',
+      footer: 'This link is for this recharge only. Do not forward the payment link.',
+    },
     usdt: {
       "title": "USDT top-up",
       liveRate: 'Live exchange rate',

@@ -4,8 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createI18n } from 'vue-i18n'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import zh from '@/i18n/locales/zh'
-import { defaultModerationConfig, type QQGroupAdmin, type QQMemberOption } from '@/api/qqbot'
-import QQBotGroupAdminSettings from '../QQBotGroupAdminSettings.vue'
+import { defaultModerationConfig, type QQMemberOption } from '@/api/qqbot'
 import QQBotModerationSettings from '../QQBotModerationSettings.vue'
 import QQJobRecords from '../QQJobRecords.vue'
 import QQModerationRecords from '../QQModerationRecords.vue'
@@ -22,7 +21,7 @@ const members: QQMemberOption[] = [
 ]
 const wrappers: VueWrapper[] = []
 const key = (group: string, member: string) => JSON.stringify([group, member])
-const global = () => ({ plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh } })], stubs: { RouterLink: { template: '<a><slot /></a>' } } })
+const global = (router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }] })) => ({ plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh } }), router], stubs: { RouterLink: { template: '<a><slot /></a>' } } })
 const page = () => ({ items: [], total: 0, page: 1, page_size: 20 })
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -42,35 +41,6 @@ describe('QQ member selection entry points', () => {
     api.jobs.mockResolvedValue(page()); api.moderationRecords.mockResolvedValue(page())
   })
   afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()); vi.restoreAllMocks() })
-
-  it('clears a draft admin identity when its group changes and saves the selected email as a label', async () => {
-    let admins: QQGroupAdmin[] = [{ app_id: 'app', group_id: 'first', member_id: 'first-member', nickname: 'Alice' }]
-    const wrapper = mount(QQBotGroupAdminSettings, { props: {
-      modelValue: admins, appId: 'app', groups: ['first', 'second'], groupLabels: { first: 'First group', second: 'Second group' }, runtime: null, disabled: false,
-      'onUpdate:modelValue': (value: QQGroupAdmin[]) => { admins = value; void wrapper.setProps({ modelValue: value }) }
-    }, global: global() })
-    wrappers.push(wrapper); await flushPromises()
-    expect(wrapper.get('[data-testid="qq-member-selected"]').text()).toContain('Alice')
-    await wrapper.get('[data-testid="group-admin-group"]').setValue('second'); await flushPromises()
-    expect(admins[0]).toEqual({ app_id: 'app', group_id: 'second', member_id: '', nickname: '' })
-    await wrapper.get('[data-testid="qq-member-select"]').setValue(key('second', 'second-member')); await flushPromises()
-    expect(admins[0]).toEqual({ app_id: 'app', group_id: 'second', member_id: 'second-member', nickname: 'bob@example.com' })
-    expect(api.members).toHaveBeenCalledWith(expect.objectContaining({ app_id: 'app', group_id: 'second' }))
-  })
-
-  it('keeps an existing admin attached to its original app and disables editing after an app change', async () => {
-    const admins: QQGroupAdmin[] = [{ app_id: 'app', group_id: 'first', member_id: 'first-member', nickname: 'Alice' }]
-    const wrapper = mount(QQBotGroupAdminSettings, { props: { modelValue: admins, appId: 'app', groups: ['first'], runtime: null, disabled: false }, global: global() })
-    wrappers.push(wrapper); await flushPromises()
-    await wrapper.setProps({ appId: 'replacement-app' }); await flushPromises()
-    expect(wrapper.text()).toContain(zh.qqbot.groupAdmins.appChanged)
-    expect((wrapper.get('[data-testid="qq-member-select"]').element as HTMLSelectElement).disabled).toBe(true)
-    expect(wrapper.get('[data-testid="group-admin-group"]').element.matches(':disabled')).toBe(true)
-    expect(admins[0]).toEqual({ app_id: 'app', group_id: 'first', member_id: 'first-member', nickname: 'Alice' })
-    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
-    await wrapper.get('[data-testid="group-admin-entry"] button').trigger('click')
-    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([[]])
-  })
 
   it('keeps whitelist selection scoped and clears its identity on group or app changes', async () => {
     const config = reactive({ ...defaultModerationConfig(), enabled: true, groups: ['first', 'second'], exemptions: [{ group_id: 'first', member_id: 'first-member', nickname: 'Alice' }] })
@@ -170,8 +140,8 @@ describe('QQ member selection entry points', () => {
     api.config.mockReturnValueOnce(configRequest.promise)
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/admin/qqbot/records', component: QQBotRecordsView }] })
     await router.push(`/admin/qqbot/records?tab=${mode}`)
-    const options = global()
-    const wrapper = mount(QQBotRecordsView, { global: { ...options, plugins: [...options.plugins, router] } })
+    const options = global(router)
+    const wrapper = mount(QQBotRecordsView, { global: { ...options, plugins: options.plugins } })
     wrappers.push(wrapper); await flushPromises()
     expect(api.members).not.toHaveBeenCalled()
     expect(api.jobs).not.toHaveBeenCalled()

@@ -11,8 +11,8 @@ func TestSpamReportSourceDiagnosticRepliesAreActionableAndBounded(t *testing.T) 
 	for _, reason := range []spamReportSourceReason{
 		spamSourceNotFound, spamSourceExpired, spamSourceAmbiguous, spamSourceWhitelist,
 		spamSourceProcessingExpired, spamSourceProcessingInsufficient, spamSourceReportInvalid, spamSourceReportMissing,
-		spamSourceWhitelistChanged, spamSourceChatAuthorizationChanged, spamSourcePolicyDisabled, spamSourceChanged,
-		spamSourceChatAuthorized, spamSourceQQAdmin, spamSourceBot, spamSourceRoleMissing,
+		spamSourceWhitelistChanged, spamSourcePolicyDisabled, spamSourceChanged,
+		spamSourceQQAdmin, spamSourceBot, spamSourceRoleMissing,
 		spamSourceRoleChanged, spamSourcePolicyInactive, spamSourcePolicyChanged,
 		spamSourceIneligible, spamSourceConflict, spamSourceMentionOnly, spamSourceLegacy,
 		spamSourceInvalidTime, spamSourceInvalidRef, spamSourceUnverified,
@@ -33,7 +33,7 @@ func TestSpamReportSourceDiagnosticRepliesAreActionableAndBounded(t *testing.T) 
 }
 
 func TestSpamReportCancellationReasonOnlyDisplaysKnownFixedCodes(t *testing.T) {
-	for _, reason := range []spamReportSourceReason{spamSourceWhitelistChanged, spamSourceChatAuthorizationChanged, spamSourcePolicyDisabled, spamSourcePolicyChanged, spamSourceProcessingExpired} {
+	for _, reason := range []spamReportSourceReason{spamSourceWhitelistChanged, spamSourcePolicyDisabled, spamSourcePolicyChanged, spamSourceProcessingExpired} {
 		require.Equal(t, reason, spamReportCancellationReason(reason.audit()))
 		require.Equal(t, reason, spamReportCancellationReason(string(reason)))
 		require.NotContains(t, spamReportCancellationReason(string(reason)+"：private-model-output").reply(), "private-model-output")

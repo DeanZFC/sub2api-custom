@@ -69,11 +69,11 @@ func TestMemberDirectoryUsesScopedBindingsSavedSelectionsAndIncidentIdentities(t
 	c, err := s.Config(context.Background())
 	require.NoError(t, err)
 	c.GroupPolicies = []GroupPolicy{{GroupID: "group", Label: "开发交流一群"}}
-	c.GroupAdmins = []GroupAdmin{{AppID: "app", GroupID: "group", MemberID: "legacy-admin", Nickname: "历史管理员备注"}}
 	c.Moderation.Groups = []string{"group"}
 	c.Moderation.Exemptions = []ModerationExemption{{GroupID: "group", MemberID: "legacy-white", Nickname: " 老成员备注 "}, {GroupID: "group", MemberID: "unlabeled-old"}}
 	_, err = s.SaveConfig(context.Background(), c)
 	require.NoError(t, err)
+	seedLegacyChatAuthorization(t, db, "legacy-admin")
 	c, err = s.Config(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, "老成员备注", c.Moderation.Exemptions[0].Nickname)
@@ -89,7 +89,7 @@ func TestMemberDirectoryUsesScopedBindingsSavedSelectionsAndIncidentIdentities(t
 	f := MemberDirectoryFilter{AppID: "app", GroupID: "group", Page: 1, PageSize: 100}
 	page, err := s.ListMembers(context.Background(), f)
 	require.NoError(t, err)
-	require.Equal(t, 5, page.Total)
+	require.Equal(t, 4, page.Total)
 	byID := map[string]DirectoryMember{}
 	for _, member := range page.Items {
 		byID[member.MemberID] = member
@@ -99,7 +99,7 @@ func TestMemberDirectoryUsesScopedBindingsSavedSelectionsAndIncidentIdentities(t
 	require.Equal(t, "网站绑定昵称", byID["bound-member"].Nickname)
 	require.Equal(t, "bound@example.test", byID["bound-member"].Email)
 	require.Empty(t, byID["bound-member"].MessagePreview)
-	require.Equal(t, "历史管理员备注", byID["legacy-admin"].Nickname)
+	require.NotContains(t, byID, "legacy-admin", "retired authorization must not synthesize a member candidate")
 	require.Equal(t, "老成员备注", byID["legacy-white"].Nickname)
 	require.Empty(t, byID["unlabeled-old"].Nickname)
 	require.Empty(t, byID["incident-member"].Nickname)

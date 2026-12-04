@@ -28,10 +28,14 @@ func TestQQSiteAccountChatReturnsBackendResultDirectly(t *testing.T) {
 			require.NoError(t, err)
 			chats := 0
 			var replies []string
+			var privateReplies []string
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/token":
 					fmt.Fprint(w, `{"access_token":"test-only","expires_in":7200}`)
+				case "/v2/users/member/messages":
+					privateReplies = append(privateReplies, readQQTestReply(t, r).text())
+					fmt.Fprint(w, `{"id":"personal-query-private"}`)
 				case "/v1/chat/completions", "/v1/responses":
 					chats++
 					var body map[string]json.RawMessage
@@ -65,7 +69,9 @@ func TestQQSiteAccountChatReturnsBackendResultDirectly(t *testing.T) {
 			require.Equal(t, "completed", status)
 			require.Equal(t, "site_query:account_balance", reason)
 			require.Equal(t, 1, chats, "a query result is sent without a second chat request")
-			require.Contains(t, strings.Join(replies, "\n"), "余额：USD 12.50")
+			require.Contains(t, strings.Join(replies, "\n"), "已私发")
+			require.NotContains(t, strings.Join(replies, "\n"), "12.50", "personal results stay out of the group")
+			require.Contains(t, strings.Join(privateReplies, "\n"), "余额：USD 12.50")
 			var shareable bool
 			require.NoError(t, db.QueryRow(`SELECT shareable FROM qq_bot_message_references WHERE message_id='personal-query-reply'`).Scan(&shareable))
 			require.False(t, shareable)

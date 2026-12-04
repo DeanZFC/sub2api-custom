@@ -12,18 +12,18 @@
     </select>
     <p v-if="loading" role="status" class="text-xs text-gray-500">{{ t('qqbot.memberPicker.loading') }}</p>
     <p v-if="error" role="alert" class="text-sm text-red-600">{{ error }}</p>
-    <p v-if="missingApp" class="text-xs text-amber-700">{{ t('qqbot.groupAdmins.appRequired') }}</p>
+    <p v-if="missingApp" class="text-xs text-amber-700">{{ t('qqbot.memberPicker.appRequired') }}</p>
     <div v-if="modelValue" class="space-y-1 rounded-lg bg-gray-50 p-3 text-sm dark:bg-dark-800" data-testid="qq-member-selected">
       <p class="break-words font-medium">{{ selected?.nickname || selected?.email || selectedLabel || t('qqbot.memberPicker.saved') }}</p>
       <p v-if="selected?.email" class="break-all">{{ t('qqbot.memberPicker.email') }}: {{ selected.email }}</p>
       <p v-if="selected?.group_label" class="break-words">{{ t('qqbot.memberPicker.group') }}: {{ selected.group_label }}</p>
       <p v-if="selected?.message_preview" class="break-words">{{ selected.message_preview }}</p>
-      <p v-if="selected?.last_seen_at" class="text-xs text-gray-500">{{ t('qqbot.groupAdmins.lastSpoke', { time: formatTime(selected.last_seen_at) }) }}</p>
+      <p v-if="selected?.last_seen_at" class="text-xs text-gray-500">{{ t('qqbot.memberPicker.lastSpoke', { time: formatTime(selected.last_seen_at) }) }}</p>
       <p v-if="!selected || !identifiable(selected)" class="text-xs text-amber-700">{{ t('qqbot.memberPicker.unresolved') }}</p>
       <details class="text-xs text-gray-500">
         <summary class="cursor-pointer">{{ t('qqbot.memberPicker.identityDetails') }}</summary>
         <p class="mt-1 break-all">{{ t('qqbot.memberPicker.internalMember') }}: {{ modelValue }}</p>
-        <p class="break-all">{{ t('qqbot.groupAdmins.group') }}: {{ selected?.group_id || groupId || '—' }}</p>
+        <p class="break-all">{{ t('qqbot.memberPicker.internalGroup') }}: {{ selected?.group_id || groupId || '—' }}</p>
       </details>
       <button v-if="!required" type="button" class="text-xs underline" :disabled="disabled" @click="clear">{{ t('qqbot.memberPicker.clear') }}</button>
     </div>

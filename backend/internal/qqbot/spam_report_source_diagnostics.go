@@ -12,33 +12,31 @@ import (
 type spamReportSourceReason string
 
 const (
-	spamSourceOK                       spamReportSourceReason = ""
-	spamSourceNotFound                 spamReportSourceReason = "spam_source_not_found"
-	spamSourceExpired                  spamReportSourceReason = "spam_source_expired"
-	spamSourceProcessingExpired        spamReportSourceReason = "spam_report_processing_expired"
-	spamSourceProcessingInsufficient   spamReportSourceReason = "spam_report_processing_insufficient"
-	spamSourceReportMissing            spamReportSourceReason = "spam_report_missing"
-	spamSourceReportInvalid            spamReportSourceReason = "spam_report_inactive"
-	spamSourceChanged                  spamReportSourceReason = "spam_source_changed"
-	spamSourceAmbiguous                spamReportSourceReason = "spam_source_ambiguous"
-	spamSourceWhitelist                spamReportSourceReason = "spam_source_whitelisted"
-	spamSourceWhitelistChanged         spamReportSourceReason = "spam_report_whitelist_changed"
-	spamSourceChatAuthorizationChanged spamReportSourceReason = "spam_report_chat_authorization_changed"
-	spamSourceChatAuthorized           spamReportSourceReason = "spam_source_chat_authorized"
-	spamSourceQQAdmin                  spamReportSourceReason = "spam_source_qq_admin"
-	spamSourceBot                      spamReportSourceReason = "spam_source_bot"
-	spamSourceRoleMissing              spamReportSourceReason = "spam_source_role_missing"
-	spamSourceRoleChanged              spamReportSourceReason = "spam_source_role_changed"
-	spamSourcePolicyInactive           spamReportSourceReason = "spam_source_policy_inactive"
-	spamSourcePolicyDisabled           spamReportSourceReason = "spam_report_policy_disabled"
-	spamSourcePolicyChanged            spamReportSourceReason = "spam_source_policy_changed"
-	spamSourceIneligible               spamReportSourceReason = "spam_source_ineligible_content"
-	spamSourceConflict                 spamReportSourceReason = "spam_source_callback_conflict"
-	spamSourceMentionOnly              spamReportSourceReason = "spam_source_mention_only"
-	spamSourceLegacy                   spamReportSourceReason = "spam_source_legacy_provenance"
-	spamSourceInvalidTime              spamReportSourceReason = "spam_source_invalid_time"
-	spamSourceInvalidRef               spamReportSourceReason = "spam_source_invalid_reference"
-	spamSourceUnverified               spamReportSourceReason = "spam_source_unverified"
+	spamSourceOK                     spamReportSourceReason = ""
+	spamSourceNotFound               spamReportSourceReason = "spam_source_not_found"
+	spamSourceExpired                spamReportSourceReason = "spam_source_expired"
+	spamSourceProcessingExpired      spamReportSourceReason = "spam_report_processing_expired"
+	spamSourceProcessingInsufficient spamReportSourceReason = "spam_report_processing_insufficient"
+	spamSourceReportMissing          spamReportSourceReason = "spam_report_missing"
+	spamSourceReportInvalid          spamReportSourceReason = "spam_report_inactive"
+	spamSourceChanged                spamReportSourceReason = "spam_source_changed"
+	spamSourceAmbiguous              spamReportSourceReason = "spam_source_ambiguous"
+	spamSourceWhitelist              spamReportSourceReason = "spam_source_whitelisted"
+	spamSourceWhitelistChanged       spamReportSourceReason = "spam_report_whitelist_changed"
+	spamSourceQQAdmin                spamReportSourceReason = "spam_source_qq_admin"
+	spamSourceBot                    spamReportSourceReason = "spam_source_bot"
+	spamSourceRoleMissing            spamReportSourceReason = "spam_source_role_missing"
+	spamSourceRoleChanged            spamReportSourceReason = "spam_source_role_changed"
+	spamSourcePolicyInactive         spamReportSourceReason = "spam_source_policy_inactive"
+	spamSourcePolicyDisabled         spamReportSourceReason = "spam_report_policy_disabled"
+	spamSourcePolicyChanged          spamReportSourceReason = "spam_source_policy_changed"
+	spamSourceIneligible             spamReportSourceReason = "spam_source_ineligible_content"
+	spamSourceConflict               spamReportSourceReason = "spam_source_callback_conflict"
+	spamSourceMentionOnly            spamReportSourceReason = "spam_source_mention_only"
+	spamSourceLegacy                 spamReportSourceReason = "spam_source_legacy_provenance"
+	spamSourceInvalidTime            spamReportSourceReason = "spam_source_invalid_time"
+	spamSourceInvalidRef             spamReportSourceReason = "spam_source_invalid_reference"
+	spamSourceUnverified             spamReportSourceReason = "spam_source_unverified"
 )
 
 func (reason spamReportSourceReason) explanation() string {
@@ -63,10 +61,6 @@ func (reason spamReportSourceReason) explanation() string {
 		return "发送者在本群消息治理白名单内，自动处罚已跳过。请群管理员人工核查；如配置有误，请先核对并调整白名单。"
 	case spamSourceWhitelistChanged:
 		return "审核期间发送者被加入本群消息治理白名单，本次举报已取消；随后移出白名单也不会恢复这次处罚。请群管理员人工核查。"
-	case spamSourceChatAuthorizationChanged:
-		return "审核期间发送者被加入本群聊天授权成员，触发消息治理保护，本次举报已取消；随后移除授权也不会恢复这次处罚。请群管理员人工核查。"
-	case spamSourceChatAuthorized:
-		return "发送者是本群配置的聊天授权成员，当前也受消息治理保护。请群管理员人工核查，并按需核对聊天授权配置。"
 	case spamSourceQQAdmin:
 		return "原消息回调标记发送者为 QQ 群主或管理员，自动处罚已跳过。请群管理员人工核查。"
 	case spamSourceBot:
@@ -126,11 +120,6 @@ func spamReportProtectionReason(c Config, group, member string) spamReportSource
 			return spamSourceWhitelist
 		}
 	}
-	for _, admin := range c.GroupAdmins {
-		if admin.AppID == c.AppID && admin.GroupID == group && admin.MemberID == member {
-			return spamSourceChatAuthorized
-		}
-	}
 	return spamSourceOK
 }
 
@@ -154,7 +143,7 @@ func spamReportConfigReason(c, snapshot Config, group, member string) spamReport
 // free-form reasons or infer that a former protection is still configured.
 func spamReportCancellationReason(reason string) spamReportSourceReason {
 	switch code := spamReportSourceReason(strings.SplitN(reason, "：", 2)[0]); code {
-	case spamSourceWhitelistChanged, spamSourceChatAuthorizationChanged, spamSourcePolicyChanged, spamSourcePolicyDisabled, spamSourceProcessingExpired:
+	case spamSourceWhitelistChanged, spamSourcePolicyChanged, spamSourcePolicyDisabled, spamSourceProcessingExpired:
 		return code
 	default:
 		return spamSourceReportInvalid

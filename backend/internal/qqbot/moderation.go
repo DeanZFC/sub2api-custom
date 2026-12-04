@@ -118,16 +118,11 @@ func (c Config) moderationExempt(group, member string) bool {
 			return true
 		}
 	}
-	for _, a := range c.GroupAdmins {
-		if a.AppID == c.AppID && a.GroupID == group && a.MemberID == member {
-			return true
-		}
-	}
 	return false
 }
 
 func moderationPolicy(c Config) string {
-	raw, _ := json.Marshal([]any{c.Enabled, c.AppID, c.Sandbox, c.AllowedGroups, c.Moderation, c.GroupAdmins, c.GroupPolicies})
+	raw, _ := json.Marshal([]any{c.Enabled, c.AppID, c.Sandbox, c.AllowedGroups, c.Moderation, c.GroupPolicies})
 	mac := hmac.New(sha256.New, []byte(c.AppSecret))
 	_, _ = mac.Write(raw)
 	return hex.EncodeToString(mac.Sum(nil))

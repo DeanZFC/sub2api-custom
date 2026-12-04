@@ -1,6 +1,7 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createI18n } from 'vue-i18n'
+import { createRouter, createMemoryHistory } from 'vue-router'
 import zh from '@/i18n/locales/zh'
 import en from '@/i18n/locales/en'
 import QQBotReportsView from '../QQBotReportsView.vue'
@@ -18,7 +19,9 @@ function result(page = 1): QQRewardReport {
 }
 async function setup(locale: 'zh' | 'en' = 'zh') {
   const translation = createI18n({ legacy: false, locale, messages: { zh, en } })
-  const wrapper = mount(QQBotReportsView, { global: { plugins: [translation] } })
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }] })
+  await router.push('/admin/qqbot/reports')
+  const wrapper = mount(QQBotReportsView, { global: { plugins: [translation, router] } })
   await flushPromises()
   return { wrapper, t: translation.global.t }
 }

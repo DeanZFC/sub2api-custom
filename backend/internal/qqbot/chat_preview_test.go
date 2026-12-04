@@ -37,11 +37,11 @@ func TestChatPreviewHelpKeepsOptionalArgumentsAndExcludesRetiredCommands(t *test
 		{Command: "/举报垃圾信息", Enabled: true},
 		{Command: "/faq_test", Enabled: true},
 	}
-	help := helpText(c)
-	require.Contains(t, help, "**抽奖 [次数]**：")
+	help := helpText(helpConfig{Config: c, lottery: LotteryConfig{Enabled: true}}, "group")
+	require.Contains(t, help, "**抽奖 [次数]**　")
 	require.NotContains(t, help, `\[次数\]`)
 	require.NotContains(t, help, "举报垃圾信息")
-	require.Contains(t, help, `**faq\_test**：自定义回复`, "operator-defined command labels remain escaped")
+	require.Contains(t, help, `**faq\_test**　自定义回复`, "operator-defined command labels remain escaped")
 }
 
 func TestCommandInventoryExcludesRetiredCustomCommands(t *testing.T) {
@@ -72,7 +72,7 @@ func TestChatPreviewRequestValidationPrecedesAllIO(t *testing.T) {
 	for _, req := range []ChatPreviewRequest{
 		{}, {GroupID: "group", Question: " "}, {GroupID: "group", Question: strings.Repeat("中", 6001)},
 		{GroupID: "group other", Question: "你好"}, {GroupID: "group", MemberID: "member\n", Question: "你好"},
-		{GroupID: "group", Question: "/签到"}, {GroupID: "group", Question: "/转账 1 a@example.test"}, {GroupID: "group", Question: "/帮助 2"},
+		{GroupID: "group", Question: "/签到"}, {GroupID: "group", Question: "/转账 1 a@example.test"}, {GroupID: "group", Question: "/未知指令"},
 	} {
 		_, err := s.PreviewChat(context.Background(), req)
 		require.Error(t, err)
@@ -154,6 +154,7 @@ func TestChatPreviewMenuAndReadOnlyToolsAcrossProtocols(t *testing.T) {
 				question := "请说明站点资料"
 				if scenario == "menu" {
 					question = "菜单"
+					expectHelpConfig(t, mock, helpConfig{Config: c})
 				}
 				out, err := s.PreviewChat(context.Background(), ChatPreviewRequest{GroupID: "group", Question: question})
 				if scenario == "provider-error" {
@@ -204,10 +205,13 @@ func TestChatPreviewHelpRemainsAvailableWithChatDisabled(t *testing.T) {
 	c.ChatDisabled, c.TotalDailyChatLimit, c.DailyChatLimit = true, 0, 0
 	c.BaseURL, c.APIKey, c.ChatModel = "", "", ""
 	expectPreviewConfig(t, mock, c)
+	expectHelpConfig(t, mock, helpConfig{Config: c})
 	out, err := New(db, previewEncryptor{}, true, nil).PreviewChat(context.Background(), ChatPreviewRequest{GroupID: "group", Question: "/帮助"})
 	require.NoError(t, err)
 	require.Equal(t, "menu", out.Action)
-	require.Contains(t, out.Text, "签到")
+	require.Contains(t, out.Text, "我的余额")
+	require.NotContains(t, out.Text, "签到")
+	require.NotContains(t, out.Text, "聊天请")
 	require.Zero(t, out.InputTokens)
 	require.NoError(t, mock.ExpectationsWereMet())
 }

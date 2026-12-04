@@ -36,7 +36,7 @@
             <label v-if="form.moderation?.enabled" class="flex items-center gap-2 text-sm"><input v-model="form.moderation.inherit_groups" type="checkbox" />{{ t('qqbot.simple.inheritGroups') }}</label>
             <QQGroupPicker v-if="form.moderation?.enabled && !form.moderation.inherit_groups" v-model="form.moderation.groups" :groups="form.allowed_groups" :label="t('qqbot.moderation.groups')" />
             <p class="text-sm text-gray-500">{{ t('qqbot.simple.permissions') }}</p>
-            <details><summary class="cursor-pointer text-sm">{{ t('qqbot.simple.usageLimits') }}</summary><div class="mt-3 grid gap-3 sm:grid-cols-2"><label v-for="item in limits" :key="item.key">{{ t('qqbot.' + item.label) }}<input v-model.number="form[item.key]" type="number" class="input" min="0" max="100000" step="1" required /></label></div></details>
+            <details><summary class="cursor-pointer text-sm">{{ t('qqbot.simple.usageLimits') }}</summary><div class="mt-3 grid gap-3 sm:grid-cols-2"><QQQuotaInput v-for="item in limits" :key="item.key" :label="t('qqbot.' + item.label)" :model-value="form[item.key]" :max="100000" @update:model-value="form[item.key] = $event ?? 0" /></div></details>
             <p class="rounded-lg bg-gray-50 p-3 text-sm dark:bg-dark-800">{{ t('qqbot.simple.activitiesLater') }} <RouterLink to="/admin/qqbot/activities?tab=templates" class="text-primary-600 underline">{{ t('qqbot.simple.templates') }}</RouterLink></p>
           </section>
           <section v-if="step === 3" class="space-y-4">
@@ -58,6 +58,7 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import QQGroupPicker from '@/components/admin/qqbot/QQGroupPicker.vue'
 import QQBotSiteAISettings from '@/components/admin/qqbot/QQBotSiteAISettings.vue'
 import QQBotImageAISettings from '@/components/admin/qqbot/QQBotImageAISettings.vue'
+import QQQuotaInput from '@/components/admin/qqbot/QQQuotaInput.vue'
 import QQBotDiagnostics from '@/components/admin/qqbot/QQBotDiagnostics.vue'
 import { enableAutonomousChat } from '@/components/admin/qqbot/autonomousDefaults'
 import { useQQDraft } from '@/components/admin/qqbot/useQQDraft'

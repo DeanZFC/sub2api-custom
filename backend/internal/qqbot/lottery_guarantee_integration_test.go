@@ -14,7 +14,7 @@ import (
 
 func TestLotteryGuaranteeUsesLifetimeCountAndKeepsHistoricalResults(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, cfg := lotteryFixture(t, 60)
+	s, db, c, uid, cfg := lotteryFixture(t, 6)
 	for i := 1; i <= 2; i++ {
 		reply, err := s.drawLottery(ctx, c, Job{ID: fmt.Sprint(i), GroupID: "group", MemberID: "member"})
 		require.NoError(t, err)
@@ -41,7 +41,7 @@ func TestLotteryGuaranteeUsesLifetimeCountAndKeepsHistoricalResults(t *testing.T
 	// Other website accounts have their own progress, even in the same group.
 	other := user(t, db)
 	bind(t, db, other, "other-member")
-	_, err = db.Exec(`INSERT INTO payment_orders(user_id,amount) VALUES($1,10)`, other)
+	_, err = db.Exec(`INSERT INTO qq_bot_lottery_chance_grants(source_key,user_id,chances) VALUES('other:grant',$1,1)`, other)
 	require.NoError(t, err)
 	reply, err = s.drawLottery(ctx, c, Job{ID: "other", GroupID: "group", MemberID: "other-member"})
 	require.NoError(t, err)
@@ -111,7 +111,7 @@ func TestLotteryGuaranteeUsesLifetimeCountAndKeepsHistoricalResults(t *testing.T
 
 func TestLotteryGuaranteeConcurrentDrawsAndMessageReplay(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, cfg := lotteryFixture(t, 60)
+	s, db, c, uid, cfg := lotteryFixture(t, 6)
 	cfg.GuaranteeEnabled, cfg.GuaranteeEvery = true, 3
 	cfg.GuaranteePrizes = []LotteryPrize{{Name: "guaranteed", Amount: 5, ProbabilityBPS: 10000}}
 	require.NoError(t, s.SaveLotteryConfig(ctx, cfg))
@@ -159,7 +159,7 @@ func TestLotteryGuaranteeConcurrentDrawsAndMessageReplay(t *testing.T) {
 
 func TestLotteryGuaranteeRollbackDoesNotConsumeProgress(t *testing.T) {
 	ctx := context.Background()
-	s, db, c, uid, cfg := lotteryFixture(t, 10)
+	s, db, c, uid, cfg := lotteryFixture(t, 1)
 	cfg.GuaranteeEnabled, cfg.GuaranteeEvery = true, 1
 	cfg.GuaranteePrizes = []LotteryPrize{{Name: "guaranteed", Amount: 2.12345678, ProbabilityBPS: 10000}}
 	require.NoError(t, s.SaveLotteryConfig(ctx, cfg))

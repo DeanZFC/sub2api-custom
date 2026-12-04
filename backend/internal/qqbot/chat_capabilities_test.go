@@ -21,7 +21,7 @@ func TestChatCapabilitiesUsesCurrentInventoryAndDoesNotMutateHistory(t *testing.
 	c := DefaultConfig()
 	c.Enabled, c.AppID, c.AllowedGroups = true, "app", []string{"group"}
 	c.CustomCommands = []CustomCommand{
-		{Command: "/教程", Reply: "do not inline all fixed replies", Enabled: true},
+		{Command: "/指南", Reply: "do not inline all fixed replies", Enabled: true},
 		{Command: "/停用", Enabled: false},
 		{Command: "/我的", Enabled: true},
 		{Command: "/帮助", Enabled: true},
@@ -49,7 +49,7 @@ func TestChatCapabilitiesUsesCurrentInventoryAndDoesNotMutateHistory(t *testing.
 		}
 		require.Equal(t, item.description, byCommand[usage].Description)
 	}
-	require.Contains(t, byCommand, "教程")
+	require.Contains(t, byCommand, "指南")
 	for _, absent := range []string{"停用", "我的", "福利", "help", "奖励兑换", "新对话", "清空", "举报垃圾信息"} {
 		require.NotContains(t, byCommand, absent)
 	}

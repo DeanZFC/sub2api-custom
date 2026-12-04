@@ -12,6 +12,7 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -27,8 +28,8 @@ func TestQQBotFullGroupCommandsAndMentionedChat(t *testing.T) {
 	require.NoError(t, err)
 	uid := user(t, db)
 	bind(t, db, uid, "member")
-	var chats, images, replies, lookups atomic.Int32
-	var lastReply atomic.Value
+	var chats, images, replies, privateReplies, lookups atomic.Int32
+	var lastReply, lastPrivateReply atomic.Value
 	var picture bytes.Buffer
 	require.NoError(t, png.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 16, 16))))
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -46,6 +47,12 @@ func TestQQBotFullGroupCommandsAndMentionedChat(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]string{"b64_json": base64.StdEncoding.EncodeToString(picture.Bytes())}}})
 		case "/v2/groups/group/files":
 			_, _ = w.Write([]byte(`{"file_info":"test-image"}`))
+		case "/v2/users/member/messages":
+			body := readQQTestReply(t, r)
+			require.Equal(t, 1, body.Sequence)
+			lastPrivateReply.Store(body.text())
+			privateReplies.Add(1)
+			_, _ = w.Write([]byte(`{"id":"private-sent"}`))
 		case "/v2/groups/group/messages":
 			body := readQQTestReply(t, r)
 			if body.MsgType == 0 || body.MsgType == 2 {
@@ -104,12 +111,23 @@ func TestQQBotFullGroupCommandsAndMentionedChat(t *testing.T) {
 	require.Equal(t, "new-member", bound.MemberID)
 	require.Contains(t, lastReply.Load(), "<qqbot-at-user id=\"new-member\" />\n")
 	for _, content := range []string{"/帮助", "/我的余额", "/余额", "/成长任务", "帮助", "我的余额", "余额", "成长任务"} {
+		beforePrivate := privateReplies.Load()
 		enqueue("command-"+content, content, "member", nil)
 		s.runOne(ctx)
 		var status string
 		require.NoError(t, db.QueryRow("SELECT status FROM qq_bot_jobs WHERE message_id=$1", "command-"+content).Scan(&status))
 		require.Equal(t, "completed", status)
+		if strings.Contains(content, "余额") {
+			require.Equal(t, beforePrivate+1, privateReplies.Load())
+			require.Contains(t, lastPrivateReply.Load(), "余额：USD 0.10")
+			require.Contains(t, lastReply.Load(), "已私发")
+			require.NotContains(t, lastReply.Load(), "余额：USD", "personal account data must never appear in the group reply")
+			require.NotContains(t, lastReply.Load(), "0.10")
+		} else {
+			require.Equal(t, beforePrivate, privateReplies.Load())
+		}
 	}
+	require.EqualValues(t, 4, privateReplies.Load())
 	enqueue("unbound-account", "/我的余额", "unbound-member", nil)
 	s.runOne(ctx)
 	require.Contains(t, lastReply.Load(), bindFirst)

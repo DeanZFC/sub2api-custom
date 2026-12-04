@@ -135,7 +135,7 @@ func settleGrowthForUser(ctx context.Context, tx *sql.Tx, c Config, j Job, uid i
 		}
 	}
 	for _, task := range cfg.Growth.PeriodicTasks {
-		if !task.LiveLotteryRecharge && task.Enabled && task.reward().enabled() {
+		if !task.retiredLotteryRecharge && task.Enabled && task.reward().enabled() {
 			progressTasks = append(progressTasks, task)
 		}
 	}
@@ -193,7 +193,9 @@ func settleGrowthForUser(ctx context.Context, tx *sql.Tx, c Config, j Job, uid i
 		if e != nil {
 			return "", 0, false, e
 		}
-		text += "\n\n" + periodic
+		if periodic != "" {
+			text += "\n\n" + periodic
+		}
 		grants += n
 		balanceChanged = balanceChanged || changed
 	}
