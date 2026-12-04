@@ -26,7 +26,7 @@ func (r *strictAccountRepo) ListByGroup(_ context.Context, groupID int64) ([]Acc
 	}
 	var out []Account
 	for _, a := range r.accounts {
-		if a.IsActive() && openAIStickyAccountMatchesGroup(&a, &groupID) {
+		if a.IsActive() && a.matchesSchedulingGroup(&groupID) {
 			out = append(out, a)
 		}
 	}
