@@ -113,7 +113,8 @@ func (s *Service) querySiteInfoDetailed(ctx context.Context, c Config, j Job, q 
 		stamp := "查询时间：" + time.Now().In(time.FixedZone("Asia/Shanghai", 8*3600)).Format("2006-01-02 15:04:05（北京时间）")
 		result.Text += "\n\n" + stamp
 		if len(result.blocks) > 0 {
-			result.blocks = append(result.blocks, stamp)
+			// Long reports can exhaust QQ's passive replies before reaching the last block.
+			result.blocks = append([]string{stamp}, result.blocks...)
 		}
 	}
 	return result, nil
