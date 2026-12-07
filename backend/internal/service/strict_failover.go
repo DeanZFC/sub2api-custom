@@ -405,10 +405,10 @@ func (s *OpenAIGatewayService) prepareOpenAIStrictFailover(ctx context.Context, 
 	ctx = s.withOpenAIQuotaAutoPauseContext(ctx)
 	parents := map[int64]*Account{}
 	return prepareStrictFailover(ctx, g, s.accountRepo, excluded, model, func(a *Account) (string, error) {
-		if a.Platform != NormalizeOpenAICompatiblePlatform(platform) {
+		if !openAISchedulingPlatformMatchesAccount(ctx, a, platform) {
 			return "platform_mismatch", nil
 		}
-		if !supportsOpenAIRequestModel(a, model, compact) {
+		if !openAISchedulingModelSupported(ctx, a, model, compact) {
 			return "model_not_supported", nil
 		}
 		if !accountSupportsOpenAICapabilities(a, capability, imageCapability) || (compact && openAICompactSupportTier(a) == 0) {
@@ -436,7 +436,7 @@ func (s *OpenAIGatewayService) prepareOpenAIStrictFailover(ctx context.Context, 
 			}
 		}
 		if source, ok := CompositeRouteSourceFromContext(ctx); ok && source == CompositeRouteSourceAccount {
-			if publicModel, ok := RequestedPublicModelFromContext(ctx); ok && !explicitModelMappingClaims(*a, publicModel) {
+			if publicModel, ok := RequestedPublicModelFromContext(ctx); ok && !CompositeAccountMeetsClaimTier(ctx, a, publicModel) {
 				return "account_model_not_owned", nil
 			}
 		}
@@ -468,10 +468,10 @@ func (s *GatewayService) prepareGatewayStrictFailover(ctx context.Context, group
 		}
 	}
 	return prepareStrictFailover(ctx, g, s.accountRepo, excluded, model, func(a *Account) (string, error) {
-		if a.Platform != platform && (!mixed || a.Platform != PlatformAntigravity || !a.IsMixedSchedulingEnabled()) {
+		if !s.gatewaySchedulingPlatformMatchesAccount(ctx, a, platform, mixed) {
 			return "platform_mismatch", nil
 		}
-		if model != "" && !s.isModelSupportedByAccountWithContext(ctx, a, model) {
+		if model != "" && !s.gatewaySchedulingModelSupported(ctx, a, model) {
 			return "model_not_supported", nil
 		}
 		if g.RequirePrivacySet && !a.IsPrivacySet() {

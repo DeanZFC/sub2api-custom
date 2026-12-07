@@ -268,11 +268,12 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 			h.handleFailoverExhausted(c, failoverErr, false)
 			return
 		}
-		reqLog.Warn("openai_alpha_search.upstream_failover_switching",
+		switchFields := appendUpstreamRetryAfterField([]zap.Field{
 			zap.Int64("account_id", account.ID),
 			zap.Int("upstream_status", failoverErr.StatusCode),
 			zap.Int("switch_count", switchCount),
-		)
+		}, failoverErr)
+		reqLog.Warn("openai_alpha_search.upstream_failover_switching", switchFields...)
 	}
 }
 
