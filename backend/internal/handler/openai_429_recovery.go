@@ -116,8 +116,25 @@ func (b *openAI429Recovery) afterFailure(ctx context.Context, account *service.A
 		return openAIStopRetry
 	}
 	counts[account.ID]++
-	log.Warn(event, zap.Int64("account_id", account.ID), zap.Int("upstream_status", failure.StatusCode),
-		zap.Int("retry_limit", limit), zap.Int("retry_count", count+1), zap.Duration("retry_delay", delay))
+	logLimit := sameAccountRetryLogLimit(failure, limit)
+	remainingTime := sameAccountRetryBudgetRemaining(failure)
+	if !b.deadline.IsZero() {
+		// This request also shares a bounded number of retries across accounts.
+		requestCap := counts[account.ID] + b.remaining
+		if logLimit < 0 || requestCap < logLimit {
+			logLimit = requestCap
+		}
+		remainingTime = max(0, time.Until(b.deadline))
+	}
+	fields := appendUpstreamRetryAfterField([]zap.Field{
+		zap.Int64("account_id", account.ID),
+		zap.Int("upstream_status", failure.StatusCode),
+		zap.Int("retry_limit", logLimit),
+		zap.Int("retry_count", counts[account.ID]),
+		zap.Duration("retry_delay", delay),
+		zap.Duration("retry_budget_remaining", remainingTime),
+	}, failure)
+	log.Warn(event, fields...)
 	if !sleepWithContext(waitCtx, delay) || ctx.Err() != nil {
 		b.stopIfExpired(nil)
 		return openAIStopRetry

@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 func TestOpenAI429ResponseRetryLimit(t *testing.T) {
@@ -168,5 +169,27 @@ func TestOpenAI429QueueWaitEndsWithUpstreamRateLimit(t *testing.T) {
 		require.Equal(t, http.StatusTooManyRequests, rec.Code)
 		require.Equal(t, "5", rec.Header().Get("Retry-After"))
 		require.NoError(t, c.Request.Context().Err())
+	})
+}
+
+func TestOpenAI429RecoveryLogsSharedRetryBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		core, logs := observer.New(zap.WarnLevel)
+		account := &service.Account{ID: 2, Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth}
+		failure := &service.UpstreamFailoverError{
+			StatusCode: http.StatusTooManyRequests, RetryableOnSameAccount: true,
+			SameAccountRetryDeadline: time.Now().Add(time.Minute), UpstreamRetryAfter: time.Second,
+		}
+		b := openAI429Recovery{}
+		// One attempt has already gone to another account on this request.
+		require.True(t, b.claim(account, failure, time.Now()))
+		action := b.afterFailure(context.Background(), account, failure, map[int64]int{}, true, zap.New(core), "retry")
+		require.Equal(t, openAIRetrySameAccount, action)
+		require.Len(t, logs.All(), 1)
+		fields := logs.All()[0].ContextMap()
+		require.EqualValues(t, 1, fields["retry_count"])
+		require.EqualValues(t, 2, fields["retry_limit"])
+		require.Equal(t, openAI429RecoveryWindow, fields["retry_budget_remaining"])
+		require.Equal(t, time.Second, fields["upstream_retry_after"])
 	})
 }
