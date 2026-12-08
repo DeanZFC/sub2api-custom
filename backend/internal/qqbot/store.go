@@ -146,6 +146,35 @@ func (s *Service) Enqueue(ctx context.Context, c Config, p Payload) (err error) 
 			return nil
 		}
 	}
+	// A pet belongs to its group even when ambient AI and shared history are off.
+	petCommand := false
+	if isGroupMessageEvent(p.Type) && !e.Author.Bot && c.Enabled && c.allows(e.GroupID) {
+		cmd, _ := command(e.Content, c.CustomCommands...)
+		petCommand = cmd == "群宠"
+		if cmd == "" {
+			arg, called, lookupErr := s.petInvocation(ctx, c, e)
+			if lookupErr != nil {
+				return lookupErr
+			}
+			if called && p.Type == groupMessageCreate && len(groupMentionIDs(e)) > 0 {
+				called, lookupErr = s.groupMessageMentionsBot(ctx, c, e)
+				if lookupErr != nil {
+					return lookupErr
+				}
+			}
+			if called {
+				petCommand = true
+				e.Content = strings.TrimSpace("群宠 " + arg)
+			}
+		}
+		if petCommand {
+			e.PetSandbox = &c.Sandbox
+			p.Data, err = json.Marshal(e)
+			if err != nil {
+				return err
+			}
+		}
+	}
 	// Disabled/unapproved ambient streams do not touch storage. Enabled groups
 	// record their bounded shared context below without creating model jobs.
 	if e.Author.Bot || (p.Type == groupMessageCreate && !shouldQueueGroupMessage(p.Type, e, c.CustomCommands...) && (!c.Enabled || !c.allows(e.GroupID) || (c.HistoryMessages == 0 && !c.autonomousGroup(e.GroupID) && !c.ImageEnabled))) {
@@ -196,7 +225,7 @@ func (s *Service) Enqueue(ctx context.Context, c Config, p Payload) (err error) 
 		if err = s.rememberIncomingImages(ctx, c, e); err != nil {
 			return err
 		}
-		if p.Type == groupMessageCreate && c.autonomousGroup(e.GroupID) && botNameCall(c.Autonomous, e) {
+		if !petCommand && p.Type == groupMessageCreate && c.autonomousGroup(e.GroupID) && botNameCall(c.Autonomous, e) {
 			return s.routeAutonomous(ctx, c, p, e, true)
 		}
 		if p.Type == groupMessageCreate && !unmentionedGroupCommand(e, c.CustomCommands...) && len(groupMentionIDs(e)) == 0 {
@@ -212,7 +241,7 @@ func (s *Service) Enqueue(ctx context.Context, c Config, p Payload) (err error) 
 				return nil
 			}
 		}
-		if c.autonomousGroup(e.GroupID) {
+		if !petCommand && c.autonomousGroup(e.GroupID) {
 			if err := s.routeAutonomous(ctx, c, p, e, false); err != nil {
 				return err
 			}

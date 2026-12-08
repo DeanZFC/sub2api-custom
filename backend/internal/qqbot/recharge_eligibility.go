@@ -112,14 +112,14 @@ func (r RechargeRequirement) invite() string {
 }
 
 func rechargeSum(ctx context.Context, db queryRower, uid int64, since *time.Time, lockSources bool) (decimal.Decimal, error) {
+	return rechargeSumBetween(ctx, db, uid, since, nil, lockSources)
+}
+
+func rechargeSumBetween(ctx context.Context, db queryRower, uid int64, since, until *time.Time, lockSources bool) (decimal.Decimal, error) {
 	orderQuery := `SELECT amount,bonus_amount,refund_amount,status FROM payment_orders
-        WHERE user_id=$1 AND order_type='balance' AND paid_at IS NOT NULL AND completed_at IS NOT NULL`
-	args := []any{uid}
-	if since != nil {
-		orderQuery += ` AND completed_at >= $2`
-		args = append(args, *since)
-	}
-	orderQuery += ` ORDER BY id`
+        WHERE user_id=$1 AND order_type='balance' AND paid_at IS NOT NULL AND completed_at IS NOT NULL
+        AND ($2::timestamptz IS NULL OR completed_at >= $2)
+        AND ($3::timestamptz IS NULL OR (paid_at <= $3 AND completed_at <= $3)) ORDER BY id`
 	if lockSources {
 		orderQuery += ` FOR SHARE`
 	}
@@ -127,7 +127,7 @@ func rechargeSum(ctx context.Context, db queryRower, uid int64, since *time.Time
 	err := db.QueryRowContext(ctx, `SELECT COALESCE(SUM(CASE
         WHEN status IN ('COMPLETED','REFUND_FAILED') THEN GREATEST(amount-bonus_amount,0)
         WHEN status='PARTIALLY_REFUNDED' AND amount>0 THEN ROUND(GREATEST(amount-bonus_amount,0)*GREATEST(amount-refund_amount,0)/amount,8)
-        ELSE 0 END),0)::text FROM (`+orderQuery+`) orders`, args...).Scan(&raw)
+        ELSE 0 END),0)::text FROM (`+orderQuery+`) orders`, uid, since, until).Scan(&raw)
 	if err != nil {
 		return decimal.Zero, err
 	}
@@ -138,17 +138,12 @@ func rechargeSum(ctx context.Context, db queryRower, uid int64, since *time.Time
 
 	codeQuery := `SELECT r.value FROM redeem_codes r
         WHERE r.used_by=$1 AND r.type='balance' AND r.status='used' AND r.used_at IS NOT NULL AND r.value>0
-        AND NOT EXISTS(SELECT 1 FROM payment_orders p WHERE p.recharge_code=r.code)`
-	codeArgs := []any{uid}
-	if since != nil {
-		codeQuery += ` AND r.used_at >= $2`
-		codeArgs = append(codeArgs, *since)
-	}
-	codeQuery += ` ORDER BY r.id`
+        AND ($2::timestamptz IS NULL OR r.used_at >= $2) AND ($3::timestamptz IS NULL OR r.used_at <= $3)
+        AND NOT EXISTS(SELECT 1 FROM payment_orders p WHERE p.recharge_code=r.code) ORDER BY r.id`
 	if lockSources {
 		codeQuery += ` FOR SHARE OF r`
 	}
-	if err = db.QueryRowContext(ctx, `SELECT COALESCE(SUM(value),0)::text FROM (`+codeQuery+`) codes`, codeArgs...).Scan(&raw); err != nil {
+	if err = db.QueryRowContext(ctx, `SELECT COALESCE(SUM(value),0)::text FROM (`+codeQuery+`) codes`, uid, since, until).Scan(&raw); err != nil {
 		return decimal.Zero, err
 	}
 	codeTotal, err := decimal.NewFromString(raw)

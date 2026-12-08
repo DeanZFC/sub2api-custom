@@ -20,13 +20,17 @@ type GrowthConfig struct {
 }
 
 func checkinProgress(ctx context.Context, db queryRower, uid int64, at time.Time) (total, streak int, err error) {
+	return checkinProgressSince(ctx, db, uid, nil, at)
+}
+
+func checkinProgressSince(ctx context.Context, db queryRower, uid int64, since *time.Time, at time.Time) (total, streak int, err error) {
 	err = db.QueryRowContext(ctx, `WITH attendance AS (
  SELECT (created_at AT TIME ZONE 'Asia/Shanghai')::date AS d, BOOL_OR(checkin_counted) AS counted
- FROM qq_bot_rewards WHERE user_id=$1 AND kind='checkin' AND created_at <= $2 GROUP BY 1
+ FROM qq_bot_rewards WHERE user_id=$1 AND kind='checkin' AND created_at <= $2 AND ($4::timestamptz IS NULL OR created_at >= $4) GROUP BY 1
 ), dates AS (SELECT d FROM attendance WHERE counted),
 ordered AS (SELECT d,ROW_NUMBER() OVER(ORDER BY d DESC)::int AS n,MAX(d) OVER() AS last_day FROM dates)
 SELECT COUNT(*),COUNT(*) FILTER(WHERE last_day >= $3::date-1 AND d=last_day-(n-1)
- AND last_day=(SELECT MAX(d) FROM attendance)) FROM ordered`, uid, at, day(at)).Scan(&total, &streak)
+ AND last_day=(SELECT MAX(d) FROM attendance)) FROM ordered`, uid, at, day(at), since).Scan(&total, &streak)
 	return
 }
 
@@ -151,7 +155,7 @@ func settleGrowthForUser(ctx context.Context, tx *sql.Tx, c Config, j Job, uid i
 			progressTasks = append(progressTasks, task)
 		}
 	}
-	progress, err := loadGrowthProgress(ctx, tx, uid, progressTasks, at, true)
+	progress, err := loadGrowthProgress(ctx, tx, uid, c.AppID, progressTasks, at, true)
 	if err != nil {
 		return activityReport{}, 0, false, err
 	}
@@ -166,7 +170,7 @@ func settleGrowthForUser(ctx context.Context, tx *sql.Tx, c Config, j Job, uid i
 		report.Subtitle = "暂无任务。"
 	}
 	for i, task := range tasks {
-		eligible, status, percent := progress[growthTaskPeriod(task)].taskProgress(task)
+		eligible, status, percent := progress[growthProgressKey(task)].taskProgress(task)
 		switch {
 		case claimed[i]:
 			status, percent = "已发放", 100
@@ -202,7 +206,7 @@ func settleGrowthForUser(ctx context.Context, tx *sql.Tx, c Config, j Job, uid i
 		report.Footer = "达标自动发放；成就限一次，日/周挑战每期一次。"
 	}
 	if len(cfg.Growth.PeriodicTasks) > 0 {
-		periodic, n, changed, e := settlePeriodicGrowth(ctx, tx, c, j, uid, cfg.Growth.PeriodicTasks, progress["once"], at)
+		periodic, n, changed, e := settlePeriodicGrowth(ctx, tx, c, j, uid, cfg.Growth.PeriodicTasks, progress, at)
 		if e != nil {
 			return activityReport{}, 0, false, e
 		}

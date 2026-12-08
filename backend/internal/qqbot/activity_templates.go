@@ -147,6 +147,9 @@ func (s *Service) ApplyActivityTemplate(ctx context.Context, req ActivityTemplat
 		}
 		next := activityTemplate(current, req.Template)
 		next.Budget = req.Budget
+		if err = setGrowthRuleStarts(ctx, tx, current.Checkin, &next.Checkin); err != nil {
+			return err
+		}
 		if err = validateCheckin(next.Checkin); err != nil {
 			return err
 		}

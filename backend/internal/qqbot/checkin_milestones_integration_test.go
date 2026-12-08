@@ -25,7 +25,7 @@ func TestCheckinMilestonesCumulativeTiersAtomicAndConcurrent(t *testing.T) {
 		{ID: "seven", Name: "累计七天", Days: 7, Enabled: true, Reward: GrowthReward{Type: "balance", Amount: 1.25}},
 		{ID: "thirty", Name: "累计三十天", Days: 30, Enabled: true, Reward: GrowthReward{Type: "chances", Quantity: 3}},
 	}}
-	require.NoError(t, s.SaveCheckinConfig(ctx, cfg))
+	seedGrowthConfigAt(t, db, cfg, time.Now().AddDate(0, 0, -65))
 	// Gaps intentionally break the streak; lifetime cumulative days still count.
 	for i := 1; i <= 29; i++ {
 		seedCheckin(t, db, uid, time.Now().AddDate(0, 0, -2*i))

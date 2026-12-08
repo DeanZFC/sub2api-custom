@@ -525,6 +525,11 @@ func (s *Service) message(ctx context.Context, c Config, j *Job, e Event) error 
 		seq++
 	}
 	switch cmd {
+	case "群宠":
+		if e.PetSandbox != nil && *e.PetSandbox != c.Sandbox {
+			return ErrDisabled
+		}
+		return s.sendGroupPet(ctx, c, *j, arg)
 	case "帮助":
 		return s.sendHelp(ctx, c, *j, arg)
 	case "价格":

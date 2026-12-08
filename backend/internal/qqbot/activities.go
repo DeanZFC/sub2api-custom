@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 )
 
 const (
@@ -18,6 +19,7 @@ const (
 )
 
 type CheckinConfig struct {
+	GrowthHistoryCutoff *time.Time                 `json:"growth_history_cutoff,omitempty"`
 	CountingEligibility *CheckinEligibilityRules   `json:"counting_eligibility,omitempty"`
 	Eligibility         *CheckinEligibilityRules   `json:"eligibility,omitempty"`
 	CouponTemplateID    int64                      `json:"coupon_template_id,omitempty"`
@@ -108,7 +110,9 @@ func loadCheckinConfig(ctx context.Context, db queryRower, legacy float64) (Chec
 	c.RewardDistribution = c.rewardDistribution()
 	c.RechargeWindowDays = c.windowDays()
 	c.StreakDays = c.streakDays()
-	return normalizeCheckinMilestones(c), err
+	c = normalizeCheckinMilestones(c)
+	applyGrowthHistoryCutoff(&c)
+	return c, err
 }
 func (s *Service) CheckinConfig(ctx context.Context) (CheckinConfig, error) {
 	c, err := s.Config(ctx)
@@ -301,6 +305,9 @@ func (s *Service) saveActivityConfig(ctx context.Context, key string, lock int64
 			return e
 		}
 		if e = validateCheckin(next); e != nil {
+			return e
+		}
+		if e = setGrowthRuleStarts(ctx, tx, previous, &next); e != nil {
 			return e
 		}
 		c = next

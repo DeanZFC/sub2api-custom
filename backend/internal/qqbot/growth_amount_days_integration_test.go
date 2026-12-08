@@ -32,7 +32,7 @@ func TestGrowthAmountDaysUsageAggregationAndThresholds(t *testing.T) {
 		{ID: "large", Kind: "usage_amount_days", Target: 2, DailyAmount: 5},
 		{ID: "streak", Kind: "usage_amount_streak", Target: 2, DailyAmount: 5},
 	}
-	progress, err := loadGrowthProgress(ctx, db, uid, tasks, at, false)
+	progress, err := loadGrowthProgress(ctx, db, uid, "", tasks, at, false)
 	require.NoError(t, err)
 	p := progress["once"]
 	require.Equal(t, at, p.at)
@@ -79,7 +79,7 @@ func TestGrowthAmountDaysRechargeNetRefundCodesAndCutoff(t *testing.T) {
 	for _, lock := range []bool{false, true} {
 		tx, err := db.BeginTx(ctx, nil)
 		require.NoError(t, err)
-		days, err := loadGrowthAmountDays(ctx, tx, uid, "recharge", at, lock)
+		days, err := loadGrowthAmountDays(ctx, tx, uid, "recharge", nil, at, lock)
 		require.NoError(t, err)
 		amounts := map[string]string{}
 		for _, day := range days {
@@ -94,7 +94,7 @@ func TestGrowthAmountDaysRechargeNetRefundCodesAndCutoff(t *testing.T) {
 	// Refunds reduce the original completion day, never create a new refund day.
 	_, err = db.Exec(`UPDATE payment_orders SET status='PARTIALLY_REFUNDED',refund_amount=10 WHERE recharge_code='online'`)
 	require.NoError(t, err)
-	days, err := loadGrowthAmountDays(ctx, db, uid, "recharge", at, false)
+	days, err := loadGrowthAmountDays(ctx, db, uid, "recharge", nil, at, false)
 	require.NoError(t, err)
 	require.Equal(t, "2026-11-09", days[0].Day.Format("2006-01-02"))
 	require.True(t, days[0].Amount.Equal(decimal.RequireFromString("7.5")))
@@ -111,7 +111,7 @@ func TestGrowthAmountDaysRechargeLocksSources(t *testing.T) {
 	tx, err := db.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
-	_, err = loadGrowthAmountDays(ctx, tx, uid, "recharge", time.Now(), true)
+	_, err = loadGrowthAmountDays(ctx, tx, uid, "recharge", nil, time.Now(), true)
 	require.NoError(t, err)
 	for _, query := range []string{`UPDATE payment_orders SET refund_amount=1 WHERE user_id=$1`, `UPDATE redeem_codes SET value=1 WHERE used_by=$1`} {
 		update, err := db.BeginTx(ctx, nil)

@@ -21,13 +21,13 @@ func TestActivityCommandsSendGroupCardsAndPageControls(t *testing.T) {
 	insightsUsageTable(t, db)
 	_, err := db.Exec(`UPDATE users SET email='privateuser@example.org' WHERE id=$1`, uid)
 	require.NoError(t, err)
-	rankingUsage(t, db, uid, 123456, "0.125", time.Now())
 	require.NoError(t, s.SaveCheckinConfig(WithCheckinSection(ctx, "tasks"), CheckinConfig{
 		Growth: GrowthConfig{Tasks: []GrowthTask{
 			{ID: "binding", Name: "账号绑定", Kind: "binding", Target: 1, Enabled: true, Chances: 2},
 			{ID: "requests", Name: "两次请求", Kind: "usage_count", Target: 2, Enabled: true, Chances: 1},
 		}},
 	}))
+	rankingUsage(t, db, uid, 123456, "0.125", time.Now())
 	lottery.GuaranteeEnabled = true
 	lottery.Prizes = nil
 	for i, bps := range []int{5000, 1000, 1000, 1000, 1000, 1000} {
@@ -92,7 +92,7 @@ func TestActivityCommandsSendGroupCardsAndPageControls(t *testing.T) {
 		query(cmd, "member")
 		require.Len(t, replies, 1)
 		expectImage()
-		require.Contains(t, html, `class="tick">✓</span>1. 账号绑定`)
+		require.Contains(t, html, "等待生效后绑定")
 		require.Contains(t, html, `<progress value="50" max="100">`)
 	}
 	for _, tc := range []struct{ cmd, section, prize, probability, button, absent string }{
@@ -125,6 +125,6 @@ func TestActivityCommandsSendGroupCardsAndPageControls(t *testing.T) {
 	require.Equal(t, "抽奖活动 1", replies[0].Keyboard.Content.Rows[0].Buttons[0].Action.Data)
 	state, err := s.LotteryState(ctx, uid)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, state.Remaining)
+	require.Zero(t, state.Remaining, "binding before task activation does not grant chances")
 	require.Zero(t, state.Used)
 }

@@ -148,7 +148,7 @@ func TestGrowthDiscardsRetiredLiveTasksOnReadAndWrite(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(`{"id":"old","name":"旧规则","kind":"recharge_total","target":10,"chances":1,"enabled":true,"live_lottery_recharge":true}`), &retired))
 	require.Error(t, validateGrowth(CheckinConfig{Growth: GrowthConfig{PeriodicTasks: []GrowthTask{retired}}}))
 	text, grants, changed, err := settlePeriodicGrowth(context.Background(), nil, Config{}, Job{}, 1,
-		[]GrowthTask{retired}, growthProgress{}, time.Now())
+		[]GrowthTask{retired}, nil, time.Now())
 	require.NoError(t, err)
 	require.Empty(t, text)
 	require.Zero(t, grants)

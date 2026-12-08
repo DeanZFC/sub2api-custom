@@ -28,12 +28,12 @@ func TestCouponCheckinGrowthAndRewards(t *testing.T) {
 	db := testDB(t)
 	s := savedBot(t, db)
 	uid := user(t, db)
-	bind(t, db, uid, "member")
 	tid := couponFixture(t, db)
 	c, err := s.Config(ctx)
 	require.NoError(t, err)
 	cfg := CheckinConfig{Enabled: true, CouponTemplateID: tid, CouponQuantity: 1, StreakDays: 1, StreakReward: &GrowthReward{Type: "coupon", CouponTemplateID: tid, Quantity: 1}, Growth: GrowthConfig{Tasks: []GrowthTask{{ID: "bind_coupon", Name: "绑定送券", Kind: "binding", Target: 1, Enabled: true, Reward: &GrowthReward{Type: "coupon", CouponTemplateID: tid, Quantity: 2}}}}}
 	require.NoError(t, s.SaveCheckinConfig(ctx, cfg))
+	bind(t, db, uid, "member")
 	j := Job{GroupID: "group", MemberID: "member"}
 	result, err := s.reward(ctx, c, j, "checkin")
 	require.NoError(t, err)
@@ -229,6 +229,7 @@ func TestCouponPeriodicMilestoneAndGuaranteedRewards(t *testing.T) {
 	_, err = s.reward(ctx, c, Job{GroupID: "group", MemberID: "member"}, "checkin")
 	require.NoError(t, err)
 	rankingUsage(t, db, uid, 1000, "25", time.Now().Add(-time.Minute))
+	rankingUsage(t, db, uid, 1000, "25", time.Now())
 	_, n, err := s.processGrowthTasks(ctx, c, Job{GroupID: "group", MemberID: "member"}, time.Now(), true)
 	require.NoError(t, err)
 	require.Equal(t, 2, n)

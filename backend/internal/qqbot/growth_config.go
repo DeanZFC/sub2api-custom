@@ -18,6 +18,7 @@ const maxGrowthTasks = 12
 var growthTaskIDPattern = regexp.MustCompile("^[a-z][a-z0-9_-]{0,63}$")
 
 type GrowthTask struct {
+	ProgressFrom           *time.Time    `json:"progress_from,omitempty"` // Server-owned start of the current reward rule.
 	Reward                 *GrowthReward `json:"reward,omitempty"`
 	ID                     string        `json:"id"`
 	Name                   string        `json:"name"`
@@ -208,6 +209,7 @@ func validateGrowth(c CheckinConfig) error {
 }
 
 type growthProgress struct {
+	boundInWindow         bool
 	total, streak, usage  int
 	days, models, invites int
 	recharge              decimal.Decimal
@@ -249,6 +251,9 @@ func (p growthProgress) taskProgress(task GrowthTask) (bool, string, int) {
 		}
 		return eligible, fmt.Sprintf("%s %d/%.0f 天（每日%s满 USD %.2f%s）", label, count, task.Target, action, task.DailyAmount, history), progressPercent(float64(count), task.Target)
 	case "binding":
+		if task.ProgressFrom != nil && !p.boundInWindow {
+			return false, "等待生效后绑定", 0
+		}
 		return true, "已完成", 100
 	case "usage_count":
 		current, unit = float64(p.usage), "次"

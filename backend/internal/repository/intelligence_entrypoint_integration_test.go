@@ -189,8 +189,13 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 	counts := map[int64]int{both: up.calls[both], private: up.calls[private], imageOnly: up.calls[imageOnly]}
 	up.mu.Unlock()
 	require.Equal(t, map[int64]int{both: 2, private: 1, imageOnly: 0}, counts, "%+v", overview)
-	// Intelligence probes consume their monitoring budget without creating user usage logs.
-	require.Zero(t, id(`SELECT count(*) FROM usage_logs WHERE account_id=ANY($1) AND inbound_endpoint='/internal/channel-quality'`, pq.Array([]int64{both, private})))
+	// Each upstream call has one site-funded usage row, including the failed intelligence check.
+	require.EqualValues(t, 3, id(`SELECT count(*) FROM usage_logs WHERE account_id=ANY($1)`, pq.Array([]int64{both, private})))
+	require.EqualValues(t, 2, id(`SELECT count(*) FROM usage_logs WHERE account_id=$1 AND group_id=$2 AND inbound_endpoint='/internal/channel-quality'
+ AND billing_mode='token' AND input_tokens=20 AND input_cost=0.0002 AND output_tokens=10 AND output_cost=0.0002
+ AND COALESCE(account_stats_cost,total_cost)*account_rate_multiplier=0.0001 AND actual_cost=0 AND user_id IS NULL AND api_key_id IS NULL`, both, g1))
+	require.EqualValues(t, 1, id(`SELECT count(*) FROM usage_logs WHERE account_id=$1 AND group_id=$2 AND inbound_endpoint='/internal/channel-quality'
+ AND total_cost>0 AND actual_cost=0 AND user_id IS NULL AND api_key_id IS NULL`, private, g2))
 	// The plan has run and the administrator already sees the results. User
 	// publication is a separate setting that must be explicitly enabled.
 	settings := admin.NewSettingHandler(service.NewSettingService(repository.NewSettingRepository(client), cfg), nil, nil, nil, nil, nil, nil)

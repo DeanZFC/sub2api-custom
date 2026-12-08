@@ -26,7 +26,7 @@ func TestActivityPreviewAmountDaysUsesDateCursorWithoutSettling(t *testing.T) {
 		task.ID = "cycle_" + kind
 		cfg.Growth.PeriodicTasks = append(cfg.Growth.PeriodicTasks, task)
 	}
-	require.NoError(t, bot.SaveCheckinConfig(ctx, cfg))
+	seedGrowthConfigAt(t, db, cfg, time.Now().AddDate(0, 0, -11))
 	base := growthPeriodStart("daily", time.Now()).AddDate(0, 0, -10)
 	for i := 0; i < 3; i++ {
 		at := base.AddDate(0, 0, i).Add(time.Hour)
@@ -80,4 +80,19 @@ func TestActivityPreviewAmountDaysUsesDateCursorWithoutSettling(t *testing.T) {
 		}
 		require.Contains(t, task.Progress, fmt.Sprintf("%d/2 天", count))
 	}
+
+	cfg.Growth.PeriodicTasks[0].Target = 1
+	require.NoError(t, bot.SaveCheckinConfig(ctx, cfg))
+	preview, err = bot.PreviewActivities(ctx, uid)
+	require.NoError(t, err)
+	for _, task := range preview.Tasks {
+		if task.ID == "periodic:cycle_usage_amount_days" {
+			require.False(t, task.Eligible)
+			require.Contains(t, task.Progress, "0/1 天")
+			require.Equal(t, "已结算 3 轮", task.Status)
+			return
+		}
+	}
+	t.Fatal("missing edited periodic task in preview")
+
 }

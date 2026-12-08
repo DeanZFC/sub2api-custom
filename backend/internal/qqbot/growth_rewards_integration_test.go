@@ -21,7 +21,6 @@ func TestGrowthTypedRewardsAtomicAndConcurrent(t *testing.T) {
 			db := testDB(t)
 			s := savedBot(t, db)
 			uid := user(t, db)
-			bind(t, db, uid, "member")
 			c, err := s.Config(ctx)
 			require.NoError(t, err)
 			reward := GrowthReward{Type: kind, Quantity: 2}
@@ -35,6 +34,7 @@ func TestGrowthTypedRewardsAtomicAndConcurrent(t *testing.T) {
 			}
 			cfg := CheckinConfig{Growth: GrowthConfig{Tasks: []GrowthTask{{ID: "typed", Name: "Typed reward", Kind: "binding", Target: 1, Enabled: true, Reward: &reward}}}}
 			require.NoError(t, s.SaveCheckinConfig(ctx, cfg))
+			bind(t, db, uid, "member")
 			var wins, failures atomic.Int32
 			var wg sync.WaitGroup
 			for range 8 {
@@ -198,10 +198,10 @@ func TestGrowthBalanceFailureRollsBackEntitlement(t *testing.T) {
 	db := testDB(t)
 	s := savedBot(t, db)
 	uid := user(t, db)
-	bind(t, db, uid, "member")
 	c, err := s.Config(ctx)
 	require.NoError(t, err)
 	require.NoError(t, s.SaveCheckinConfig(ctx, CheckinConfig{Growth: GrowthConfig{Tasks: []GrowthTask{{ID: "balance", Name: "Balance", Kind: "binding", Target: 1, Enabled: true, Reward: &GrowthReward{Type: "balance", Amount: 2}}}}}))
+	bind(t, db, uid, "member")
 	_, err = db.Exec(`ALTER TABLE redeem_codes ADD CONSTRAINT reject_growth CHECK(value<>2)`)
 	require.NoError(t, err)
 	j := Job{GroupID: "group", MemberID: "member"}

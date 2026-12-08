@@ -3,10 +3,10 @@ package routes
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
@@ -24,17 +24,17 @@ type groupProbeCall struct {
 	meter *service.GroupProbeMeter
 }
 
-//go:embed sn-api-cache-probe.json
-var gptProCacheProbePayload []byte
+// Keep the 1,152 reference words identical across probe runs and providers.
+var groupProbeReference = "Reference text: " + strings.Repeat("wind rose over calm blue water then soft rain fell ", 115) + "wind rose"
 
-func groupProbePayload(group *service.Group, model string) []byte {
-	if group.Platform == domain.PlatformOpenAI && model == "gpt-6.2-sol" &&
-		(group.Name == "GPT-Pro" || group.Name == "GPT-ProMax") {
-		return gptProCacheProbePayload
-	}
+func groupProbePayload(model string) []byte {
 	payload, _ := json.Marshal(gin.H{
-		"model":                 model,
-		"messages":              []gin.H{{"role": "user", "content": "Reply with OK."}},
+		"model": model,
+		"messages": []gin.H{
+			{"role": "system", "content": groupProbeReference},
+			{"role": "user", "content": "Reply with OK."},
+		},
+		"prompt_cache_key":      "sub2api-cache-probe-gpt-62-sol-v1",
 		"stream":                true,
 		"max_completion_tokens": service.GroupProbeOutputTokens,
 		"stream_options":        gin.H{"include_usage": true},
@@ -71,7 +71,7 @@ func NewGroupProbeExecutor(gateway *handler.GatewayHandler, openai *handler.Open
 	return func(ctx context.Context, g *service.Group, model string) service.GroupProbeResult {
 		meter := service.NewGroupProbeMeter(budget, billing, channels, g.ID, model)
 		ctx = context.WithValue(ctx, groupProbeContextKey{}, groupProbeCall{g, meter})
-		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", bytes.NewReader(groupProbePayload(g, model)))
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", bytes.NewReader(groupProbePayload(model)))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("User-Agent", "Sub2API-Group-Probe/1")
 		w := &groupProbeWriter{headers: make(http.Header), start: time.Now(), status: 200}

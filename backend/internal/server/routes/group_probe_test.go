@@ -3,6 +3,7 @@ package routes
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -14,11 +15,9 @@ import (
 
 func TestGroupProbeSharedCachePayload(t *testing.T) {
 	const model = "gpt-6.2-sol"
-	pro := groupProbePayload(&service.Group{Name: "GPT-Pro", Platform: service.PlatformOpenAI}, model)
-	proMax := groupProbePayload(&service.Group{Name: "GPT-ProMax", Platform: service.PlatformOpenAI}, model)
-	require.Equal(t, pro, proMax)
-	require.True(t, gjson.ValidBytes(pro))
-	body := gjson.ParseBytes(pro)
+	payload := groupProbePayload(model)
+	require.True(t, gjson.ValidBytes(payload))
+	body := gjson.ParseBytes(payload)
 	require.Equal(t, model, body.Get("model").String())
 	require.Equal(t, "sub2api-cache-probe-gpt-62-sol-v1", body.Get("prompt_cache_key").String())
 	require.Equal(t, "system", body.Get("messages.0.role").String())
@@ -31,17 +30,14 @@ func TestGroupProbeSharedCachePayload(t *testing.T) {
 	require.EqualValues(t, service.GroupProbeOutputTokens, body.Get("max_completion_tokens").Int())
 }
 
-func TestGroupProbeShortPayloadOutsideCacheScope(t *testing.T) {
-	for _, tc := range []struct{ group, platform, model string }{
-		{"GPT-Plus", service.PlatformOpenAI, "gpt-6.2-sol"},
-		{"GPT-Pro", service.PlatformOpenAI, "gpt-6.2-astra"},
-		{"GPT-ProMax", service.PlatformAnthropic, "gpt-6.2-sol"},
-	} {
-		t.Run(tc.group+"/"+tc.model, func(t *testing.T) {
-			payload := groupProbePayload(&service.Group{Name: tc.group, Platform: tc.platform}, tc.model)
-			require.JSONEq(t, fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"Reply with OK."}],
-				"stream":true,"max_completion_tokens":128,"stream_options":{"include_usage":true}}`, tc.model), string(payload))
-		})
+func TestGroupProbePayloadVariesOnlyByModel(t *testing.T) {
+	var want map[string]any
+	require.NoError(t, json.Unmarshal(groupProbePayload("gpt-6.2-sol"), &want))
+	for _, model := range []string{"deepseek-v4.1-flash", "gpt-6.2-astra"} {
+		want["model"] = model
+		var got map[string]any
+		require.NoError(t, json.Unmarshal(groupProbePayload(model), &got))
+		require.Equal(t, want, got)
 	}
 }
 

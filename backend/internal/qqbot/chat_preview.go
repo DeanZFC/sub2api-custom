@@ -88,7 +88,7 @@ func (s *Service) PreviewChat(ctx context.Context, req ChatPreviewRequest) (Chat
 	}
 	cmd, arg := command(req.Question)
 	if naturalHelpRequest(req.Question) || cmd == "帮助" {
-		h, err := s.loadHelpConfig(ctx, c)
+		h, err := s.loadHelpConfig(ctx, c, req.GroupID)
 		if err != nil {
 			return out, errors.New("读取帮助配置失败，请稍后重试")
 		}

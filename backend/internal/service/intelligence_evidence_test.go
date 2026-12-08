@@ -61,8 +61,10 @@ func TestIntelligenceCandyAndArtworkOnWire(t *testing.T) {
 			require.Len(t, up.requests, 2)
 			require.Equal(t, 2, sent)
 			require.Len(t, budgets.outcomes, 2)
-			require.Empty(t, budgets.usage)
+			require.Len(t, budgets.usage, 2)
 			for i, prompt := range []string{"candy question", "鹈鹕骑自行车"} {
+				require.Equal(t, account.ID, budgets.usage[i].AccountID)
+				require.EqualValues(t, i+1, budgets.usage[i].ReservationID)
 				body, err := io.ReadAll(up.requests[i].Body)
 				require.NoError(t, err)
 				require.Equal(t, "gpt-6.2-astra", gjson.GetBytes(body, "model").String())
@@ -246,7 +248,8 @@ func TestIntelligenceDueArtworkRunsInOriginalRow(t *testing.T) {
 		require.Equal(t, 2, completed.ExecutionInfo.Intelligence.ArtworkAttempts)
 		require.Len(t, up.requests, 1)
 		require.Len(t, ops.outcomes, 1)
-		require.Empty(t, ops.usage)
+		require.Len(t, ops.usage, 1)
+		require.EqualValues(t, 5, ops.usage[0].ReservationID)
 	case <-time.After(2 * time.Second):
 		t.Fatal("artwork retry did not finish")
 	}

@@ -110,6 +110,7 @@ type Payload struct {
 	Data json.RawMessage `json:"d"`
 }
 type Event struct {
+	PetSandbox       *bool            `json:"pet_sandbox,omitempty"`
 	HelpAction       string           `json:"help_action,omitempty"`
 	ID               string           `json:"id"`
 	GroupID          string           `json:"group_openid"`

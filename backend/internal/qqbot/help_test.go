@@ -27,6 +27,7 @@ func enabledHelpTestConfig() helpConfig {
 		lottery:         LotteryConfig{Enabled: true},
 		recommendations: RecommendationConfig{Enabled: true, Items: []RecommendationItem{{Enabled: true}}},
 		rechargeEnabled: true,
+		petAdopted:      true,
 	}
 }
 
@@ -39,6 +40,9 @@ func expectHelpConfig(t *testing.T, mock sqlmock.Sqlmock, h helpConfig) {
 		raw, err := json.Marshal(setting.value)
 		require.NoError(t, err)
 		mock.ExpectQuery("SELECT value FROM settings").WithArgs(setting.key).WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow(string(raw)))
+	}
+	if h.Enabled && h.allows("group") {
+		mock.ExpectQuery("SELECT EXISTS.*qq_bot_group_pets").WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(h.petAdopted))
 	}
 }
 
@@ -420,7 +424,7 @@ func TestHelpMissingSettingsUseLegacyCheckinOnly(t *testing.T) {
 	}
 	c := DefaultConfig()
 	c.CheckinReward = .1
-	h, err := s.loadHelpConfig(context.Background(), c)
+	h, err := s.loadHelpConfig(context.Background(), c, "group")
 	require.NoError(t, err)
 	text := helpText(h, "group")
 	require.Contains(t, text, "**签到**")
@@ -441,7 +445,7 @@ func TestHelpRechargeRequiresEnabledPaymentMethod(t *testing.T) {
 	s := New(nil, nil, false, nil)
 	for _, options := range []RechargeOptions{{}, {Enabled: true}, {Enabled: false, Methods: []RechargeMethod{{Type: "alipay"}}}, {Enabled: true, Methods: []RechargeMethod{{Type: "alipay"}}}} {
 		s.recharge = helpRechargeProvider{options}
-		h, err := s.loadHelpConfig(context.Background(), DefaultConfig())
+		h, err := s.loadHelpConfig(context.Background(), DefaultConfig(), "group")
 		require.NoError(t, err)
 		require.Equal(t, options.Enabled && len(options.Methods) > 0, strings.Contains(helpText(h, "group"), "**充值 金额"))
 	}

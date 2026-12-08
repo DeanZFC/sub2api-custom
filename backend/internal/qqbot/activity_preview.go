@@ -117,18 +117,21 @@ func (s *Service) PreviewActivities(ctx context.Context, uid int64) (ActivityPre
 		out.LotteryNextExpected = expectedPrize(lottery.GuaranteePrizes)
 	}
 	at := time.Now()
-	total, streak, err := checkinProgress(ctx, tx, uid, at)
+	total, _, err := checkinProgress(ctx, tx, uid, at)
 	if err != nil {
 		return out, err
 	}
 	out.CheckinTotal = total
 	allTasks := append(append([]GrowthTask{}, checkin.Growth.tasks()...), checkin.Growth.PeriodicTasks...)
-	progressByPeriod, err := loadGrowthProgress(ctx, tx, uid, allTasks, at, false)
+	for _, m := range checkin.Milestones {
+		allTasks = append(allTasks, m.task())
+	}
+	progressByWindow, err := loadGrowthProgress(ctx, tx, uid, c.AppID, allTasks, at, false)
 	if err != nil {
 		return out, err
 	}
 	for _, task := range checkin.Growth.tasks() {
-		progress := progressByPeriod[growthTaskPeriod(task)]
+		progress := progressByWindow[growthProgressKey(task)]
 		ok, description := progress.task(task)
 		snapshot, status, e := activityRewardSnapshot(ctx, tx, growthTaskRewardKey(uid, task, at))
 		if e != nil {
@@ -140,8 +143,8 @@ func (s *Service) PreviewActivities(ctx context.Context, uid int64) (ActivityPre
 		}
 		out.Tasks = append(out.Tasks, PreviewTask{ID: task.ID, Name: task.Name, Progress: description, Eligible: out.Bound && c.Enabled && ok && task.Enabled && reward.enabled() && status == "", Status: status, Reward: reward.description()})
 	}
-	progress := progressByPeriod["once"]
 	for _, task := range checkin.Growth.PeriodicTasks {
+		progress := progressByWindow[growthProgressKey(task)]
 		if task.retiredLotteryRecharge {
 			// Retired live rules must not execute as ordinary growth tasks.
 			continue
@@ -162,9 +165,8 @@ func (s *Service) PreviewActivities(ctx context.Context, uid int64) (ActivityPre
 			out.Tasks = append(out.Tasks, PreviewTask{ID: "periodic:" + task.ID, Name: task.Name, Progress: description, Eligible: out.Bound && c.Enabled && task.Enabled && reward.enabled() && ok, Status: status, Reward: reward.description()})
 			continue
 		}
-		consumed, cycles := decimal.Zero, int64(0)
-		err = tx.QueryRowContext(ctx, `SELECT consumed,cycles FROM qq_bot_periodic_growth_progress WHERE user_id=$1 AND task_id=$2 AND kind=$3`, uid, task.ID, task.Kind).Scan(&consumed, &cycles)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		consumed, cycles, err := periodicLedger(ctx, tx, uid, task)
+		if err != nil {
 			return out, err
 		}
 		target := decimal.NewFromFloat(task.Target)
@@ -173,15 +175,14 @@ func (s *Service) PreviewActivities(ctx context.Context, uid int64) (ActivityPre
 		out.Tasks = append(out.Tasks, PreviewTask{ID: "periodic:" + task.ID, Name: task.Name, Progress: periodicProgressText(task.Kind, remaining, target), Eligible: out.Bound && c.Enabled && task.Enabled && reward.enabled() && target.IsPositive() && remaining.GreaterThanOrEqual(target), Status: fmt.Sprintf("已结算 %d 轮", cycles), Reward: reward.description()})
 	}
 	for _, milestone := range checkin.Milestones {
-		progress := growthProgress{total: total, streak: streak}
 		task := milestone.task()
+		progress := progressByWindow[growthProgressKey(task)]
 		ok, description := progress.task(task)
 		reward := milestone.Reward
 		status := ""
 		if milestone.Repeat {
-			consumed, cycles := decimal.Zero, int64(0)
-			e := tx.QueryRowContext(ctx, `SELECT consumed,cycles FROM qq_bot_periodic_growth_progress WHERE user_id=$1 AND task_id=$2 AND kind=$3`, uid, milestone.ID, milestone.kind()).Scan(&consumed, &cycles)
-			if e != nil && !errors.Is(e, sql.ErrNoRows) {
+			consumed, cycles, e := periodicLedger(ctx, tx, uid, task)
+			if e != nil {
 				return out, e
 			}
 			target := decimal.NewFromInt(int64(milestone.Days))

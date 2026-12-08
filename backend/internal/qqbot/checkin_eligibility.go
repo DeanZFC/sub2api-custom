@@ -346,7 +346,7 @@ func (r *CheckinEligibilityRules) check(ctx context.Context, db queryRower, uid 
 			}
 		}
 	}
-	progress, err := loadGrowthProgress(ctx, db, uid, tasks, at, lockSources)
+	progress, err := loadGrowthProgress(ctx, db, uid, "", tasks, at, lockSources)
 	if err != nil {
 		return false, nil, err
 	}

@@ -14,6 +14,19 @@ import (
 // and configuration locks indefinitely. The monitor continues on later passes.
 const maxPeriodicCyclesPerPass = 25
 
+// Each rule start has its own consumed progress. Cycle numbers span all revisions.
+func periodicLedger(ctx context.Context, db queryRower, uid int64, task GrowthTask) (decimal.Decimal, int64, error) {
+	var consumed decimal.Decimal
+	var cycles int64
+	err := db.QueryRowContext(ctx, `SELECT CASE WHEN $4::timestamptz IS NULL THEN consumed
+ WHEN window_started_at=$4 THEN window_consumed ELSE 0 END,cycles
+ FROM qq_bot_periodic_growth_progress WHERE user_id=$1 AND task_id=$2 AND kind=$3`, uid, task.ID, task.Kind, task.ProgressFrom).Scan(&consumed, &cycles)
+	if errors.Is(err, sql.ErrNoRows) {
+		return decimal.Zero, 0, nil
+	}
+	return consumed, cycles, err
+}
+
 func (p growthProgress) value(kind string) decimal.Decimal {
 	switch kind {
 	case "usage_count":
@@ -45,9 +58,8 @@ func periodicProgressText(kind string, remaining, target decimal.Decimal) string
 }
 
 // The caller holds the active user row and config locks. Progress, cycle keys
-// and reward snapshots commit together. Historical retained data counts from
-// zero; a decreasing total (refund/retention) never resets consumed progress.
-func settlePeriodicGrowth(ctx context.Context, tx *sql.Tx, c Config, j Job, uid int64, tasks []GrowthTask, progress growthProgress, at time.Time) ([]activityRow, int, bool, error) {
+// and reward snapshots commit together. Refunds do not rewind paid progress.
+func settlePeriodicGrowth(ctx context.Context, tx *sql.Tx, c Config, j Job, uid int64, tasks []GrowthTask, progressByWindow map[string]growthProgress, at time.Time) ([]activityRow, int, bool, error) {
 	// Keep retired live rules inert even when tasks are passed directly
 	// rather than loaded through the GrowthConfig compatibility decoder.
 	visible := make([]GrowthTask, 0, len(tasks))
@@ -67,6 +79,7 @@ func settlePeriodicGrowth(ctx context.Context, tx *sql.Tx, c Config, j Job, uid 
 		status := "未开启"
 		percent := -1
 		if task.Enabled && reward.enabled() {
+			progress := progressByWindow[growthProgressKey(task)]
 			if isGrowthAmountDayKind(task.Kind) {
 				detail, pct, n, changed, e := settlePeriodicAmountDays(ctx, tx, c, j, uid, task, progress, at)
 				if e != nil {
@@ -76,9 +89,8 @@ func settlePeriodicGrowth(ctx context.Context, tx *sql.Tx, c Config, j Job, uid 
 				balanceChanged = balanceChanged || changed
 				status, percent = detail, pct
 			} else {
-				consumed, cycles := decimal.Zero, int64(0)
-				err := tx.QueryRowContext(ctx, `SELECT consumed,cycles FROM qq_bot_periodic_growth_progress WHERE user_id=$1 AND task_id=$2 AND kind=$3`, uid, task.ID, task.Kind).Scan(&consumed, &cycles)
-				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				consumed, cycles, err := periodicLedger(ctx, tx, uid, task)
+				if err != nil {
 					return nil, 0, false, err
 				}
 				target := decimal.NewFromFloat(task.Target)
@@ -106,8 +118,11 @@ func settlePeriodicGrowth(ctx context.Context, tx *sql.Tx, c Config, j Job, uid 
 					}
 				}
 				if settled > 0 {
-					_, err = tx.ExecContext(ctx, `INSERT INTO qq_bot_periodic_growth_progress(user_id,task_id,kind,consumed,cycles) VALUES($1,$2,$3,$4,$5)
- ON CONFLICT(user_id,task_id,kind) DO UPDATE SET consumed=EXCLUDED.consumed,cycles=EXCLUDED.cycles,updated_at=NOW()`, uid, task.ID, task.Kind, consumed, cycles)
+					_, err = tx.ExecContext(ctx, `INSERT INTO qq_bot_periodic_growth_progress AS p
+ (user_id,task_id,kind,consumed,cycles,window_started_at,window_consumed) VALUES($1,$2,$3,$4,$5,$6,$7)
+ ON CONFLICT(user_id,task_id,kind) DO UPDATE SET consumed=p.consumed+EXCLUDED.consumed,cycles=EXCLUDED.cycles,
+ window_started_at=EXCLUDED.window_started_at,window_consumed=EXCLUDED.window_consumed,updated_at=NOW()`,
+						uid, task.ID, task.Kind, target.Mul(decimal.NewFromInt(int64(settled))), cycles, task.ProgressFrom, consumed)
 					if err != nil {
 						return nil, 0, false, err
 					}

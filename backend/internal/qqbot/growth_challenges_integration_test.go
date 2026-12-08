@@ -26,7 +26,7 @@ func TestGrowthChallengeCalendarSettlementAndConcurrency(t *testing.T) {
 		{ID: "weekly", Name: "Weekly activity", Kind: "usage_days", Period: "weekly", Target: 2, Chances: 2, Enabled: true},
 		{ID: "lifetime", Name: "Model collection", Kind: "model_count", Target: 4, Chances: 3, Enabled: true},
 	}}}
-	require.NoError(t, s.SaveCheckinConfig(ctx, cfg))
+	seedGrowthConfigAt(t, db, cfg, time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC))
 	at := time.Date(2026, 11, 8, 10, 0, 0, 0, time.UTC)
 	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,created_at) VALUES
  ($1,'model-a',$3),($1,'model-a',$3),($1,'model-b',$3),
@@ -89,7 +89,7 @@ func TestGrowthChallengeInvitesUseSettledDistinctAccountsAndWindow(t *testing.T)
 	}
 	_, err := db.Exec(`INSERT INTO qq_bot_rewards(reward_key,app_id,group_id,member_id,user_id,kind,source_user_id,amount,created_at) VALUES('future','app','group','member',$1,'invite',$2,1,$3),('other','app','group','member',$4,'invite',$2,1,$5)`, uid, other, at.AddDate(0, 0, 1), other, at)
 	require.NoError(t, err)
-	progress, err := loadGrowthProgress(ctx, db, uid, []GrowthTask{
+	progress, err := loadGrowthProgress(ctx, db, uid, "", []GrowthTask{
 		{Kind: "invite_count"}, {Kind: "invite_count", Period: "daily"}, {Kind: "invite_count", Period: "weekly"},
 	}, at, false)
 	require.NoError(t, err)
@@ -110,7 +110,7 @@ func TestGrowthChallengeMonitorFindsNextCalendarPeriod(t *testing.T) {
 	cfg := CheckinConfig{Growth: GrowthConfig{Tasks: []GrowthTask{
 		{ID: "daily_api", Name: "Daily API", Kind: "usage_count", Period: "daily", Target: 1, Chances: 2, Enabled: true},
 	}}}
-	require.NoError(t, s.SaveCheckinConfig(ctx, cfg))
+	seedGrowthConfigAt(t, db, cfg, time.Now().AddDate(0, 0, -2))
 	at := time.Now().Add(-time.Second)
 	yesterday := at.AddDate(0, 0, -1)
 	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,actual_cost,created_at) VALUES($1,'yesterday',0.01,$2),($1,'today',0.01,$3)`, uid, yesterday, at)
@@ -142,7 +142,7 @@ func TestGrowthChallengeSettlesPreviousDayAndWeekAcrossMidnight(t *testing.T) {
 		{ID: "day", Name: "Daily", Kind: "usage_count", Period: "daily", Target: 1, Chances: 1, Enabled: true},
 		{ID: "week", Name: "Weekly", Kind: "usage_days", Period: "weekly", Target: 1, Chances: 2, Enabled: true},
 	}}}
-	require.NoError(t, s.SaveCheckinConfig(ctx, cfg))
+	seedGrowthConfigAt(t, db, cfg, time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC))
 	// Sunday 23:59:50 Beijing: the next monitor pass is Monday 00:00:10.
 	lastRequest := time.Date(2026, 11, 8, 15, 59, 50, 0, time.UTC)
 	afterReset := lastRequest.Add(20 * time.Second)
@@ -165,7 +165,7 @@ func TestGrowthChallengeSettlesPreviousDayAndWeekAcrossMidnight(t *testing.T) {
 	other := user(t, db)
 	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,actual_cost,created_at) VALUES($1,'new-midnight',0.01,$2)`, other, growthPeriodStart("daily", afterReset))
 	require.NoError(t, err)
-	progress, err := loadGrowthProgress(ctx, db, other, cfg.Growth.Tasks, growthPreviousPeriodEnd("daily", afterReset), false)
+	progress, err := loadGrowthProgress(ctx, db, other, "", cfg.Growth.Tasks, growthPreviousPeriodEnd("daily", afterReset), false)
 	require.NoError(t, err)
 	require.Zero(t, progress["daily"].usage)
 	require.Zero(t, progress["weekly"].days)

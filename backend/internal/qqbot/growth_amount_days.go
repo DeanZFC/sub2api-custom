@@ -36,19 +36,19 @@ func isGrowthAmountStreakKind(kind string) bool {
 
 // Keep daily totals, not one prefiltered date list: tasks in the same snapshot
 // can require different daily amounts without rescanning the source tables.
-func loadGrowthAmountDays(ctx context.Context, db queryRower, uid int64, source string, at time.Time, lockSources bool) ([]growthAmountDay, error) {
+func loadGrowthAmountDays(ctx context.Context, db queryRower, uid int64, source string, since *time.Time, at time.Time, lockSources bool) ([]growthAmountDay, error) {
 	var entries string
 	switch source {
 	case "usage":
 		entries = `SELECT (created_at AT TIME ZONE 'Asia/Shanghai')::date AS day, COALESCE(actual_cost,0) AS amount
- FROM usage_logs WHERE user_id=$1 AND created_at <= $2`
+ FROM usage_logs WHERE user_id=$1 AND created_at <= $2 AND ($3::timestamptz IS NULL OR created_at >= $3)`
 	case "recharge":
 		orders := `SELECT amount,bonus_amount,refund_amount,status,completed_at FROM payment_orders
  WHERE user_id=$1 AND order_type='balance' AND paid_at IS NOT NULL AND completed_at IS NOT NULL
- AND paid_at <= $2 AND completed_at <= $2 ORDER BY id`
+ AND paid_at <= $2 AND completed_at <= $2 AND ($3::timestamptz IS NULL OR completed_at >= $3) ORDER BY id`
 		codes := `SELECT r.value,r.used_at FROM redeem_codes r
  WHERE r.used_by=$1 AND r.type='balance' AND r.status='used' AND r.used_at IS NOT NULL AND r.used_at <= $2 AND r.value>0
- AND NOT EXISTS(SELECT 1 FROM payment_orders p WHERE p.recharge_code=r.code) ORDER BY r.id`
+ AND ($3::timestamptz IS NULL OR r.used_at >= $3) AND NOT EXISTS(SELECT 1 FROM payment_orders p WHERE p.recharge_code=r.code) ORDER BY r.id`
 		if lockSources {
 			orders += ` FOR SHARE`
 			codes += ` FOR SHARE OF r`
@@ -66,7 +66,7 @@ func loadGrowthAmountDays(ctx context.Context, db queryRower, uid int64, source 
 	}
 	var raw []byte
 	err := db.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(jsonb_build_object('day',day,'amount',amount::text) ORDER BY day),'[]'::jsonb)
- FROM (SELECT day,SUM(amount) AS amount FROM (`+entries+`) entries GROUP BY day) totals`, uid, at).Scan(&raw)
+ FROM (SELECT day,SUM(amount) AS amount FROM (`+entries+`) entries GROUP BY day) totals`, uid, at, since).Scan(&raw)
 	if err != nil {
 		return nil, err
 	}

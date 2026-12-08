@@ -49,6 +49,8 @@ func TestGrowthMonitorRechecksConfigBindingAndActiveAccount(t *testing.T) {
 	db := testDB(t)
 	s := savedBot(t, db)
 	active, disabled, deleted, unbound, forbidden := user(t, db), user(t, db), user(t, db), user(t, db), user(t, db)
+	cfg := CheckinConfig{Growth: GrowthConfig{Tasks: []GrowthTask{{ID: "bind", Name: "Bind", Kind: "binding", Target: 1, Enabled: true, Reward: &GrowthReward{Type: "balance", Amount: 0.00000001}}, {ID: "off", Name: "Disabled", Kind: "binding", Target: 1, Chances: 10}}}}
+	require.NoError(t, s.SaveCheckinConfig(ctx, cfg))
 	for _, uid := range []int64{active, disabled, deleted, forbidden} {
 		bind(t, db, uid, fmt.Sprint(uid))
 	}
@@ -58,8 +60,6 @@ func TestGrowthMonitorRechecksConfigBindingAndActiveAccount(t *testing.T) {
 	require.NoError(t, err)
 	_, err = db.Exec(`UPDATE qq_bot_bindings SET group_id='forbidden' WHERE user_id=$1`, forbidden)
 	require.NoError(t, err)
-	cfg := CheckinConfig{Growth: GrowthConfig{Tasks: []GrowthTask{{ID: "bind", Name: "Bind", Kind: "binding", Target: 1, Enabled: true, Reward: &GrowthReward{Type: "balance", Amount: 0.00000001}}, {ID: "off", Name: "Disabled", Kind: "binding", Target: 1, Chances: 10}}}}
-	require.NoError(t, s.SaveCheckinConfig(ctx, cfg))
 	c, err := s.Config(ctx)
 	require.NoError(t, err)
 	_, err = s.settleGrowthBatch(ctx, c, 0)
@@ -95,12 +95,12 @@ func TestGrowthCheckinAndMonitorGrantOnceWithAtomicRollback(t *testing.T) {
 	db := testDB(t)
 	s := savedBot(t, db)
 	uid := user(t, db)
-	bind(t, db, uid, "member")
 	cfg := CheckinConfig{Enabled: true, MinAmount: .5, MaxAmount: .5, Growth: GrowthConfig{Tasks: []GrowthTask{
 		{ID: "binding", Name: "Binding", Kind: "binding", Target: 1, Enabled: true, Chances: 3},
 		{ID: "day", Name: "First day", Kind: "checkin_total", Target: 1, Enabled: true, Reward: &GrowthReward{Type: "balance", Amount: 2}},
 	}}}
 	require.NoError(t, s.SaveCheckinConfig(ctx, cfg))
+	bind(t, db, uid, "member")
 	c, err := s.Config(ctx)
 	require.NoError(t, err)
 	j := Job{GroupID: "group", MemberID: "member"}

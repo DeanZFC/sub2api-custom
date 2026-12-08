@@ -37,7 +37,7 @@ func TestGrowthAutomaticGrantsRebindingAndProgress(t *testing.T) {
 	insightsUsageTable(t, db)
 	c, err := s.Config(ctx)
 	require.NoError(t, err)
-	require.NoError(t, s.SaveCheckinConfig(ctx, CheckinConfig{Enabled: true, StreakChances: 2, Growth: GrowthConfig{BindingChances: 2, FirstUsageChances: 3, Checkin30Chances: 4}}))
+	seedGrowthConfigAt(t, db, CheckinConfig{Enabled: true, StreakChances: 2, Growth: GrowthConfig{BindingChances: 2, FirstUsageChances: 3, Checkin30Chances: 4}}, time.Now().AddDate(0, 0, -31))
 	j := Job{GroupID: "group", MemberID: "member"}
 	text, err := s.growthTasks(ctx, c, j)
 	require.NoError(t, err)

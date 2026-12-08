@@ -28,7 +28,7 @@ func TestQualifyingUsageCountStrictCostBoundaryAndCalendarScopes(t *testing.T) {
 			tasks = append(tasks, GrowthTask{Kind: kind, Period: period, Target: 1})
 		}
 	}
-	progress, err := loadGrowthProgress(ctx, db, uid, tasks, at, false)
+	progress, err := loadGrowthProgress(ctx, db, uid, "", tasks, at, false)
 	require.NoError(t, err)
 	for _, tc := range []struct {
 		period                      string

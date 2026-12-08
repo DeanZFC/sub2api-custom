@@ -104,7 +104,7 @@ func TestCheckinCountingQualifiedPayoutAtomicAndConcurrent(t *testing.T) {
 		CountingEligibility: checkinRules("and", CheckinEligibilityCondition{Kind: "usage_count", Target: 1}, CheckinEligibilityCondition{Kind: "usage_amount", Target: 1}),
 		Milestones:          []CheckinMilestone{{ID: "two", Name: "累计两天", Days: 2, Enabled: true, Reward: GrowthReward{Type: "chances", Quantity: 3}}},
 	}
-	require.NoError(t, s.SaveCheckinConfig(ctx, cfg))
+	seedGrowthConfigAt(t, db, cfg, time.Now().AddDate(0, 0, -3))
 	_, err = db.Exec(`ALTER TABLE qq_bot_lottery_chance_grants ADD CONSTRAINT reject_counting_reward CHECK(chances<>3)`)
 	require.NoError(t, err)
 	j := Job{GroupID: "group", MemberID: "member"}

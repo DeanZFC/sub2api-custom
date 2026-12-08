@@ -55,20 +55,28 @@ func growthTaskPeriodLabel(task GrowthTask) string {
 	}
 }
 
-// Callers decide which tasks require progress. Grouping by period avoids one
-// aggregate scan per task; all thresholds use the same snapshot and cutoff.
-func loadGrowthProgress(ctx context.Context, db queryRower, uid int64, tasks []GrowthTask, at time.Time, lockRecharge bool) (map[string]growthProgress, error) {
+func growthProgressKey(task GrowthTask) string {
+	if task.ProgressFrom != nil {
+		return growthTaskPeriod(task) + ":" + task.ProgressFrom.UTC().Format(time.RFC3339Nano)
+	}
+	return growthTaskPeriod(task)
+}
+
+// Tasks sharing a calendar period or rule start share one aggregate query per metric.
+func loadGrowthProgress(ctx context.Context, db queryRower, uid int64, appID string, tasks []GrowthTask, at time.Time, lockRecharge bool) (map[string]growthProgress, error) {
 	progress := make(map[string]growthProgress)
 	groups := make(map[string][]GrowthTask)
 	for _, task := range tasks {
-		period := growthTaskPeriod(task)
-		groups[period] = append(groups[period], task)
+		key := growthProgressKey(task)
+		groups[key] = append(groups[key], task)
 	}
-	for period, scoped := range groups {
+	for key, scoped := range groups {
 		p := growthProgress{at: at}
-		var usage, recharge, checkin, invites, usageAmountDays, rechargeAmountDays bool
+		var binding, usage, recharge, checkin, invites, usageAmountDays, rechargeAmountDays bool
 		for _, task := range scoped {
 			switch task.Kind {
+			case "binding":
+				binding = true
 			case "usage_amount_days", "usage_amount_streak":
 				usageAmountDays = true
 			case "recharge_days", "recharge_streak":
@@ -83,9 +91,19 @@ func loadGrowthProgress(ctx context.Context, db queryRower, uid int64, tasks []G
 				invites = true
 			}
 		}
-		var start any
-		if period != "once" {
-			start = growthPeriodStart(period, at)
+		start := scoped[0].ProgressFrom
+		if period := growthTaskPeriod(scoped[0]); period != "once" {
+			boundary := growthPeriodStart(period, at)
+			// Mid-period edits count only activity after both boundaries.
+			if start == nil || start.Before(boundary) {
+				start = &boundary
+			}
+		}
+		if binding && start != nil {
+			err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM qq_bot_bindings WHERE user_id=$1 AND app_id=$2 AND created_at >= $3 AND created_at <= $4)`, uid, appID, start, at).Scan(&p.boundInWindow)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if usage {
 			err := db.QueryRowContext(ctx, `SELECT `+qualifyingUsageCountSQL+`,
@@ -98,7 +116,7 @@ func loadGrowthProgress(ctx context.Context, db queryRower, uid int64, tasks []G
 		}
 		if recharge {
 			var err error
-			p.recharge, err = rechargeSum(ctx, db, uid, nil, lockRecharge)
+			p.recharge, err = rechargeSumBetween(ctx, db, uid, start, &at, lockRecharge)
 			if err != nil {
 				return nil, err
 			}
@@ -109,7 +127,7 @@ func loadGrowthProgress(ctx context.Context, db queryRower, uid int64, tasks []G
 				if source == "usage" && !usageAmountDays || source == "recharge" && !rechargeAmountDays {
 					continue
 				}
-				days, err := loadGrowthAmountDays(ctx, db, uid, source, at, lockRecharge)
+				days, err := loadGrowthAmountDays(ctx, db, uid, source, start, at, lockRecharge)
 				if err != nil {
 					return nil, err
 				}
@@ -118,7 +136,7 @@ func loadGrowthProgress(ctx context.Context, db queryRower, uid int64, tasks []G
 		}
 		if checkin {
 			var err error
-			p.total, p.streak, err = checkinProgress(ctx, db, uid, at)
+			p.total, p.streak, err = checkinProgressSince(ctx, db, uid, start, at)
 			if err != nil {
 				return nil, err
 			}
@@ -134,7 +152,7 @@ func loadGrowthProgress(ctx context.Context, db queryRower, uid int64, tasks []G
 				return nil, err
 			}
 		}
-		progress[period] = p
+		progress[key] = p
 	}
 	return progress, nil
 }
@@ -148,7 +166,7 @@ func settlePreviousGrowthPeriods(ctx context.Context, tx *sql.Tx, c Config, j Jo
 		previous := growthPreviousPeriodEnd(period, at)
 		var pending []GrowthTask
 		for _, task := range tasks {
-			if growthTaskPeriod(task) != period || !task.Enabled || !task.reward().enabled() {
+			if growthTaskPeriod(task) != period || !task.Enabled || !task.reward().enabled() || (task.ProgressFrom != nil && task.ProgressFrom.After(previous)) {
 				continue
 			}
 			_, status, err := activityRewardSnapshot(ctx, tx, growthTaskRewardKey(uid, task, previous))
@@ -162,12 +180,12 @@ func settlePreviousGrowthPeriods(ctx context.Context, tx *sql.Tx, c Config, j Jo
 		if len(pending) == 0 {
 			continue
 		}
-		progress, err := loadGrowthProgress(ctx, tx, uid, pending, previous, true)
+		progress, err := loadGrowthProgress(ctx, tx, uid, c.AppID, pending, previous, true)
 		if err != nil {
 			return 0, false, err
 		}
 		for _, task := range pending {
-			eligible, _ := progress[period].task(task)
+			eligible, _ := progress[growthProgressKey(task)].task(task)
 			if !eligible {
 				continue
 			}

@@ -15,12 +15,12 @@ func TestGrowthCustomTargetsAndRetainedClaims(t *testing.T) {
 	db := testDB(t)
 	s := savedBot(t, db)
 	uid, other := user(t, db), user(t, db)
-	bind(t, db, uid, "member")
 	insightsUsageTable(t, db)
 	c, err := s.Config(ctx)
 	require.NoError(t, err)
 	j := Job{GroupID: "group", MemberID: "member"}
 	require.NoError(t, s.SaveCheckinConfig(ctx, CheckinConfig{Growth: GrowthConfig{BindingChances: 2}}))
+	bind(t, db, uid, "member")
 	text, err := s.growthTasks(ctx, c, j)
 	require.NoError(t, err)
 	require.Contains(t, text, "2 次")
@@ -63,7 +63,7 @@ func TestGrowthCustomTargetsAndRetainedClaims(t *testing.T) {
 	require.Contains(t, text, "已自动发放")
 	var granted int
 	require.NoError(t, db.QueryRow(`SELECT SUM(chances) FROM qq_bot_lottery_chance_grants WHERE user_id=$1`, uid).Scan(&granted))
-	require.Equal(t, 20, granted)
+	require.Equal(t, 11, granted, "the two sign-ins before milestone creation cannot qualify")
 	// Reordering and editing a task preserve its original grant key.
 	claimed := cfg.Growth.Tasks[2] // api_3; sign-in tasks are now separate milestones.
 	claimed.Name, claimed.Target, claimed.Chances = "Edited milestone", 1, 1000

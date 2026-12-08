@@ -35,7 +35,7 @@ func TestGrowthAmountDayCyclesAllKindsGapsAndRebinding(t *testing.T) {
 		cfg.Growth.PeriodicTasks = append(cfg.Growth.PeriodicTasks, GrowthTask{ID: kind, Name: kind, Kind: kind, Target: 2, DailyAmount: 10, Enabled: true, Chances: 1})
 	}
 	require.NoError(t, bot.SaveCheckinConfig(ctx, cfg))
-	base := time.Date(2026, 11, 1, 3, 0, 0, 0, time.UTC)
+	base := time.Now()
 	for _, day := range []int{0, 1, 2, 4, 5, 7, 8} {
 		seedGrowthAmountDay(t, db, uid, base.AddDate(0, 0, day), 10)
 	}
@@ -80,7 +80,7 @@ func TestGrowthAmountDayCyclesAtomicConcurrentAndRuleEdits(t *testing.T) {
 		{ID: "spend", Name: "Spend", Kind: "usage_amount_days", Target: 2, DailyAmount: 10, Enabled: true, Reward: &GrowthReward{Type: "balance", Amount: 1}},
 		{ID: "recharge", Name: "Recharge", Kind: "recharge_streak", Target: 2, DailyAmount: 10, Enabled: true, Chances: 2},
 	}}}
-	require.NoError(t, bot.SaveCheckinConfig(ctx, cfg))
+	seedGrowthConfigAt(t, db, cfg, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC))
 	base := time.Date(2026, 10, 1, 3, 0, 0, 0, time.UTC)
 	for i, amount := range []float64{10, 10, 4, 5} {
 		seedGrowthAmountDay(t, db, uid, base.AddDate(0, 0, i), amount)
@@ -121,17 +121,21 @@ func TestGrowthAmountDayCyclesAtomicConcurrentAndRuleEdits(t *testing.T) {
 	require.NoError(t, bot.SaveCheckinConfig(ctx, cfg))
 	_, n, err := bot.processGrowthTasks(ctx, c, j, at, false)
 	require.NoError(t, err)
-	require.Zero(t, n, "only the fourth day qualifies after the cursor")
+	require.Zero(t, n, "the new threshold excludes every date before this edit")
 	cfg.Growth.PeriodicTasks[0].Target = 1
 	require.NoError(t, bot.SaveCheckinConfig(ctx, cfg))
 	_, n, err = bot.processGrowthTasks(ctx, c, j, at, false)
 	require.NoError(t, err)
-	require.Equal(t, 1, n)
+	require.Zero(t, n)
+	seedGrowthAmountDay(t, db, uid, time.Now(), 5)
+	_, n, err = bot.processGrowthTasks(ctx, c, j, time.Now(), false)
+	require.NoError(t, err)
+	require.Equal(t, 1, n, "new spending can qualify the current Beijing day")
 	cfg.Growth.PeriodicTasks[0].DailyAmount = 1
 	require.NoError(t, bot.SaveCheckinConfig(ctx, cfg))
 	_, n, err = bot.processGrowthTasks(ctx, c, j, at, false)
 	require.NoError(t, err)
-	require.Zero(t, n, "late qualification before the new cursor cannot replay history")
+	require.Zero(t, n, "new daily threshold cannot replay settled dates")
 	// Refund after payment does not revoke a reward or rewind the cursor.
 	_, err = db.Exec(`UPDATE payment_orders SET status='REFUNDED',refund_amount=amount WHERE user_id=$1`, uid)
 	require.NoError(t, err)
@@ -152,7 +156,7 @@ func TestGrowthAmountDayCyclesBoundedCatchupAndBudget(t *testing.T) {
 	cfg := CheckinConfig{Growth: GrowthConfig{Tasks: []GrowthTask{}, PeriodicTasks: []GrowthTask{
 		{ID: "daily", Name: "Every day", Kind: "usage_amount_streak", Target: 1, DailyAmount: 1, Enabled: true, Reward: &GrowthReward{Type: "balance", Amount: 1}},
 	}}}
-	require.NoError(t, bot.SaveCheckinConfig(ctx, cfg))
+	seedGrowthConfigAt(t, db, cfg, time.Now().AddDate(0, 0, -31))
 	base := time.Now().AddDate(0, 0, -30)
 	for day := range 30 {
 		seedGrowthAmountDay(t, db, uid, base.AddDate(0, 0, day), 1)
@@ -195,7 +199,7 @@ func TestGrowthAmountDaysAchievementsAutomaticHistoricalAndIndependentThresholds
 		cfg.Growth.Tasks = append(cfg.Growth.Tasks, GrowthTask{ID: kind, Name: kind, Kind: kind, Target: 2, DailyAmount: 10, Enabled: true, Chances: 1})
 	}
 	cfg.Growth.Tasks = append(cfg.Growth.Tasks, GrowthTask{ID: "higher_threshold", Name: "Higher amount", Kind: "usage_amount_days", Target: 2, DailyAmount: 20, Enabled: true, Chances: 1})
-	require.NoError(t, bot.SaveCheckinConfig(ctx, cfg))
+	seedGrowthConfigAt(t, db, cfg, time.Now().AddDate(0, 0, -11))
 	base := time.Now().AddDate(0, 0, -10)
 	seedGrowthAmountDay(t, db, uid, base, 10)
 	seedGrowthAmountDay(t, db, uid, base.AddDate(0, 0, 1), 10)
@@ -212,7 +216,7 @@ func TestGrowthAmountDaysAchievementsAutomaticHistoricalAndIndependentThresholds
 	require.NoError(t, bot.SaveCheckinConfig(ctx, cfg))
 	_, n, err := bot.processGrowthTasks(ctx, c, Job{GroupID: "group", MemberID: "member"}, time.Now(), false)
 	require.NoError(t, err)
-	require.Equal(t, 1, n, "only the previously unclaimed higher-threshold task can grant")
+	require.Zero(t, n, "lowering a threshold cannot grant for earlier days")
 	_, n, err = bot.processGrowthTasks(ctx, c, Job{GroupID: "group", MemberID: "member"}, time.Now(), false)
 	require.NoError(t, err)
 	require.Zero(t, n, "editing amounts never resets one-time entitlements")

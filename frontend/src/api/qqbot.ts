@@ -151,6 +151,7 @@ export interface QQGrowthReward {
   type: QQRewardType; amount: number; quantity: number; prize_name: string; claim_instructions: string
 }
 export interface QQGrowthTask {
+  readonly progress_from?: string
   period?: QQGrowthTaskPeriod
   daily_amount?: number
   reward: QQGrowthReward
@@ -170,6 +171,7 @@ export interface QQCheckinRewardDistribution {
   bands: QQCheckinRewardBand[]
 }
 export interface QQCheckinMilestone {
+  readonly progress_from?: string
   id: string; name: string; kind: 'checkin_total' | 'checkin_streak'; days: number; repeat?: boolean; reward: QQGrowthReward; enabled: boolean
 }
 export type QQCheckinConditionKind = 'usage_count_24h' | 'usage_amount_24h' | 'usage_tokens_24h' | 'usage_amount' | 'usage_tokens' | 'usage_count' | 'recharge_total' | 'recharge_recent' | 'usage_amount_days' | 'usage_amount_streak' | 'recharge_days' | 'recharge_streak'
@@ -182,6 +184,7 @@ export interface QQCheckinEligibility {
   groups: { operator: QQCheckinOperator; conditions: QQCheckinCondition[] }[]
 }
 export interface QQCheckinConfig {
+  readonly growth_history_cutoff?: string
   counting_eligibility?: QQCheckinEligibility
   eligibility?: QQCheckinEligibility
  coupon_template_id?: number; coupon_quantity?: number
@@ -317,7 +320,15 @@ export interface QQSetupReadiness { checks: QQSetupCheck[]; ready: boolean; vers
 export interface QQSetupProbe { kind: string; status: 'ready' | 'blocked'; message: string; at: string }
 export interface QQActivityBundle { version: string; checkin: QQCheckinConfig; lottery: QQLotteryConfig; invite: QQInviteConfig; ranking: QQRankingConfig; budget: number | null }
 export interface QQSetupRequest { config: QQBotConfig; versions: Record<string, string>; sections: string[]; site_quota: number; regenerate_site_key?: boolean; image_site_quota?: number; regenerate_image_site_key?: boolean }
+export interface QQPetFit { x: number; y: number; scale: number }
+export interface QQPetProfile { name: string; alias: string; body: 'character' | 'animal'; appearance: string; personality: string; food: string }
+export interface QQGroupPet { preview_id: string; adopted: boolean; profile: QQPetProfile & { fit: QQPetFit }; image: string; overlay?: string; cues?: string[] }
+function petPath(group: string) { return `/admin/qqbot/groups/${encodeURIComponent(group)}/pet` }
 export const qqbotAPI = {
+  forgetPetCue: async (app: string, sandbox: boolean, group: string, cue: string) => (await apiClient.delete<{pet: QQGroupPet}>(petPath(group) + `/cues/${encodeURIComponent(cue)}`, {params: {app_id: app, sandbox}})).data.pet,
+  groupPet: async (app: string, sandbox: boolean, group: string) => (await apiClient.get<{pet: QQGroupPet | null}>(petPath(group), {params: {app_id: app, sandbox}})).data.pet,
+  previewPet: async (app: string, sandbox: boolean, group: string, profile: QQPetProfile, previous: string) => (await apiClient.post<{pet: QQGroupPet}>(petPath(group) + '/preview', {profile, preview_id: previous}, {params: {app_id: app, sandbox}, timeout: 230000})).data.pet,
+  adoptPet: async (app: string, sandbox: boolean, group: string, preview: string, profile: QQPetProfile, fit: QQPetFit) => (await apiClient.put<{pet: QQGroupPet}>(petPath(group), {preview_id: preview, profile, fit}, {params: {app_id: app, sandbox}})).data.pet,
   reports: async (params: QQRewardReportFilter) => (await apiClient.get<QQRewardReport>('/admin/qqbot/reports', { params })).data,
   sendAnnouncement: async (request: QQAnnouncementRequest) => (await apiClient.post<QQAnnouncementResult>('/admin/qqbot/announcements', request)).data,
   setupOptions: async () => (await apiClient.get<QQSetupOptions>('/admin/qqbot/setup/options')).data,
