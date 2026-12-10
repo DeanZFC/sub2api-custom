@@ -197,6 +197,7 @@ type UpdateProfileRequest struct {
 
 type userProfileResponse struct {
 	dto.User
+	Tags              []service.UserTag                      `json:"tags"`
 	AvatarURL         string                                 `json:"avatar_url,omitempty"`
 	AvatarSource      *userProfileSourceContext              `json:"avatar_source,omitempty"`
 	UsernameSource    *userProfileSourceContext              `json:"username_source,omitempty"`
@@ -233,7 +234,7 @@ func (h *UserHandler) GetProfile(c *gin.Context) {
 		return
 	}
 
-	profileResp, err := h.buildUserProfileResponse(c.Request.Context(), subject.UserID, userData)
+	profileResp, err := buildUserProfileResponse(c.Request.Context(), h.userService, userData)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -297,7 +298,7 @@ func (h *UserHandler) UpdateProfile(c *gin.Context) {
 		return
 	}
 
-	profileResp, err := h.buildUserProfileResponse(c.Request.Context(), subject.UserID, updatedUser)
+	profileResp, err := buildUserProfileResponse(c.Request.Context(), h.userService, updatedUser)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -416,7 +417,7 @@ func (h *UserHandler) BindEmailIdentity(c *gin.Context) {
 		return
 	}
 
-	profileResp, err := h.buildUserProfileResponse(c.Request.Context(), subject.UserID, updatedUser)
+	profileResp, err := buildUserProfileResponse(c.Request.Context(), h.userService, updatedUser)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -450,7 +451,7 @@ func (h *UserHandler) UnbindIdentity(c *gin.Context) {
 		}
 	}
 
-	profileResp, err := h.buildUserProfileResponse(c.Request.Context(), subject.UserID, updatedUser)
+	profileResp, err := buildUserProfileResponse(c.Request.Context(), h.userService, updatedUser)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -549,7 +550,7 @@ func (h *UserHandler) VerifyNotifyEmail(c *gin.Context) {
 		return
 	}
 
-	profileResp, err := h.buildUserProfileResponse(c.Request.Context(), subject.UserID, updatedUser)
+	profileResp, err := buildUserProfileResponse(c.Request.Context(), h.userService, updatedUser)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -591,7 +592,7 @@ func (h *UserHandler) RemoveNotifyEmail(c *gin.Context) {
 		return
 	}
 
-	profileResp, err := h.buildUserProfileResponse(c.Request.Context(), subject.UserID, updatedUser)
+	profileResp, err := buildUserProfileResponse(c.Request.Context(), h.userService, updatedUser)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -633,7 +634,7 @@ func (h *UserHandler) ToggleNotifyEmail(c *gin.Context) {
 		return
 	}
 
-	profileResp, err := h.buildUserProfileResponse(c.Request.Context(), subject.UserID, updatedUser)
+	profileResp, err := buildUserProfileResponse(c.Request.Context(), h.userService, updatedUser)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -642,23 +643,24 @@ func (h *UserHandler) ToggleNotifyEmail(c *gin.Context) {
 	response.Success(c, profileResp)
 }
 
-func (h *UserHandler) buildUserProfileResponse(ctx context.Context, userID int64, user *service.User) (userProfileResponse, error) {
-	identities, err := h.userService.GetProfileIdentitySummaries(ctx, userID, user)
+func buildUserProfileResponse(ctx context.Context, users *service.UserService, user *service.User) (userProfileResponse, error) {
+	base := dto.UserFromService(user)
+	if base == nil {
+		return userProfileResponse{}, service.ErrUserNotFound
+	}
+	identities, err := users.GetProfileIdentitySummaries(ctx, user.ID, user)
 	if err != nil {
 		return userProfileResponse{}, err
 	}
-	return userProfileResponseFromService(user, identities), nil
-}
-
-func userProfileResponseFromService(user *service.User, identities service.UserIdentitySummarySet) userProfileResponse {
-	base := dto.UserFromService(user)
-	if base == nil {
-		return userProfileResponse{}
+	tags, err := users.GetProfileTags(ctx, user.ID)
+	if err != nil {
+		return userProfileResponse{}, err
 	}
 	bindings := userProfileBindingMap(identities)
 	profileSources, avatarSource, usernameSource := inferUserProfileSources(user, identities)
 	return userProfileResponse{
 		User:              *base,
+		Tags:              tags,
 		AvatarURL:         user.AvatarURL,
 		AvatarSource:      avatarSource,
 		UsernameSource:    usernameSource,
@@ -673,7 +675,7 @@ func userProfileResponseFromService(user *service.User, identities service.UserI
 		OIDCBound:         identities.OIDC.Bound,
 		WeChatBound:       identities.WeChat.Bound,
 		DingTalkBound:     identities.DingTalk.Bound,
-	}
+	}, nil
 }
 
 func userProfileBindingMap(identities service.UserIdentitySummarySet) map[string]service.UserIdentitySummary {

@@ -56,6 +56,22 @@
                   </span>
                 </div>
               </div>
+
+              <div v-if="user?.tags?.length" class="flex flex-wrap items-center gap-2">
+                <span id="profile-tags-label" class="text-xs font-medium text-gray-600 dark:text-gray-300">
+                  {{ t('profile.myTags') }}
+                </span>
+                <ul aria-labelledby="profile-tags-label" class="flex min-w-0 flex-wrap gap-1.5">
+                  <li
+                    v-for="tag in user.tags"
+                    :key="tag.id"
+                    class="inline-flex max-w-full items-center gap-1.5 rounded-full bg-white px-2.5 py-1 text-xs font-medium text-gray-700 ring-1 ring-gray-200 dark:bg-dark-800 dark:text-gray-200 dark:ring-dark-600"
+                  >
+                    <span aria-hidden="true" class="h-2 w-2 shrink-0 rounded-full ring-1 ring-inset ring-black/10" :style="{ backgroundColor: tag.color }"></span>
+                    <span class="min-w-0 break-words">{{ tag.name }}</span>
+                  </li>
+                </ul>
+              </div>
             </div>
 
             <div class="grid gap-3 sm:grid-cols-3">

@@ -4,10 +4,15 @@ import GroupRPMOverridesModal from '../GroupRPMOverridesModal.vue'
 import GroupRateMultipliersModal from '../GroupRateMultipliersModal.vue'
 import type { AdminGroup } from '@/types'
 const mocks = vi.hoisted(() => ({ list: vi.fn().mockResolvedValue({ items: [] }), getGroupRPMOverrides: vi.fn().mockResolvedValue([]), getGroupRateMultipliers: vi.fn().mockResolvedValue([]) }))
+vi.mock('../GroupTagRatesPanel.vue', () => ({ default: { render: () => null } }))
 vi.mock('@/api/admin', () => ({ adminAPI: { users: mocks, groups: mocks } }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showError: vi.fn() }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
-beforeEach(() => { vi.clearAllMocks(); vi.useFakeTimers() })
+beforeEach(() => {
+  vi.clearAllMocks()
+  vi.useFakeTimers()
+  mocks.getGroupRateMultipliers.mockResolvedValue([])
+})
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 describe.each([GroupRPMOverridesModal, GroupRateMultipliersModal])('group modal lifecycle', (component) => {
   function open() {

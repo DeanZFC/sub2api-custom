@@ -27,9 +27,27 @@ export async function getUserGroupRates(): Promise<Record<number, number>> {
   return data || {}
 }
 
+export interface UserGroupPrice {
+  rate: number
+  source?: 'group' | 'personal' | 'tag'
+  tag_id?: number
+  tag_name?: string
+}
+
+export async function getUserGroupPrices(): Promise<Record<number, UserGroupPrice>> {
+  const { data } = await apiClient.get<Record<number, UserGroupPrice | number> | null>('/groups/rates', {
+    params: { include_source: true }
+  })
+  // An older server returns the numeric rate without attribution.
+  return Object.fromEntries(Object.entries(data ?? {}).map(([id, price]) => [
+    id, typeof price === 'number' ? { rate: price } : price
+  ]))
+}
+
 export const userGroupsAPI = {
   getAvailable,
-  getUserGroupRates
+  getUserGroupRates,
+  getUserGroupPrices
 }
 
 export default userGroupsAPI

@@ -1,10 +1,7 @@
 import { apiClient } from '../client'
+import type { UserTag } from '@/types'
 
-export interface UserTag {
-  id: number
-  name: string
-  color: string
-}
+export type { UserTag } from '@/types'
 
 export interface UserTagConfig extends UserTag {
   members: number

@@ -1,5 +1,5 @@
 <template>
-  <div class="flex min-w-0 flex-1 items-start justify-between gap-3" :class="{ 'flex-wrap sm:flex-nowrap': $slots.status }">
+  <div class="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 text-left" :class="{ 'key-group-option': compact }">
     <!-- Left: name + description -->
     <div
       class="flex min-w-0 flex-1 flex-col items-start"
@@ -11,31 +11,29 @@
         :platform="platform"
         :subscription-type="subscriptionType"
         :show-rate="false"
-        class="groupOptionItemBadge"
-        :class="{ 'max-w-full': $slots.status }"
-        :title="$slots.status ? name : undefined"
+        class="groupOptionItemBadge max-w-full"
+        :class="{ 'claude-option-badge': compact && platform === 'anthropic' }"
+        :title="name"
       />
       <!-- Row 2: description with top spacing -->
       <span
         v-if="description"
-        class="mt-1.5 w-full whitespace-pre-line [overflow-wrap:anywhere] text-left text-xs leading-relaxed text-gray-500 dark:text-gray-400 line-clamp-3"
+        class="mt-1.5 w-full whitespace-pre-line [overflow-wrap:anywhere] text-left text-xs leading-relaxed text-gray-500 dark:text-gray-400"
+        :class="compact ? 'line-clamp-2' : 'line-clamp-3'"
       >
         {{ description }}
       </span>
     </div>
 
-    <div v-if="$slots.status" class="order-last basis-full sm:order-none sm:basis-auto sm:shrink-0 sm:pt-2">
-      <slot name="status" />
-    </div>
-
     <!-- Right: rate pill + checkmark (vertically centered to first row) -->
     <div class="flex shrink-0 items-center gap-2 pt-0.5">
       <div class="flex shrink-0 flex-col items-end gap-1">
+        <RateTagBadge v-if="rateMultiplier !== undefined && tagName" :name="tagName" :tag-id="userGroupPrice?.tag_id" />
         <!-- Rate pill (platform color) -->
         <span v-if="rateMultiplier !== undefined" :class="['inline-flex items-center whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold', ratePillClass]">
           <template v-if="hasCustomRate">
             <span class="mr-1 line-through opacity-50">{{ rateMultiplier }}x</span>
-            <span class="font-bold">{{ userRateMultiplier }}x</span>
+            <span class="font-bold">{{ effectiveRate }}x</span>
           </template>
           <template v-else>
             {{ rateMultiplier }}x {{ t('admin.groups.rateLabel') }}
@@ -51,9 +49,9 @@
       </div>
       <!-- Checkmark -->
       <svg
-        v-if="showCheckmark && (selected || $slots.status)"
+        v-if="showCheckmark && selected"
         class="h-4 w-4 shrink-0 text-primary-600 dark:text-primary-400"
-        :class="{ invisible: !selected }"
+        aria-hidden="true"
         fill="none"
         stroke="currentColor"
         viewBox="0 0 24 24"
@@ -62,6 +60,9 @@
         <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
       </svg>
     </div>
+    <div v-if="$slots.status" class="col-span-2 mt-1.5 min-w-0">
+      <slot name="status" />
+    </div>
   </div>
 </template>
 
@@ -69,6 +70,8 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import GroupBadge from './GroupBadge.vue'
+import RateTagBadge from './RateTagBadge.vue'
+import type { UserGroupPrice } from '@/api/groups'
 import type { SubscriptionType, GroupPlatform } from '@/types'
 import { useAppStore } from '@/stores/app'
 import { formatPeakRateWindow, serverTimezoneLabel } from '@/utils/peak-rate'
@@ -80,12 +83,14 @@ interface Props {
   platform: GroupPlatform
   subscriptionType?: SubscriptionType
   rateMultiplier?: number
+  userGroupPrice?: UserGroupPrice
   userRateMultiplier?: number | null
   peakRateEnabled?: boolean
   peakStart?: string
   peakEnd?: string
   peakRateMultiplier?: number
   description?: string | null
+  compact?: boolean
   selected?: boolean
   showCheckmark?: boolean
 }
@@ -99,14 +104,11 @@ const props = withDefaults(defineProps<Props>(), {
 })
 
 // Whether user has a custom rate different from default
-const hasCustomRate = computed(() => {
-  return (
-    props.userRateMultiplier !== null &&
-    props.userRateMultiplier !== undefined &&
-    props.rateMultiplier !== undefined &&
-    props.userRateMultiplier !== props.rateMultiplier
-  )
-})
+const effectiveRate = computed(() => props.userGroupPrice?.rate ?? props.userRateMultiplier)
+const tagName = computed(() => props.userGroupPrice?.source === 'tag' ? props.userGroupPrice.tag_name : undefined)
+const hasCustomRate = computed(() =>
+  effectiveRate.value != null && props.rateMultiplier !== undefined && effectiveRate.value !== props.rateMultiplier
+)
 
 const appStore = useAppStore()
 
@@ -134,7 +136,9 @@ const peakRateTitle = computed(() => {
 const ratePillClass = computed(() => {
   switch (props.platform) {
     case 'anthropic':
-      return 'bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-400'
+      return props.compact
+        ? 'bg-orange-50 text-orange-700 dark:bg-orange-900/20 dark:text-orange-300'
+        : 'bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-400'
     case 'openai':
       return 'bg-green-50 text-green-700 dark:bg-green-900/20 dark:text-green-400'
     case 'gemini':
@@ -149,5 +153,14 @@ const ratePillClass = computed(() => {
 /* Bold the group name inside GroupBadge when used in dropdown option */
 .groupOptionItemBadge :deep(span.truncate) {
   font-weight: 600;
+}
+.key-group-option .groupOptionItemBadge {
+  @apply py-1;
+}
+.key-group-option .claude-option-badge {
+  @apply bg-[#fdf0ea] text-orange-800 dark:bg-orange-900/30 dark:text-orange-300;
+}
+.key-group-option .claude-option-badge :deep(svg) {
+  @apply text-orange-500 dark:text-orange-400;
 }
 </style>

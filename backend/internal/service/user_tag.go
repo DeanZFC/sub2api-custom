@@ -14,6 +14,28 @@ type UserTagConfig struct {
 	Rates   map[int64]float64 `json:"rates"`
 }
 
+// GetProfileTags loads only memberships belonging to the profile owner.
+func (s *UserService) GetProfileTags(ctx context.Context, userID int64) ([]UserTag, error) {
+	return userTagsByID(ctx, s.userRepo, userID)
+}
+
+func userTagsByID(ctx context.Context, repo UserRepository, userID int64) ([]UserTag, error) {
+	reader, ok := repo.(interface {
+		TagsByUserIDs(context.Context, []int64) (map[int64][]UserTag, error)
+	})
+	if !ok {
+		return []UserTag{}, nil
+	}
+	byUser, err := reader.TagsByUserIDs(ctx, []int64{userID})
+	if err != nil {
+		return nil, err
+	}
+	if tags := byUser[userID]; tags != nil {
+		return tags, nil
+	}
+	return []UserTag{}, nil
+}
+
 type UserTagRepository interface {
 	List(context.Context) ([]UserTagConfig, error)
 	Delete(ctx context.Context, id int64) error

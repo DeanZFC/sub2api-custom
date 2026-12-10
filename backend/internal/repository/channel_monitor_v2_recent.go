@@ -24,7 +24,7 @@ type channelMonitorV2RecentDimension struct {
 	Model    *string `json:"model"`
 }
 
-func channelMonitorV2RecentQuery(filter service.ChannelMonitorV2Filter, cfg service.ChannelMonitorV2Config, items []service.ChannelMonitorV2MatrixRow) (string, []any, error) {
+func channelMonitorV2RecentQuery(filter service.ChannelMonitorV2Filter, cfg service.ChannelMonitorV2Config, items []service.ChannelMonitorV2MatrixRow, outcomesOnly bool) (string, []any, error) {
 	dimensions := make([]channelMonitorV2RecentDimension, 0, len(items))
 	for i, item := range items {
 		dimension := channelMonitorV2RecentDimension{Index: i, Platform: item.Platform}
@@ -60,9 +60,13 @@ func channelMonitorV2RecentQuery(filter service.ChannelMonitorV2Filter, cfg serv
 		modelParam = bind(pq.Array(filter.Models))
 	}
 	scope := func(alias, platform, model string) string {
+		platformMatch := platform + " = d.platform"
+		if outcomesOnly {
+			platformMatch = "(d.platform = 'composite' OR " + platformMatch + ")"
+		}
 		conditions := []string{
 			alias + ".created_at >= $1", alias + ".created_at < $2",
-			platform + " = ANY($3)", platform + " = d.platform",
+			platform + " = ANY($3)", platformMatch,
 			"(d.group_ids IS NULL OR " + channelMonitorV2GroupMatch(alias+".group_id", alias+".quality_group_set_id", "d.group_ids") + ")",
 			"(d.model IS NULL OR (" + model + ") = d.model)",
 		}
@@ -79,8 +83,20 @@ func channelMonitorV2RecentQuery(filter service.ChannelMonitorV2Filter, cfg serv
 	}
 	// Each branch is capped per visible card before UNION; no global truncation
 	// can starve quiet channels. Correlated lookups use source time/group indexes.
-	query := channelMonitorV2FinalFailureKeysSQL + `SELECT d.idx, recent.id, recent.created_at, recent.model, recent.is_error, recent.first_token_ms, recent.duration_ms, recent.cache_rate, recent.output_tps,
-    recent.error_type, recent.error_owner, recent.error_source, recent.status_code, recent.upstream_status_code, recent.message, recent.error_summary
+	limit := "20"
+	projection := `d.idx, recent.id, recent.created_at, recent.model, recent.is_error, recent.first_token_ms, recent.duration_ms, recent.cache_rate, recent.output_tps,
+    recent.error_type, recent.error_owner, recent.error_source, recent.status_code, recent.upstream_status_code, recent.message, recent.error_summary`
+	end := "ORDER BY d.idx, recent.created_at, recent.id, recent.is_error"
+	if outcomesOnly {
+		limit = "100"
+		// Sparse groups cover the whole requested window. For busy groups the
+		// 100th newest request marks the start of the displayed history.
+		projection = `d.idx, recent.created_at, recent.is_error,
+      CASE WHEN count(*) OVER (PARTITION BY d.idx) = 100
+        THEN min(recent.created_at) OVER (PARTITION BY d.idx) ELSE $1::timestamptz END AS window_start`
+		end = ""
+	}
+	query := channelMonitorV2FinalFailureKeysSQL + "SELECT " + projection + `
   FROM jsonb_to_recordset($4::jsonb) AS d(idx integer, platform text, group_ids bigint[], model text)
   CROSS JOIN LATERAL (
     (SELECT ul.created_at, ul.id, ` + usageModel + ` AS model, FALSE AS is_error, ul.first_token_ms::bigint, ul.duration_ms::bigint,
@@ -101,7 +117,7 @@ func channelMonitorV2RecentQuery(filter service.ChannelMonitorV2Filter, cfg serv
           AND newer.created_at >= $1 AND newer.created_at < $2
           AND (newer.actual_cost > 0 OR newer.output_tokens>0) AND ` + channelMonitorV2StreamingUsageSQL("newer") + `
           AND (newer.created_at, newer.id) > (ul.created_at, ul.id)))
-    ORDER BY ul.created_at DESC, ul.id DESC LIMIT 20)
+    ORDER BY ul.created_at DESC, ul.id DESC LIMIT ` + limit + `)
     UNION ALL
     (SELECT current_error.created_at, current_error.id, ` + errorModel + ` AS model, TRUE AS is_error, current_error.time_to_first_token_ms AS first_token_ms,
       current_error.duration_ms::bigint, NULL::double precision AS cache_rate, NULL::double precision AS output_tps,
@@ -123,10 +139,16 @@ func channelMonitorV2RecentQuery(filter service.ChannelMonitorV2Filter, cfg serv
           AND newer.created_at >= $1 AND newer.created_at < $2 AND NOT newer.is_count_tokens
           AND ` + channelMonitorV2FailureSQL("newer") + `
           AND (newer.created_at, newer.id) > (current_error.created_at, current_error.id))))
-    ORDER BY current_error.created_at DESC, current_error.id DESC LIMIT 20)
-    ORDER BY created_at DESC, id DESC, is_error DESC LIMIT 20
-  ) recent
-  ORDER BY d.idx, recent.created_at, recent.id, recent.is_error`
+    ORDER BY current_error.created_at DESC, current_error.id DESC LIMIT ` + limit + `)
+    ORDER BY created_at DESC, id DESC, is_error DESC LIMIT ` + limit + `
+  ) recent ` + end
+	if outcomesOnly {
+		query = `SELECT idx,
+      LEAST(19, floor(20 * extract(epoch FROM (created_at - window_start)) /
+        extract(epoch FROM ($2::timestamptz - window_start)))::int) AS segment,
+      count(*), count(*) FILTER (WHERE NOT is_error)
+    FROM (` + query + `) AS history GROUP BY idx, segment`
+	}
 	return query, args, nil
 }
 
@@ -134,7 +156,7 @@ func (r *channelMonitorV2Repository) loadChannelMonitorV2RecentRequests(ctx cont
 	if len(items) == 0 || channelMonitorV2RestrictedGroupScopeEmpty(filter, cfg) {
 		return nil
 	}
-	query, args, err := channelMonitorV2RecentQuery(filter, cfg, items)
+	query, args, err := channelMonitorV2RecentQuery(filter, cfg, items, false)
 	if err != nil {
 		return err
 	}
@@ -194,6 +216,44 @@ func (r *channelMonitorV2Repository) loadChannelMonitorV2RecentRequests(ctx cont
 			}
 		}
 		items[index].RecentRequests = append(items[index].RecentRequests, request)
+	}
+	return rows.Err()
+}
+
+// Use one dimension per displayed group so a composite group's window is capped
+// AFTER combining its enabled platforms. Return only counts for the twenty displayed segments.
+func (r *channelMonitorV2Repository) loadGroupOutcomes(ctx context.Context, filter service.ChannelMonitorV2Filter, cfg service.ChannelMonitorV2Config, matrix *service.ChannelMonitorV2Matrix, groups map[int64]channelMonitorV2GroupInfo) error {
+	dimensions := make([]service.ChannelMonitorV2MatrixRow, 0, len(groups))
+	for id, group := range groups {
+		dimensions = append(dimensions, service.ChannelMonitorV2MatrixRow{Platform: group.platform, GroupID: &id})
+	}
+	if len(dimensions) == 0 || channelMonitorV2RestrictedGroupScopeEmpty(filter, cfg) {
+		return nil
+	}
+	query, args, err := channelMonitorV2RecentQuery(filter, cfg, dimensions, true)
+	if err != nil {
+		return err
+	}
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	matrix.GroupOutcomes = make(map[int64][]service.ChannelMonitorV2OutcomeSegment, len(dimensions))
+	for rows.Next() {
+		var index, segment int
+		var counts service.ChannelMonitorV2OutcomeSegment
+		if err := rows.Scan(&index, &segment, &counts.Count, &counts.Passed); err != nil {
+			return err
+		}
+		if index < 0 || index >= len(dimensions) || segment < 0 || segment >= 20 {
+			return fmt.Errorf("invalid group outcome dimension %d or segment %d", index, segment)
+		}
+		id := *dimensions[index].GroupID
+		if matrix.GroupOutcomes[id] == nil {
+			matrix.GroupOutcomes[id] = make([]service.ChannelMonitorV2OutcomeSegment, 20)
+		}
+		matrix.GroupOutcomes[id][segment] = counts
 	}
 	return rows.Err()
 }

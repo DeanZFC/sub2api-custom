@@ -10,15 +10,16 @@
     <!-- Group name -->
     <span :class="truncate ? 'truncate' : 'min-w-0 whitespace-normal [overflow-wrap:anywhere]'">{{ name }}</span>
     <!-- Right side label -->
-    <span v-if="showLabel" :class="labelClass">
-      <template v-if="hasCustomRate">
-        <!-- 原倍率删除线 + 专属倍率高亮 -->
-        <span class="line-through opacity-50 mr-0.5">{{ rateMultiplier }}x</span>
-        <span class="font-bold">{{ userRateMultiplier }}x</span>
-      </template>
-      <template v-else>
-        {{ labelText }}
-      </template>
+    <span v-if="showLabel" class="inline-flex min-w-0 flex-col items-end gap-0.5">
+      <RateTagBadge v-if="tagName" :name="tagName" :tag-id="userGroupPrice?.tag_id" />
+      <span :class="labelClass" class="whitespace-nowrap">
+        <template v-if="hasCustomRate">
+          <span class="line-through opacity-50 mr-0.5">{{ rateMultiplier }}x</span>
+          <span class="font-bold">{{ effectiveRate }}x</span>
+        </template>
+        <template v-else-if="tagName">{{ effectiveRate }}x</template>
+        <template v-else>{{ labelText }}</template>
+      </span>
     </span>
     <span v-if="hasPeakRate" :class="peakRateClass" :title="peakRateTitle">
       {{ peakRateText }}
@@ -29,16 +30,19 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import type { UserGroupPrice } from '@/api/groups'
 import type { SubscriptionType, GroupPlatform } from '@/types'
 import { useAppStore } from '@/stores/app'
 import { formatPeakRateWindow, serverTimezoneLabel } from '@/utils/peak-rate'
 import PlatformIcon from './PlatformIcon.vue'
+import RateTagBadge from './RateTagBadge.vue'
 
 interface Props {
   name: string
   platform?: GroupPlatform
   subscriptionType?: SubscriptionType
   rateMultiplier?: number
+  userGroupPrice?: UserGroupPrice
   userRateMultiplier?: number | null // 用户专属倍率
   peakRateEnabled?: boolean
   peakStart?: string
@@ -71,14 +75,11 @@ const { t } = useI18n()
 const isSubscription = computed(() => props.subscriptionType === 'subscription')
 
 // 是否有专属倍率（且与默认倍率不同）
-const hasCustomRate = computed(() => {
-  return (
-    props.userRateMultiplier !== null &&
-    props.userRateMultiplier !== undefined &&
-    props.rateMultiplier !== undefined &&
-    props.userRateMultiplier !== props.rateMultiplier
-  )
-})
+const effectiveRate = computed(() => props.userGroupPrice?.rate ?? props.userRateMultiplier)
+const tagName = computed(() => props.userGroupPrice?.source === 'tag' ? props.userGroupPrice.tag_name : undefined)
+const hasCustomRate = computed(() =>
+  effectiveRate.value != null && props.rateMultiplier !== undefined && effectiveRate.value !== props.rateMultiplier
+)
 
 const appStore = useAppStore()
 

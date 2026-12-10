@@ -1,6 +1,6 @@
 <template>
   <BaseDialog :show="show" :title="t('admin.groups.rateMultipliersTitle')" width="wide" @close="handleClose">
-    <div v-if="group" class="space-y-4">
+    <fieldset v-if="group" class="min-w-0 space-y-4" :disabled="saving">
       <!-- 分组信息 -->
       <div class="flex flex-wrap items-center gap-3 rounded-lg bg-gray-50 px-4 py-2.5 text-sm dark:bg-dark-700">
         <span class="inline-flex items-center gap-1.5" :class="platformColorClass">
@@ -15,96 +15,99 @@
         </span>
       </div>
 
-      <button type="button" class="btn btn-secondary" @click="showTagRates = true">{{ t('admin.userTags.rates') }}</button>
-      <UserTagsDialog v-if="show && showTagRates" :group="group" @close="showTagRates = false" />
-      <!-- 操作区 -->
-      <div class="rounded-lg border border-gray-200 p-3 dark:border-dark-600">
-        <!-- 添加用户 -->
-        <h4 class="mb-2 text-sm font-medium text-gray-700 dark:text-gray-300">
-          {{ t('admin.groups.addUserRate') }}
-        </h4>
-        <div class="flex items-end gap-2">
-          <div class="relative flex-1">
-            <input
-              v-model="searchQuery"
-              type="text"
-              autocomplete="off"
-              class="input w-full"
-              :placeholder="t('admin.groups.searchUserPlaceholder')"
-              @input="handleSearchUsers"
-              @focus="showDropdown = true"
-            />
-            <div
-              v-if="showDropdown && searchResults.length > 0"
-              class="absolute left-0 right-0 top-full z-10 mt-1 max-h-48 overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg dark:border-dark-500 dark:bg-dark-700"
-            >
-              <button
-                v-for="user in searchResults"
-                :key="user.id"
-                type="button"
-                class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-gray-50 dark:hover:bg-dark-600"
-                @click="selectUser(user)"
+      <div class="grid items-start gap-4 lg:grid-cols-2">
+        <!-- 操作区 -->
+        <div class="rounded-lg border border-gray-200 p-3 dark:border-dark-600">
+          <!-- 添加用户 -->
+          <h4 class="mb-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+            {{ t('admin.groups.addUserRate') }}
+          </h4>
+          <div class="flex items-end gap-2">
+            <div class="relative min-w-0 flex-1">
+              <input
+                v-model="searchQuery"
+                type="text"
+                autocomplete="off"
+                :disabled="loading || loadFailed || saving"
+                class="input w-full"
+                :placeholder="t('admin.groups.searchUserPlaceholder')"
+                @input="handleSearchUsers"
+                @focus="showDropdown = true"
+              />
+              <div
+                v-if="showDropdown && searchResults.length > 0"
+                class="absolute left-0 right-0 top-full z-10 mt-1 max-h-48 overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg dark:border-dark-500 dark:bg-dark-700"
               >
-                <span class="text-gray-400">#{{ user.id }}</span>
-                <span class="text-gray-900 dark:text-white">{{ user.username || user.email }}</span>
-                <span v-if="user.username" class="text-xs text-gray-400">{{ user.email }}</span>
+                <button
+                  v-for="user in searchResults"
+                  :key="user.id"
+                  type="button"
+                  class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-gray-50 dark:hover:bg-dark-600"
+                  @click="selectUser(user)"
+                >
+                  <span class="text-gray-400">#{{ user.id }}</span>
+                  <span class="text-gray-900 dark:text-white">{{ user.username || user.email }}</span>
+                  <span v-if="user.username" class="text-xs text-gray-400">{{ user.email }}</span>
+                </button>
+              </div>
+            </div>
+            <div class="w-24">
+              <input
+                v-model.number="newRate"
+                type="number"
+                step="0.001"
+                min="0"
+                autocomplete="off"
+                class="hide-spinner input w-full"
+                placeholder="1.0"
+              />
+            </div>
+            <button
+              type="button"
+              class="btn btn-primary shrink-0"
+              :disabled="loading || loadFailed || saving || !selectedUser || newRate == null || newRate <= 0"
+              @click="handleAddLocal"
+            >
+              {{ t('common.add') }}
+            </button>
+          </div>
+
+          <!-- 批量调整 + 全部清空 -->
+          <div v-if="localEntries.length > 0" class="mt-3 flex items-center gap-3 border-t border-gray-100 pt-3 dark:border-dark-600">
+            <span class="text-xs font-medium text-gray-500 dark:text-gray-400">{{ t('admin.groups.batchAdjust') }}</span>
+            <div class="flex items-center gap-1.5">
+              <span class="text-xs text-gray-400">×</span>
+              <input
+                v-model.number="batchFactor"
+                type="number"
+                step="0.1"
+                min="0"
+                autocomplete="off"
+                class="hide-spinner w-20 rounded border border-gray-200 bg-white px-2 py-1 text-center text-sm transition-colors focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500/20 dark:border-dark-500 dark:bg-dark-700 dark:focus:border-primary-500"
+                placeholder="0.5"
+              />
+              <button
+                type="button"
+                class="btn btn-primary btn-sm shrink-0 px-2.5 py-1 text-xs"
+                :disabled="!batchFactor || batchFactor <= 0"
+                @click="applyBatchFactor"
+              >
+                {{ t('admin.groups.applyMultiplier') }}
+              </button>
+            </div>
+            <div class="ml-auto">
+              <button
+                type="button"
+                class="rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-sm font-medium text-red-600 transition-colors hover:bg-red-100 dark:border-red-800 dark:bg-red-900/20 dark:text-red-400 dark:hover:bg-red-900/40"
+                @click="clearAllLocal"
+              >
+                {{ t('admin.groups.clearAll') }}
               </button>
             </div>
           </div>
-          <div class="w-24">
-            <input
-              v-model.number="newRate"
-              type="number"
-              step="0.001"
-              min="0"
-              autocomplete="off"
-              class="hide-spinner input w-full"
-              placeholder="1.0"
-            />
-          </div>
-          <button
-            type="button"
-            class="btn btn-primary shrink-0"
-            :disabled="!selectedUser || newRate == null || newRate <= 0"
-            @click="handleAddLocal"
-          >
-            {{ t('common.add') }}
-          </button>
         </div>
-
-        <!-- 批量调整 + 全部清空 -->
-        <div v-if="localEntries.length > 0" class="mt-3 flex items-center gap-3 border-t border-gray-100 pt-3 dark:border-dark-600">
-          <span class="text-xs font-medium text-gray-500 dark:text-gray-400">{{ t('admin.groups.batchAdjust') }}</span>
-          <div class="flex items-center gap-1.5">
-            <span class="text-xs text-gray-400">×</span>
-            <input
-              v-model.number="batchFactor"
-              type="number"
-              step="0.1"
-              min="0"
-              autocomplete="off"
-              class="hide-spinner w-20 rounded border border-gray-200 bg-white px-2 py-1 text-center text-sm transition-colors focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500/20 dark:border-dark-500 dark:bg-dark-700 dark:focus:border-primary-500"
-              placeholder="0.5"
-            />
-            <button
-              type="button"
-              class="btn btn-primary btn-sm shrink-0 px-2.5 py-1 text-xs"
-              :disabled="!batchFactor || batchFactor <= 0"
-              @click="applyBatchFactor"
-            >
-              {{ t('admin.groups.applyMultiplier') }}
-            </button>
-          </div>
-          <div class="ml-auto">
-            <button
-              type="button"
-              class="rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-sm font-medium text-red-600 transition-colors hover:bg-red-100 dark:border-red-800 dark:bg-red-900/20 dark:text-red-400 dark:hover:bg-red-900/40"
-              @click="clearAllLocal"
-            >
-              {{ t('admin.groups.clearAll') }}
-            </button>
-          </div>
-        </div>
+        <GroupTagRatesPanel v-if="show" :key="group.id" :group-id="group.id" :default-rate="group.rate_multiplier"
+          :disabled="saving" :confirm-discard="confirmDiscard" @dirty="tagDirty = $event" @pending="tagSaving = $event" />
       </div>
 
       <!-- 加载状态 -->
@@ -115,10 +118,12 @@
         </svg>
       </div>
 
+      <button v-else-if="loadFailed" type="button" class="btn btn-secondary" @click="loadEntries">{{ t('common.retry') }}</button>
+
       <!-- 已设置的用户列表 -->
       <div v-else>
         <h4 class="mb-2 text-sm font-medium text-gray-700 dark:text-gray-300">
-          {{ t('admin.groups.rateMultipliers') }} ({{ localEntries.length }})
+          {{ t('admin.userTags.groupRateUsers') }} ({{ localEntries.length }})
         </h4>
 
         <div v-if="localEntries.length === 0" class="py-6 text-center text-sm text-gray-400 dark:text-gray-500">
@@ -173,7 +178,7 @@
                         :value="entry.rate_multiplier ?? ''"
                         :placeholder="String(props.group?.rate_multiplier ?? 1)"
                         class="hide-spinner w-20 rounded border border-gray-200 bg-white px-2 py-1 text-center text-sm font-medium transition-colors focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500/20 dark:border-dark-500 dark:bg-dark-700 dark:focus:border-primary-500"
-                        @change="updateLocalRate(entry.user_id, ($event.target as HTMLInputElement).value)"
+                        @input="updateLocalRate(entry.user_id, ($event.target as HTMLInputElement).value)"
                       />
                     </td>
                     <td v-if="showFinalRate" class="whitespace-nowrap px-3 py-2 font-medium text-primary-600 dark:text-primary-400">
@@ -220,14 +225,14 @@
         </template>
         <!-- 右侧：关闭 / 保存 -->
         <div class="ml-auto flex items-center gap-3">
-          <button type="button" class="btn btn-sm px-4 py-1.5" @click="handleClose">
+          <button type="button" class="btn btn-sm px-4 py-1.5" :disabled="saving || tagSaving" @click="handleClose">
             {{ t('common.close') }}
           </button>
           <button
             v-if="isDirty"
             type="button"
             class="btn btn-primary btn-sm px-4 py-1.5"
-            :disabled="saving"
+            :disabled="saving || tagSaving"
             @click="handleSave"
           >
             <Icon v-if="saving" name="refresh" size="sm" class="mr-1 animate-spin" />
@@ -235,23 +240,28 @@
           </button>
         </div>
       </div>
-    </div>
+    </fieldset>
   </BaseDialog>
-
+  <ConfirmDialog v-if="discardDialogOpen" :show="true" danger :title="t('admin.userTags.discardTitle')"
+    :message="t('admin.userTags.discardMessage')" :confirm-text="t('admin.userTags.discard')" :cancel-text="t('admin.userTags.keepEditing')"
+    @confirm="resolveDiscard(true)" @cancel="resolveDiscard(false)" />
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onUnmounted, defineAsyncComponent } from 'vue'
+import { ref, computed, watch, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
 import type { GroupRateMultiplierEntry } from '@/api/admin/groups'
 import type { AdminGroup, AdminUser } from '@/types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import Icon from '@/components/icons/Icon.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
+import GroupTagRatesPanel from './GroupTagRatesPanel.vue'
 import { platformLabel } from '@/utils/platformColors'
+import { useTagDraftGuard } from '@/composables/useTagDraftGuard'
 
 interface LocalEntry extends GroupRateMultiplierEntry {}
 
@@ -268,8 +278,9 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const appStore = useAppStore()
 
-const UserTagsDialog = defineAsyncComponent(() => import('@/components/admin/user/UserTagsDialog.vue'))
-const showTagRates = ref(false)
+const tagSaving = ref(false)
+const tagDirty = ref(false)
+const loadFailed = ref(false)
 const loading = ref(false)
 const saving = ref(false)
 const serverEntries = ref<GroupRateMultiplierEntry[]>([])
@@ -314,6 +325,12 @@ const isDirty = computed(() => {
   return localEntries.value.some(e => serverMap.get(e.user_id) !== (e.rate_multiplier ?? null))
 })
 
+const hasNewUserRate = computed(() => selectedUser.value != null && typeof newRate.value === 'number')
+const hasDraft = computed(() => props.show && (isDirty.value || hasNewUserRate.value || tagDirty.value))
+const { confirmDiscard, discardDialogOpen, resolveDiscard } = useTagDraftGuard(
+  hasDraft, computed(() => props.show && (saving.value || tagSaving.value)),
+)
+
 const paginatedLocalEntries = computed(() => {
   const start = (currentPage.value - 1) * pageSize.value
   return localEntries.value.slice(start, start + pageSize.value)
@@ -327,6 +344,7 @@ const loadEntries = async () => {
   if (!props.group) return
   const version = loadVersion
   loading.value = true
+  loadFailed.value = false
   serverEntries.value = []
   localEntries.value = []
   try {
@@ -338,6 +356,7 @@ const loadEntries = async () => {
     adjustPage()
   } catch (error) {
     if (version !== loadVersion) return
+    loadFailed.value = true
     appStore.showError(t('admin.groups.failedToLoad'))
     console.error('Error loading group rate multipliers:', error)
   } finally {
@@ -354,7 +373,11 @@ const adjustPage = () => {
 
 watch([() => props.show, () => props.group?.id], ([show]) => {
   loadVersion++
-  showTagRates.value = false
+  resolveDiscard(false)
+  tagDirty.value = false
+  tagSaving.value = false
+  saving.value = false
+  clearTimeout(searchTimeout)
   if (show && props.group) {
     currentPage.value = 1
     batchFactor.value = null
@@ -364,7 +387,7 @@ watch([() => props.show, () => props.group?.id], ([show]) => {
     newRate.value = null
     loadEntries()
   }
-})
+}, { immediate: true })
 
 const handlePageSizeChange = (newSize: number) => {
   pageSize.value = newSize
@@ -379,12 +402,16 @@ const handleSearchUsers = () => {
     showDropdown.value = false
     return
   }
+  const query = searchQuery.value.trim()
+  const version = loadVersion
   searchTimeout = setTimeout(async () => {
     try {
-      const res = await adminAPI.users.list(1, 10, { search: searchQuery.value.trim() })
+      const res = await adminAPI.users.list(1, 10, { search: query })
+      if (version !== loadVersion || query !== searchQuery.value.trim()) return
       searchResults.value = res.items
       showDropdown.value = true
     } catch {
+      if (version !== loadVersion || query !== searchQuery.value.trim()) return
       searchResults.value = []
     }
   }, 300)
@@ -466,32 +493,34 @@ const handleCancel = () => {
 
 // 保存：一次性提交所有数据（只提交 rate_multiplier；rpm_override 由独立弹窗管理）
 const handleSave = async () => {
-  if (!props.group) return
+  if (!props.group || loading.value || loadFailed.value || saving.value || tagSaving.value) return
+  const version = loadVersion
   saving.value = true
   try {
-    const entries = localEntries.value
-      .filter(e => e.rate_multiplier != null)
-      .map(e => ({
-        user_id: e.user_id,
-        rate_multiplier: e.rate_multiplier as number
-      }))
+    const savedEntries = cloneEntries(localEntries.value.filter(e => e.rate_multiplier != null))
+    const entries = savedEntries.map(e => ({ user_id: e.user_id, rate_multiplier: e.rate_multiplier as number }))
     await adminAPI.groups.batchSetGroupRateMultipliers(props.group.id, entries)
+    if (version !== loadVersion) return
+    serverEntries.value = savedEntries
+    localEntries.value = cloneEntries(savedEntries)
+    adjustPage()
     appStore.showSuccess(t('admin.groups.rateSaved'))
     emit('success')
-    emit('close')
+    if (!hasDraft.value) emit('close')
   } catch (error) {
+    if (version !== loadVersion) return
     appStore.showError(t('admin.groups.failedToSave'))
     console.error('Error saving rate multipliers:', error)
   } finally {
-    saving.value = false
+    if (version === loadVersion) saving.value = false
   }
 }
 
-// 关闭时如果有未保存修改，先恢复
-const handleClose = () => {
-  if (isDirty.value) {
-    localEntries.value = cloneEntries(serverEntries.value)
-  }
+const handleClose = async () => {
+  if (saving.value || tagSaving.value || discardDialogOpen.value) return
+  const version = loadVersion
+  if (hasDraft.value && !await confirmDiscard()) return
+  if (version !== loadVersion) return
   emit('close')
 }
 

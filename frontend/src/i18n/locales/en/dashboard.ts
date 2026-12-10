@@ -75,8 +75,9 @@ export default {
     guideSecretHint: "Replace YOUR_API_KEY in the configuration with the full key you saved. Full keys are shown only on creation or regeneration.",
 
     groupChannelStatus: {
-      recent: 'Recent channel health; newest interval on the right',
-      composite: 'Each interval shows the worst known health across platforms',
+      sample: 'Last {count}',
+      summary: '{rate} success across the last {count} requests in the past 90 minutes, newest on the right',
+      segment: '{passed} of {count} requests succeeded',
       unavailable: 'Status unavailable',
     },
     title: 'API Keys',
@@ -890,6 +891,7 @@ export default {
     rpmLimit: 'RPM Limit',
     rpmUnlimited: 'Unlimited',
     memberSince: 'Member Since',
+    myTags: 'My tags',
     overviewTitle: 'Account Overview',
     overviewDescription: 'Check account status, profile sources, and common actions at a glance.',
     basicsTitle: 'Profile & Avatar',

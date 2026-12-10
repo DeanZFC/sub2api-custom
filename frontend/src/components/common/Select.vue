@@ -144,6 +144,7 @@ interface Props {
   placeholder?: string
   disabled?: boolean
   error?: boolean
+  matchTriggerWidth?: boolean
   searchable?: boolean | 'auto'
   searchPlaceholder?: string
   emptyText?: string
@@ -232,6 +233,8 @@ const dropdownStyle = computed(() => {
     maxWidth: `${availableWidth}px`,
     zIndex: '100000020'
   }
+
+  if (props.matchTriggerWidth) style.width = `${minWidth}px`
 
   if (dropdownPosition.value === 'top') {
     style.bottom = `${window.innerHeight - rect.top + 4}px`

@@ -12,6 +12,10 @@ import plugins from './plugins'
 
 export default {
   userTags: {
+    groupRateUsers: "用户专属倍率",
+    groupRateTags: "标签专属倍率",
+    groupRateSearch: "搜索标签",
+    groupRateEmpty: "本分组暂无标签专属倍率",
     activeSubscriptions: "有效订阅分组",
     image: "独立图片倍率",
     video: "独立视频倍率",
@@ -28,7 +32,15 @@ export default {
     addSelected: "为选中的 {count} 人添加标签",
     removeSelected: "为选中的 {count} 人移除标签",
     rates: "标签分组倍率",
-    rateHint: "个人专属倍率优先，其次取本分组最低的标签倍率。清空后保存即可移除这条标签价格。",
+    rateHint: "个人专属倍率优先。用户命中多个标签时，取该分组最低的标签倍率。",
+    tagRateEmpty: "该标签暂无专属倍率。",
+    tagUnavailable: "该标签不存在或已被删除。",
+    assignMembersHint: "勾选要添加到「{name}」的用户。",
+    addMembers: "添加成员",
+    discardTitle: "放弃未保存的修改？",
+    discardMessage: "本次切换会丢弃尚未保存的内容。",
+    discard: "放弃修改",
+    keepEditing: "继续编辑",
     defaultRate: "默认 {rate}×",
     inherit: "未设置",
     empty: "在用户管理中创建标签后，即可为此分组设置标签倍率。",

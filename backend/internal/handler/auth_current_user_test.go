@@ -20,6 +20,10 @@ func TestAuthHandlerGetCurrentUserReturnsProfileCompatibilityFields(t *testing.T
 
 	verifiedAt := time.Date(2026, 4, 20, 8, 30, 0, 0, time.UTC)
 	repo := &userHandlerRepoStub{
+		tags: map[int64][]service.UserTag{
+			31: {{ID: 3, Name: "元老", Color: "#345678"}},
+			27: {{ID: 8, Name: "Other", Color: "#112233"}},
+		},
 		user: &service.User{
 			ID:           31,
 			Email:        "me@example.com",
@@ -62,6 +66,7 @@ func TestAuthHandlerGetCurrentUserReturnsProfileCompatibilityFields(t *testing.T
 	}
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &resp))
 	require.Equal(t, 0, resp.Code)
+	require.Equal(t, []any{map[string]any{"id": float64(3), "name": "元老", "color": "#345678"}}, resp.Data["tags"])
 	require.Equal(t, true, resp.Data["email_bound"])
 	require.Equal(t, true, resp.Data["linuxdo_bound"])
 	require.Equal(t, "https://cdn.example.com/linuxdo.png", resp.Data["avatar_url"])

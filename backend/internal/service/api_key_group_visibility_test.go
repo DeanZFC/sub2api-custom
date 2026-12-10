@@ -115,3 +115,47 @@ func TestGetAvailableGroupRatesHidesUnauthorizedTagPrices(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, map[int64]float64{7: 0.8, 9: 1.1}, rates)
 }
+
+type userGroupPriceDetailsRepoStub struct {
+	UserGroupRateRepository
+	prices map[int64]GroupPrice
+}
+
+func (r *userGroupPriceDetailsRepoStub) EffectiveGroupPrices(context.Context, int64, ...int64) (map[int64]GroupPrice, error) {
+	return r.prices, nil
+}
+
+func TestGetAvailableGroupPriceDetailsKeepsSourcesAndHidesUnauthorizedGroups(t *testing.T) {
+	repo := &userGroupPriceDetailsRepoStub{prices: map[int64]GroupPrice{
+		7:  {Rate: 0.65, Source: "personal"},
+		8:  {Rate: 0.8, Source: "tag", TagID: 4, TagName: "元老"},
+		9:  {Rate: 0.75, Source: "tag", TagID: 5, TagName: "内测"},
+		10: {Rate: 0.7, Source: "tag", TagID: 4, TagName: "元老"},
+	}}
+	svc := &APIKeyService{
+		userGroupRateRepo: repo,
+		userRepo:          &visibilityUserRepo{user: &User{ID: 1, AllowedGroups: []int64{7}}},
+		userSubRepo:       &visibilitySubRepo{subscriptions: []UserSubscription{{UserID: 1, GroupID: 9, Status: SubscriptionStatusActive, ExpiresAt: time.Now().Add(time.Hour)}}},
+		groupRepo: &visibilityGroupRepo{groups: []Group{
+			{ID: 7, IsExclusive: true},
+			{ID: 8},
+			{ID: 9, SubscriptionType: SubscriptionTypeSubscription},
+			{ID: 10, IsExclusive: true},
+		}},
+	}
+
+	prices, err := svc.GetAvailableGroupPriceDetails(context.Background(), 1)
+	require.NoError(t, err)
+	require.Equal(t, map[int64]GroupPrice{
+		7: {Rate: 0.65, Source: "personal"},
+		8: {Rate: 0.8, Source: "tag", TagID: 4, TagName: "元老"},
+		9: {Rate: 0.75, Source: "tag", TagID: 5, TagName: "内测"},
+	}, prices)
+
+	svc.userRepo.(*visibilityUserRepo).user.RestrictPublicGroups = true
+	prices, err = svc.GetAvailableGroupPriceDetails(context.Background(), 1)
+	require.NoError(t, err)
+	require.NotContains(t, prices, 8, "tag prices must not expose groups unavailable to the user")
+	require.NotContains(t, prices, 10)
+	require.Equal(t, map[int64]GroupPrice{7: {Rate: 0.65, Source: "personal"}, 9: {Rate: 0.75, Source: "tag", TagID: 5, TagName: "内测"}}, prices)
+}

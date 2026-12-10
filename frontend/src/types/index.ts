@@ -64,10 +64,17 @@ export interface UserProfileSourceContext {
   provider_label?: string | null
 }
 
+export interface UserTag {
+  id: number
+  name: string
+  color: string
+}
+
 export interface User {
   id: number
   username: string
   email: string
+  tags?: UserTag[]
   avatar_url?: string | null
   avatar_source?: string | UserProfileSourceContext | null
   username_source?: string | UserProfileSourceContext | null
@@ -103,7 +110,6 @@ export interface User {
 }
 
 export interface AdminUser extends User {
-  tags?: Array<{ id: number; name: string; color: string }>
   // 管理员备注（普通用户接口不返回）
   notes: string
   last_used_at?: string | null

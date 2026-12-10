@@ -402,6 +402,16 @@ func (h *APIKeyHandler) GetUserGroupRates(c *gin.Context) {
 		return
 	}
 
+	if strings.EqualFold(strings.TrimSpace(c.Query("include_source")), "true") {
+		prices, err := h.apiKeyService.GetAvailableGroupPriceDetails(c.Request.Context(), subject.UserID)
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		response.Success(c, prices)
+		return
+	}
+
 	rates, err := h.apiKeyService.GetAvailableGroupRates(c.Request.Context(), subject.UserID)
 	if err != nil {
 		response.ErrorFrom(c, err)

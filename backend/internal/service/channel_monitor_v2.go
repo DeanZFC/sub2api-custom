@@ -79,6 +79,7 @@ var ChannelMonitorV2ErrorCategories = []string{
 type ChannelMonitorV2Filter struct {
 	// Only the card view needs raw, capped request history. Aggregation is unchanged.
 	IncludeRecentRequests bool
+	GroupOutcomesOnly     bool
 	Range                 string
 	Platforms             []string
 	GroupIDs              []int64
@@ -290,10 +291,17 @@ type ChannelMonitorV2RecentError struct {
 	Message            string `json:"message,omitempty"`
 }
 
+type ChannelMonitorV2OutcomeSegment struct {
+	Count  int `json:"count"`
+	Passed int `json:"passed"`
+}
+
 type ChannelMonitorV2Matrix struct {
-	GroupBy  ChannelMonitorV2GroupBy     `json:"group_by"`
-	Coverage ChannelMonitorV2Coverage    `json:"coverage"`
-	Items    []ChannelMonitorV2MatrixRow `json:"items"`
+	// GroupOutcomes contains 20 chronological segments of the last 100 requests per group.
+	GroupOutcomes map[int64][]ChannelMonitorV2OutcomeSegment `json:"group_outcomes,omitempty"`
+	GroupBy       ChannelMonitorV2GroupBy                    `json:"group_by"`
+	Coverage      ChannelMonitorV2Coverage                   `json:"coverage"`
+	Items         []ChannelMonitorV2MatrixRow                `json:"items"`
 }
 
 type ChannelMonitorV2ErrorRow struct {

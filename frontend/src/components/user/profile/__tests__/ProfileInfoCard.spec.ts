@@ -71,6 +71,29 @@ function createUser(overrides: Partial<User> = {}): User {
 }
 
 describe('ProfileInfoCard', () => {
+  it('updates the current user’s tag names and colors when their profile refreshes', async () => {
+    const user = createUser()
+    const wrapper = mount(ProfileInfoCard, {
+      props: { user },
+      global: { stubs: { Icon: true } }
+    })
+    const tagList = 'ul[aria-labelledby="profile-tags-label"]'
+    expect(wrapper.find(tagList).exists()).toBe(false)
+
+    await wrapper.setProps({ user: { ...user, tags: [
+      { id: 7, name: '元老', color: '#ff9900' },
+      { id: 9, name: 'VIP', color: '#0055ff' }
+    ] } })
+
+    const tags = wrapper.get(tagList).findAll('li')
+    expect(tags.map(tag => tag.text())).toEqual(['元老', 'VIP'])
+    expect(tags.map(tag => (tag.get('[aria-hidden]').element as HTMLElement).style.backgroundColor))
+      .toEqual(['rgb(255, 153, 0)', 'rgb(0, 85, 255)'])
+
+    await wrapper.setProps({ user: { ...user, tags: [] } })
+    expect(wrapper.find(tagList).exists()).toBe(false)
+  })
+
   it.each([
     { avatar_source: 'dingtalk', username_source: 'dingtalk' },
     { profile_sources: { avatar: { provider: 'dingtalk' }, username: { provider: 'dingtalk' } } },

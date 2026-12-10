@@ -22,6 +22,7 @@ import (
 
 type userHandlerRepoStub struct {
 	user       *service.User
+	tags       map[int64][]service.UserTag
 	identities []service.UserAuthIdentityRecord
 	unbound    []string
 }
@@ -139,6 +140,13 @@ func (s *userHandlerRepoStub) DisableTotp(context.Context, int64) error         
 func (s *userHandlerRepoStub) GetByIDIncludeDeleted(ctx context.Context, id int64) (*service.User, error) {
 	return s.GetByID(ctx, id)
 }
+func (s *userHandlerRepoStub) TagsByUserIDs(_ context.Context, ids []int64) (map[int64][]service.UserTag, error) {
+	out := make(map[int64][]service.UserTag, len(ids))
+	for _, id := range ids {
+		out[id] = s.tags[id]
+	}
+	return out, nil
+}
 func (s *userHandlerRepoStub) ListUserAuthIdentities(context.Context, int64) ([]service.UserAuthIdentityRecord, error) {
 	out := make([]service.UserAuthIdentityRecord, len(s.identities))
 	copy(out, s.identities)
@@ -161,6 +169,10 @@ func TestUserHandlerUpdateProfileReturnsAvatarURL(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	repo := &userHandlerRepoStub{
+		tags: map[int64][]service.UserTag{
+			11: {{ID: 3, Name: "元老", Color: "#345678"}},
+			17: {{ID: 4, Name: "Other", Color: "#123456"}},
+		},
 		user: &service.User{
 			ID:       11,
 			Email:    "handler-avatar@example.com",
@@ -185,14 +197,16 @@ func TestUserHandlerUpdateProfileReturnsAvatarURL(t *testing.T) {
 	var resp struct {
 		Code int `json:"code"`
 		Data struct {
-			AvatarURL string `json:"avatar_url"`
-			Username  string `json:"username"`
+			Tags      []service.UserTag `json:"tags"`
+			AvatarURL string            `json:"avatar_url"`
+			Username  string            `json:"username"`
 		} `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &resp))
 	require.Equal(t, 0, resp.Code)
 	require.Equal(t, "https://cdn.example.com/avatar.png", resp.Data.AvatarURL)
 	require.Equal(t, "handler-avatar", resp.Data.Username)
+	require.Equal(t, repo.tags[11], resp.Data.Tags)
 }
 
 func TestUserHandlerGetProfileReturnsIdentitySummaries(t *testing.T) {
@@ -241,6 +255,7 @@ func TestUserHandlerGetProfileReturnsIdentitySummaries(t *testing.T) {
 	var resp struct {
 		Code int `json:"code"`
 		Data struct {
+			Tags       []service.UserTag `json:"tags"`
 			Identities struct {
 				Email struct {
 					Bound       bool   `json:"bound"`
@@ -268,6 +283,7 @@ func TestUserHandlerGetProfileReturnsIdentitySummaries(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &resp))
 	require.Equal(t, 0, resp.Code)
+	require.Equal(t, []service.UserTag{}, resp.Data.Tags)
 	require.True(t, resp.Data.Identities.Email.Bound)
 	require.Equal(t, 1, resp.Data.Identities.Email.BoundCount)
 	require.Equal(t, "identity@example.com", resp.Data.Identities.Email.DisplayName)

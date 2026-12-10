@@ -17,7 +17,7 @@ func TestChannelMonitorV2RecentRequestsScopeAndModelMapping(t *testing.T) {
 	start := time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC)
 	filter := service.ChannelMonitorV2Filter{Start: start, End: start.Add(time.Hour), RestrictGroups: true, AllowedGroupIDs: []int64{7}, GroupIDs: []int64{7, 9}, Models: []string{"actual-unlisted"}}
 	cfg := service.ChannelMonitorV2Config{Platforms: []service.ChannelMonitorV2PlatformConfig{{Platform: "openai", Enabled: true, Models: []string{"gpt-named"}}}}
-	query, args, err := channelMonitorV2RecentQuery(filter, cfg, []service.ChannelMonitorV2MatrixRow{{Platform: "openai", GroupID: &groupID}})
+	query, args, err := channelMonitorV2RecentQuery(filter, cfg, []service.ChannelMonitorV2MatrixRow{{Platform: "openai", GroupID: &groupID}}, false)
 	require.NoError(t, err)
 	// The same server-derived scope applies to BOTH sources, including platform views.
 	require.Contains(t, query, "ul.group_id = ANY($5)")

@@ -183,7 +183,7 @@
                     :platform="row.group.platform"
                     :subscription-type="row.group.subscription_type"
                     :rate-multiplier="row.group.rate_multiplier"
-                    :user-rate-multiplier="userGroupRates[row.group.id]"
+                    :user-group-price="userGroupPrices[row.group.id]"
                     :peak-rate-enabled="row.group.peak_rate_enabled"
                     :peak-start="row.group.peak_start"
                     :peak-end="row.group.peak_end"
@@ -211,6 +211,14 @@
                     />
                   </svg>
                 </button>
+                <GroupChannelStatus
+                  v-if="groupChannelStatusEnabled && row.group_id"
+                  compact
+                  class="mt-1.5 w-fit"
+                  :outcomes="groupChannelOutcomes[row.group_id]"
+                  :loading="groupChannelLoading"
+                  :unavailable="groupChannelUnavailable"
+                />
               </div>
 
               <div class="group/dropdown relative">
@@ -233,9 +241,7 @@
                     :platform="row.fallback_group.platform"
                     :subscription-type="row.fallback_group.subscription_type"
                     :rate-multiplier="row.fallback_group.rate_multiplier"
-                    :user-rate-multiplier="
-                      userGroupRates[row.fallback_group.id]
-                    "
+                    :user-group-price="userGroupPrices[row.fallback_group.id]"
                     :peak-rate-enabled="row.fallback_group.peak_rate_enabled"
                     :peak-start="row.fallback_group.peak_start"
                     :peak-end="row.fallback_group.peak_end"
@@ -269,6 +275,14 @@
                     />
                   </svg>
                 </button>
+                <GroupChannelStatus
+                  v-if="groupChannelStatusEnabled && row.fallback_group_id"
+                  compact
+                  class="w-fit"
+                  :outcomes="groupChannelOutcomes[row.fallback_group_id]"
+                  :loading="groupChannelLoading"
+                  :unavailable="groupChannelUnavailable"
+                />
               </div>
             </div>
           </template>
@@ -704,6 +718,7 @@
             :aria-label="t('keys.groupLabel')"
             v-model="formData.group_id"
             :options="formGroupOptions"
+            match-trigger-width
             :placeholder="t('keys.selectGroup')"
             :empty-text="t('common.noGroupsAvailable')"
             :searchable="true"
@@ -720,9 +735,7 @@
                   (option as unknown as GroupOption).subscriptionType
                 "
                 :rate-multiplier="(option as unknown as GroupOption).rate"
-                :user-rate-multiplier="
-                  (option as unknown as GroupOption).userRate
-                "
+                :user-group-price="(option as unknown as GroupOption).userPrice"
                 :peak-rate-enabled="
                   (option as unknown as GroupOption).peakRateEnabled
                 "
@@ -738,15 +751,14 @@
             </template>
             <template #option="{ option, selected }">
               <GroupOptionItem
+                compact
                 :name="(option as unknown as GroupOption).label"
                 :platform="(option as unknown as GroupOption).platform"
                 :subscription-type="
                   (option as unknown as GroupOption).subscriptionType
                 "
                 :rate-multiplier="(option as unknown as GroupOption).rate"
-                :user-rate-multiplier="
-                  (option as unknown as GroupOption).userRate
-                "
+                :user-group-price="(option as unknown as GroupOption).userPrice"
                 :peak-rate-enabled="
                   (option as unknown as GroupOption).peakRateEnabled
                 "
@@ -760,8 +772,7 @@
               >
                 <template v-if="groupChannelStatusEnabled" #status>
                   <GroupChannelStatus
-                    :rows="groupChannelRows((option as unknown as GroupOption).value, (option as unknown as GroupOption).platform)"
-                    :coverage="groupChannelCoverage"
+                    :outcomes="groupChannelOutcomes[(option as unknown as GroupOption).value]"
                     :loading="groupChannelLoading"
                     :unavailable="groupChannelUnavailable"
                   />
@@ -776,6 +787,7 @@
           <Select
             v-model="formData.fallback_group_id"
             :options="fallbackGroupOptions"
+            match-trigger-width
             :placeholder="t('keys.noFallbackGroup')"
             :searchable="true"
             :search-placeholder="t('keys.searchGroup')"
@@ -793,9 +805,7 @@
                   (option as unknown as GroupOption).subscriptionType
                 "
                 :rate-multiplier="(option as unknown as GroupOption).rate"
-                :user-rate-multiplier="
-                  (option as unknown as GroupOption).userRate
-                "
+                :user-group-price="(option as unknown as GroupOption).userPrice"
                 :peak-rate-enabled="
                   (option as unknown as GroupOption).peakRateEnabled
                 "
@@ -811,6 +821,7 @@
             </template>
             <template #option="{ option, selected }">
               <GroupOptionItem
+                compact
                 v-if="(option as unknown as GroupOption).value !== null"
                 :name="(option as unknown as GroupOption).label"
                 :platform="(option as unknown as GroupOption).platform"
@@ -818,9 +829,7 @@
                   (option as unknown as GroupOption).subscriptionType
                 "
                 :rate-multiplier="(option as unknown as GroupOption).rate"
-                :user-rate-multiplier="
-                  (option as unknown as GroupOption).userRate
-                "
+                :user-group-price="(option as unknown as GroupOption).userPrice"
                 :peak-rate-enabled="
                   (option as unknown as GroupOption).peakRateEnabled
                 "
@@ -834,8 +843,7 @@
               >
                 <template v-if="groupChannelStatusEnabled" #status>
                   <GroupChannelStatus
-                    :rows="groupChannelRows((option as unknown as GroupOption).value, (option as unknown as GroupOption).platform)"
-                    :coverage="groupChannelCoverage"
+                    :outcomes="groupChannelOutcomes[(option as unknown as GroupOption).value]"
                     :loading="groupChannelLoading"
                     :unavailable="groupChannelUnavailable"
                   />
@@ -1571,7 +1579,7 @@
         v-if="groupSelectorKeyId !== null && dropdownPosition"
         ref="dropdownRef"
         data-test="key-group-dropdown"
-        class="animate-in fade-in slide-in-from-top-2 fixed z-[100000020] flex max-h-[calc(100vh-16px)] w-[480px] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-xl bg-white shadow-lg ring-1 ring-black/5 duration-200 dark:bg-dark-800 dark:ring-white/10"
+        class="animate-in fade-in slide-in-from-top-2 fixed z-[100000020] flex max-h-[calc(100vh-16px)] w-[400px] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-xl bg-white shadow-lg ring-1 ring-black/5 duration-200 dark:bg-dark-800 dark:ring-white/10"
         style="pointer-events: auto !important"
         :style="{
           top:
@@ -1659,11 +1667,12 @@
             :title="option.description || undefined"
           >
             <GroupOptionItem
+              compact
               :name="option.label"
               :platform="option.platform"
               :subscription-type="option.subscriptionType"
               :rate-multiplier="option.rate"
-              :user-rate-multiplier="option.userRate"
+              :user-group-price="option.userPrice"
               :peak-rate-enabled="option.peakRateEnabled"
               :peak-start="option.peakStart"
               :peak-end="option.peakEnd"
@@ -1673,8 +1682,7 @@
             >
               <template v-if="groupChannelStatusEnabled" #status>
                 <GroupChannelStatus
-                  :rows="groupChannelRows(option.value, option.platform)"
-                  :coverage="groupChannelCoverage"
+                  :outcomes="groupChannelOutcomes[option.value]"
                   :loading="groupChannelLoading"
                   :unavailable="groupChannelUnavailable"
                 />
@@ -1740,6 +1748,7 @@ import type {
   UpdateApiKeyRequest,
 } from "@/types";
 import type { Column } from "@/components/common/types";
+import type { UserGroupPrice } from "@/api/groups";
 import type { BatchApiKeyUsageStats } from "@/api/usage";
 import { formatDateTime } from "@/utils/format";
 import TotpStepUpDialog from "@/components/auth/TotpStepUpDialog.vue";
@@ -1768,7 +1777,7 @@ interface GroupOption {
   label: string;
   description: string | null;
   rate: number;
-  userRate: number | null;
+  userPrice?: UserGroupPrice;
   peakRateEnabled: boolean;
   peakStart: string;
   peakEnd: string;
@@ -1930,7 +1939,7 @@ const now = ref(new Date());
 let resetTimer: ReturnType<typeof setInterval> | null = null;
 const usageStats = ref<Record<string, BatchApiKeyUsageStats>>({});
 const usageLoading = ref(false);
-const userGroupRates = ref<Record<number, number>>({});
+const userGroupPrices = ref<Record<number, UserGroupPrice>>({});
 
 const pagination = ref({
   page: 1,
@@ -1995,17 +2004,19 @@ const groupChannelStatusEnabled = computed(() => {
   return settings?.channel_monitor_enabled !== false && settings?.channel_monitor_mode === "v2";
 });
 const {
-  coverage: groupChannelCoverage,
+  outcomes: groupChannelOutcomes,
   loading: groupChannelLoading,
   unavailable: groupChannelUnavailable,
-  rowsForGroup: groupChannelRows,
 } = useGroupChannelStatus({
   enabled: groupChannelStatusEnabled,
-  active: computed(() => groupSelectorKeyId.value !== null ||
+  selectorOpen: computed(() => groupSelectorKeyId.value !== null ||
     ((showCreateModal.value || showEditModal.value) &&
       (formGroupSelectorOpen.value || fallbackGroupSelectorOpen.value))),
   userId: computed(() => authStore.user?.id ?? null),
   groupIds: computed(() => groups.value.map(group => group.id)),
+  visibleGroupIds: computed(() => isColumnVisible("group")
+    ? apiKeys.value.flatMap(key => [key.group_id, key.fallback_group_id].filter((id): id is number => id != null))
+    : []),
 });
 watch([showCreateModal, showEditModal], () => {
   formGroupSelectorOpen.value = false;
@@ -2152,7 +2163,7 @@ const groupOptions = computed(() =>
       label: group.name,
       description: group.description,
       rate: group.rate_multiplier,
-      userRate: userGroupRates.value[group.id] ?? null,
+      userPrice: userGroupPrices.value[group.id],
       peakRateEnabled: group.peak_rate_enabled,
       peakStart: group.peak_start,
       peakEnd: group.peak_end,
@@ -2387,9 +2398,9 @@ const loadGroups = async () => {
   }
 };
 
-const loadUserGroupRates = async () => {
+const loadUserGroupPrices = async () => {
   try {
-    userGroupRates.value = await userGroupsAPI.getUserGroupRates();
+    userGroupPrices.value = await userGroupsAPI.getUserGroupPrices();
   } catch (error) {
     console.error("Failed to load user group rates:", error);
   }
@@ -2506,7 +2517,7 @@ const openGroupSelector = (key: ApiKey, target: GroupSelectorTarget) => {
     if (buttonEl) {
       const rect = buttonEl.getBoundingClientRect();
       const dropdownEstHeight = target === "primary" ? 560 : 400;
-      const dropdownEstWidth = Math.min(480, window.innerWidth - 16);
+      const dropdownEstWidth = Math.min(400, window.innerWidth - 16);
       const spaceBelow = window.innerHeight - rect.bottom;
       const spaceAbove = rect.top;
       // 夹取 left，避免窄屏下浮层超出视口右缘
@@ -2944,7 +2955,7 @@ onMounted(() => {
   loadSavedColumns();
   loadApiKeys();
   loadGroups();
-  loadUserGroupRates();
+  loadUserGroupPrices();
   loadPublicSettings();
   document.addEventListener("click", closeGroupSelector);
   resetTimer = setInterval(() => {

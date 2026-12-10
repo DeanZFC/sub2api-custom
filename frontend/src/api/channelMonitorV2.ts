@@ -198,7 +198,13 @@ export interface MonitorRecentRequest {
   }
 }
 
+export interface MonitorOutcomeSegment {
+  count: number
+  passed: number
+}
+
 export interface MonitorMatrixResponse {
+  group_outcomes?: Record<number, MonitorOutcomeSegment[]>
   coverage: MonitorCoverage
   group_by: MonitorMatrixGroupBy
   items: MonitorMatrixRow[]
@@ -278,6 +284,15 @@ export async function getSnapshot(filter: MonitorFilter, admin = false, signal?:
 export async function getMatrix(filter: MonitorFilter, groupBy: MonitorMatrixGroupBy, admin = false, signal?: AbortSignal, includeRecentRequests = false) {
   const { data } = await apiClient.get<MonitorMatrixResponse>(`${base(admin)}/matrix`, requestConfig(filter, signal, { group_by: groupBy, ...(includeRecentRequests ? { include_recent_requests: true } : {}) }))
   return data
+}
+
+/** Time-binned outcomes of the last 100 observed requests per displayed group. */
+export async function getGroupOutcomes(groupIds: number[], signal: AbortSignal) {
+  const filter: MonitorFilter = { range: '90m', platforms: [], groupIds, models: [] }
+  const { data } = await apiClient.get<MonitorMatrixResponse>(`${base(false)}/matrix`, requestConfig(filter, signal, {
+    group_by: 'platform_group', group_outcomes_only: true,
+  }))
+  return data.group_outcomes ?? {}
 }
 
 /** Keep server-computed totals and model metrics separate: rates and percentiles cannot be averaged. */

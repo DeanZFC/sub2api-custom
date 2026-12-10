@@ -12,6 +12,10 @@ import plugins from './plugins'
 
 export default {
   userTags: {
+    groupRateUsers: "User rates",
+    groupRateTags: "Tag rates",
+    groupRateSearch: "Search tags",
+    groupRateEmpty: "This group has no tag rates.",
     activeSubscriptions: "Active subscription groups",
     image: "Independent image rate",
     video: "Independent video rate",
@@ -28,7 +32,15 @@ export default {
     addSelected: "Add to {count} selected users",
     removeSelected: "Remove from {count} selected users",
     rates: "Tag group rates",
-    rateHint: "Personal rates take priority, followed by the lowest matching tag rate. Clear a field and save to remove that rule.",
+    rateHint: "A personal rate takes priority. When multiple tags apply, the lowest tag rate for the group wins.",
+    tagRateEmpty: "This tag has no group rates.",
+    tagUnavailable: "This tag no longer exists.",
+    assignMembersHint: "Select users to add to “{name}”.",
+    addMembers: "Add members",
+    discardTitle: "Discard unsaved changes?",
+    discardMessage: "Continuing will discard your unsaved edits.",
+    discard: "Discard changes",
+    keepEditing: "Keep editing",
     defaultRate: "Default {rate}×",
     inherit: "Unset",
     empty: "Create a tag in Users to set its rate for this group.",

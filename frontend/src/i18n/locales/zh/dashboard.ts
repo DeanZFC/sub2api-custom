@@ -75,8 +75,9 @@ export default {
     guideSecretHint: "配置中的 YOUR_API_KEY 请替换成您已保存的完整 Key。完整 Key 仅在创建或重新生成时显示。",
 
     groupChannelStatus: {
-      recent: '最近渠道健康状态，右侧为最新区间',
-      composite: '多个平台按每个区间中最差的已知健康状态显示',
+      sample: '近 {count} 次',
+      summary: '最近 90 分钟内最后 {count} 次请求的成功率为 {rate}，右侧为最新请求',
+      segment: '{count} 次请求中成功 {passed} 次',
       unavailable: '状态暂不可用',
     },
     title: 'API 密钥',
@@ -894,6 +895,7 @@ export default {
     rpmLimit: 'RPM 限制',
     rpmUnlimited: '不限制',
     memberSince: '注册时间',
+    myTags: '我的标签',
     overviewTitle: '账户总览',
     overviewDescription: '快速查看账号状态、资料来源与常用设置。',
     basicsTitle: '资料与头像',

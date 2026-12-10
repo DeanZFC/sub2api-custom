@@ -386,6 +386,14 @@ INSERT INTO group_probes VALUES(now())`)
 				require.Nil(t, req.Error)
 			}
 		}
+		pickerFilter := filter
+		pickerFilter.GroupOutcomesOnly = true
+		picker, err := repo.GetMatrix(ctx, pickerFilter, cfg, service.ChannelMonitorV2GroupByPlatformGroup, false)
+		require.NoError(t, err)
+		require.Empty(t, picker.Items)
+		require.Len(t, picker.GroupOutcomes, 1)
+		require.Len(t, picker.GroupOutcomes[8], 20)
+		require.Equal(t, service.ChannelMonitorV2OutcomeSegment{Count: 4, Passed: 3}, picker.GroupOutcomes[8][0])
 		dims, err := repo.GetDimensions(ctx, filter, cfg)
 		require.NoError(t, err)
 		require.Len(t, dims.Groups, 1)

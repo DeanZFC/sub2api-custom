@@ -187,6 +187,46 @@ UPDATE ops_error_logs SET upstream_error_detail='Credential expired', error_mess
 	require.Len(t, items[0].RecentRequests, 1)
 	require.Equal(t, "actual-unnamed", items[0].RecentRequests[0].Model)
 
+	t.Run("selector keeps time gaps and caps composite history across platforms", func(t *testing.T) {
+		_, err := db.ExecContext(ctx, `TRUNCATE usage_logs, ops_error_logs;
+INSERT INTO accounts VALUES(2,'anthropic');
+INSERT INTO usage_logs(created_at,group_id,request_id,model)
+ SELECT '2026-10-20T00:00:00Z'::timestamptz + n * interval '6 minutes', 7, 'sparse-'||n||'-'||r, 'gpt-named'
+ FROM generate_series(0,9) n CROSS JOIN generate_series(1,2) r WHERE n > 0 OR r = 1;
+INSERT INTO usage_logs(created_at,group_id,account_id,request_id,model)
+ SELECT '2026-10-20T00:00:00Z'::timestamptz + n * interval '30 seconds', 9, 1 + n % 2, 'busy-'||n, 'test'
+ FROM generate_series(0,108) n;
+INSERT INTO ops_error_logs(created_at,group_id,request_id,platform)
+ VALUES ('2026-10-20T00:59:00Z',9,'composite-final','composite');
+INSERT INTO usage_logs(created_at,group_id,request_id,model)
+ VALUES ('2026-10-20T00:55:00Z',8,'private','private');`)
+		require.NoError(t, err)
+		viewer := service.ChannelMonitorV2Filter{Start: start, End: start.Add(time.Hour), RestrictGroups: true, AllowedGroupIDs: []int64{7, 9}}
+		config := service.ChannelMonitorV2Config{Platforms: []service.ChannelMonitorV2PlatformConfig{{Platform: "openai", Enabled: true}, {Platform: "anthropic", Enabled: true}}}
+		matrix := service.ChannelMonitorV2Matrix{}
+		groupInfo := map[int64]channelMonitorV2GroupInfo{7: {platform: "openai"}, 8: {platform: "openai"}, 9: {platform: "composite"}}
+		require.NoError(t, repo.loadGroupOutcomes(ctx, viewer, config, &matrix, groupInfo))
+		require.NotContains(t, matrix.GroupOutcomes, eight)
+		require.Len(t, matrix.GroupOutcomes[seven], 20)
+		for index, segment := range matrix.GroupOutcomes[seven] {
+			want := 2
+			if index == 0 {
+				want = 1
+			} else if index%2 == 1 {
+				want = 0
+			}
+			require.Equal(t, service.ChannelMonitorV2OutcomeSegment{Count: want, Passed: want}, segment)
+		}
+		var count, passed int
+		for _, segment := range matrix.GroupOutcomes[nine] {
+			count += segment.Count
+			passed += segment.Passed
+		}
+		require.Equal(t, 100, count)
+		require.Equal(t, 99, passed)
+		require.Equal(t, 1, matrix.GroupOutcomes[nine][19].Count-matrix.GroupOutcomes[nine][19].Passed)
+	})
+
 	t.Run("free success remains visible and paid final failure never presents as normal speed", func(t *testing.T) {
 		_, err := db.ExecContext(ctx, `TRUNCATE usage_logs,ops_error_logs;
 INSERT INTO usage_logs(created_at,group_id,request_id,model,actual_cost) VALUES

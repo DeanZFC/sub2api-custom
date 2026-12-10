@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apiClient } from '../client'
-import { getCardMatrices, getMatrix, repeatedArrayParamsSerializer } from '../channelMonitorV2'
+import { getCardMatrices, getGroupOutcomes, getMatrix, repeatedArrayParamsSerializer } from '../channelMonitorV2'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -30,6 +30,16 @@ describe('channel monitor V2 query serialization', () => {
     const result = await getCardMatrices({ range: '90m', platforms: [], groupIds: [], models: [] }, 'platform_group_model')
     expect(get).toHaveBeenCalledTimes(1)
     expect(result.modelMatrix).toBeNull()
+  })
+
+  it('requests group outcome segments within the signed-in user scope', async () => {
+    const outcomes = { 7: [{ count: 3, passed: 2 }] }
+    const get = vi.spyOn(apiClient, 'get').mockResolvedValue({ data: { group_outcomes: outcomes } })
+    const signal = new AbortController().signal
+    expect(await getGroupOutcomes([7], signal)).toEqual(outcomes)
+    expect(get).toHaveBeenCalledWith('/channel-monitor-v2/matrix', expect.objectContaining({
+      signal, params: expect.objectContaining({ range: '90m', group_by: 'platform_group', group_id: [7], group_outcomes_only: true }),
+    }))
   })
 
   it('includes recent requests when explicitly requested', async () => {

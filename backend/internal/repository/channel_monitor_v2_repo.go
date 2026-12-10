@@ -382,16 +382,6 @@ func (r *channelMonitorV2Repository) GetMatrix(ctx context.Context, filter servi
 	if err != nil {
 		return nil, err
 	}
-	effectiveFilter := channelMonitorV2CommonCoverageFilter(filter, *coverage)
-	facts, err := r.loadFacts(ctx, effectiveFilter, cfg, true, channelMonitorV2GroupsInDimension(groupBy))
-	if err != nil {
-		return nil, err
-	}
-	histograms, err := r.loadHistograms(ctx, effectiveFilter, cfg, 0, true, channelMonitorV2GroupsInDimension(groupBy))
-	if err != nil {
-		return nil, err
-	}
-
 	// Empty config group list means all groups — load active groups so matrix seed
 	// can materialize real platform/group rows (not bare platform placeholders).
 	if len(seedGroupIDs) == 0 &&
@@ -406,6 +396,25 @@ func (r *channelMonitorV2Repository) GetMatrix(ctx context.Context, filter servi
 	if err != nil {
 		return nil, err
 	}
+	// The API-key picker needs only the capped request history. Skip model
+	// histograms, percentile queries and per-minute matrix construction.
+	if filter.GroupOutcomesOnly && groupBy == service.ChannelMonitorV2GroupByPlatformGroup {
+		matrix := &service.ChannelMonitorV2Matrix{GroupBy: groupBy, Coverage: *coverage, Items: []service.ChannelMonitorV2MatrixRow{}}
+		if err := r.loadGroupOutcomes(ctx, filter, cfg, matrix, groupInfo); err != nil {
+			return nil, fmt.Errorf("load recent group outcomes: %w", err)
+		}
+		return matrix, nil
+	}
+	effectiveFilter := channelMonitorV2CommonCoverageFilter(filter, *coverage)
+	facts, err := r.loadFacts(ctx, effectiveFilter, cfg, true, channelMonitorV2GroupsInDimension(groupBy))
+	if err != nil {
+		return nil, err
+	}
+	histograms, err := r.loadHistograms(ctx, effectiveFilter, cfg, 0, true, channelMonitorV2GroupsInDimension(groupBy))
+	if err != nil {
+		return nil, err
+	}
+
 	accs := seedChannelMonitorV2MatrixAccumulators(filter, cfg, groupBy, groupInfo)
 	for _, fact := range facts {
 		if !channelMonitorV2ModelSelected(filter, cfg, fact.Platform, fact.Model) {
