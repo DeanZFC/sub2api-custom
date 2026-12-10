@@ -102,6 +102,7 @@ func ApplyLegacyRequestFields(requestType RequestType, fallbackStream bool, fall
 }
 
 type UsageLog struct {
+	GroupPrice *GroupPrice
 	ID         int64
 	UserID     int64
 	APIKeyID   int64

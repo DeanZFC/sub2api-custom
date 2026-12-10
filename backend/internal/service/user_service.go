@@ -65,6 +65,7 @@ var (
 
 // UserListFilters contains all filter options for listing users
 type UserListFilters struct {
+	TagID     int64
 	Status    string // User status filter
 	Role      string // User role filter
 	Search    string // Search in email, username

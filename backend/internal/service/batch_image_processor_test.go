@@ -423,6 +423,7 @@ func (r *fakeBatchImageRepository) CreateBatchImageJob(_ context.Context, params
 		BillableUnitPrice:       params.BillableUnitPrice,
 		HoldUnitPrice:           params.HoldUnitPrice,
 		PricingSnapshotVersion:  params.PricingSnapshotVersion,
+		GroupPrice:              params.GroupPrice,
 		Currency:                params.Currency,
 		IdempotencyKey:          params.IdempotencyKey,
 		RequestHash:             params.RequestHash,

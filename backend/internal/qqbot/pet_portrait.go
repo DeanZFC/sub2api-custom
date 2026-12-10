@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"embed"
 	"image"
-	"image/color"
 	"image/jpeg"
 	"image/png"
 
@@ -76,31 +75,5 @@ func petPortrait(base []byte, outfit map[string]string, fit PetFit) ([]byte, err
 	}
 	var out bytes.Buffer
 	err = jpeg.Encode(&out, dst, &jpeg.Options{Quality: 90})
-	return out.Bytes(), err
-}
-
-// The front-facing template gives every item in a slot the same crop.
-var petSwatchBounds = map[string]image.Rectangle{
-	"上衣": image.Rect(193, 261, 407, 421), "裤子": image.Rect(235, 380, 365, 512),
-	"鞋子": image.Rect(217, 468, 383, 544), "配饰": image.Rect(250, 263, 363, 344),
-}
-
-func wardrobePhoto(items []garment) ([]byte, error) {
-	const cell = 148
-	cols := min(3, len(items))
-	dst := image.NewRGBA(image.Rect(0, 0, cell*cols, cell*((len(items)+cols-1)/cols)))
-	draw.Draw(dst, dst.Bounds(), image.NewUniform(color.RGBA{250, 248, 243, 255}), image.Point{}, draw.Src)
-	for i, g := range items {
-		img, err := garmentImage(g)
-		if err != nil {
-			return nil, err
-		}
-		painted := petSwatchBounds[g.Slot]
-		w, h := painted.Dx()*118/max(painted.Dx(), painted.Dy()), painted.Dy()*118/max(painted.Dx(), painted.Dy())
-		x, y := cell*(i%cols)+(cell-w)/2, cell*(i/cols)+(cell-h)/2
-		draw.CatmullRom.Scale(dst, image.Rect(x, y, x+w, y+h), img, painted, draw.Over, nil)
-	}
-	var out bytes.Buffer
-	err := jpeg.Encode(&out, dst, &jpeg.Options{Quality: 90})
 	return out.Bytes(), err
 }

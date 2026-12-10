@@ -621,7 +621,7 @@ func (s *Service) sendFormattedWithKeyboard(ctx context.Context, c Config, j Job
 		body["message_reference"] = map[string]string{"message_id": j.ReplyReference}
 	}
 	deliveredText := limitText(text, 1800)
-	if len(img) > 0 {
+	if len(img) > 0 && keyboard == nil {
 		data, err := s.qqRequest(ctx, c, base+"/files", map[string]any{"file_type": 1, "file_name": generatedImageFileName(img), "file_data": base64.StdEncoding.EncodeToString(img), "srv_send_msg": false})
 		if err != nil {
 			return fmt.Errorf("%w: %w", errGroupImageUpload, err)
@@ -642,6 +642,16 @@ func (s *Service) sendFormattedWithKeyboard(ctx context.Context, c Config, j Job
 			prefix = `<qqbot-at-user id="` + html.EscapeString(j.MemberID) + `" />` + "\n"
 			text = strings.TrimLeft(text, "\n")
 		}
+		if len(img) > 0 {
+			material, err := s.uploadMarkdownImage(ctx, c, img)
+			if material.ID != "" {
+				defer s.releaseMarkdownImage(ctx, c, material.ID)
+			}
+			if err != nil {
+				return fmt.Errorf("%w: %w", errGroupImageUpload, err)
+			}
+			prefix += "![群宠](" + material.URL + ")\n"
+		}
 		// GROUP_AT_MESSAGE_CREATE already has QQ's automatic mention.
 		// Store exactly the delivered body, without our mention prefix.
 		budget := 1800 - len([]rune(prefix))
@@ -654,6 +664,15 @@ func (s *Service) sendFormattedWithKeyboard(ctx context.Context, c Config, j Job
 		body["markdown"] = map[string]string{"content": prefix + deliveredText}
 		if keyboard != nil {
 			body["keyboard"] = keyboard
+		}
+	}
+	if j.PetReply {
+		current, err := s.Config(ctx)
+		if err != nil {
+			return err
+		}
+		if !current.petAvailable(c, j.GroupID) {
+			return ErrDisabled
 		}
 	}
 	raw, err := s.qqRequest(ctx, c, base+"/messages", body)

@@ -15,6 +15,8 @@
         </span>
       </div>
 
+      <button type="button" class="btn btn-secondary" @click="showTagRates = true">{{ t('admin.userTags.rates') }}</button>
+      <UserTagsDialog v-if="show && showTagRates" :group="group" @close="showTagRates = false" />
       <!-- 操作区 -->
       <div class="rounded-lg border border-gray-200 p-3 dark:border-dark-600">
         <!-- 添加用户 -->
@@ -239,7 +241,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onUnmounted } from 'vue'
+import { ref, computed, watch, onUnmounted, defineAsyncComponent } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
@@ -266,6 +268,8 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const appStore = useAppStore()
 
+const UserTagsDialog = defineAsyncComponent(() => import('@/components/admin/user/UserTagsDialog.vue'))
+const showTagRates = ref(false)
 const loading = ref(false)
 const saving = ref(false)
 const serverEntries = ref<GroupRateMultiplierEntry[]>([])
@@ -350,6 +354,7 @@ const adjustPage = () => {
 
 watch([() => props.show, () => props.group?.id], ([show]) => {
   loadVersion++
+  showTagRates.value = false
   if (show && props.group) {
     currentPage.value = 1
     batchFactor.value = null

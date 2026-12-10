@@ -3,17 +3,27 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import type { AdminUser } from '@/types'
 import UserAllowedGroupsModal from '../UserAllowedGroupsModal.vue'
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), update: vi.fn() }))
-vi.mock('@/api/admin', () => ({ adminAPI: { groups: { list: mocks.list }, users: { update: mocks.update } } }))
+const mocks = vi.hoisted(() => ({ list: vi.fn(), user: vi.fn(), tags: vi.fn(), subscriptions: vi.fn(), update: vi.fn() }))
+vi.mock('@/api/admin', () => ({ adminAPI: {
+  groups: { getAll: mocks.list }, users: { getById: mocks.user, update: mocks.update },
+  subscriptions: { listByUser: mocks.subscriptions }
+} }))
+vi.mock('@/api/client', () => ({ apiClient: {} }))
+vi.mock('@/api/admin/userTags', async importOriginal => ({
+  ...await importOriginal<typeof import('@/api/admin/userTags')>(), listTags: mocks.tags
+}))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showSuccess: vi.fn(), showError: vi.fn() }) }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string, args?: Record<string, unknown>) => key === 'admin.userTags.effective' ? `${args?.rate} ${args?.source}` : key }) }))
 enableAutoUnmount(afterEach)
 afterEach(() => vi.restoreAllMocks())
-const response = { items: [{ id: 7, name: 'Exclusive', platform: 'openai', is_exclusive: true, subscription_type: 'standard', status: 'active', rate_multiplier: 1 }] }
+const response = [{ id: 7, name: 'Exclusive', platform: 'openai', is_exclusive: true, subscription_type: 'standard', status: 'active', rate_multiplier: 1 }]
 beforeEach(() => {
   vi.clearAllMocks()
   vi.spyOn(console, 'error').mockImplementation(() => {})
   mocks.list.mockResolvedValue(response)
+  mocks.user.mockResolvedValue({ id: 1, allowed_groups: [7], group_rates: { 7: 0.5 } })
+  mocks.tags.mockResolvedValue([])
+  mocks.subscriptions.mockResolvedValue([])
   mocks.update.mockResolvedValue(undefined)
 })
 async function openDialog() {
@@ -58,6 +68,29 @@ describe('UserAllowedGroupsModal load readiness', () => {
     await flushPromises()
     expect(wrapper.get('button.btn-primary').attributes('disabled')).toBeDefined()
     expect(mocks.update).not.toHaveBeenCalled()
+  })
+
+  it('loads current memberships and shows the winning tag after clearing a personal rate', async () => {
+    const groups = [response[0], { ...response[0], id: 8, name: 'Subscription', subscription_type: 'subscription' }]
+    mocks.list.mockResolvedValue(groups)
+    const veteran = { id: 2, name: 'Veteran', color: '#ffaa44' }
+    const beta = { id: 3, name: 'Beta', color: '#abcdef' }
+    mocks.user.mockResolvedValue({ id: 1, allowed_groups: [7, 100], group_rates: { 7: 1.4 }, tags: [veteran, beta] })
+    mocks.tags.mockResolvedValue([
+      { ...veteran, rates: { 7: 0.8, 8: 0.6 } },
+      { ...beta, rates: { 7: 0.7, 8: 0.6 } }
+    ])
+    mocks.subscriptions.mockResolvedValue([{ group_id: 8, status: 'active', expires_at: '2099-01-01' }])
+    const wrapper = await openDialog()
+    await flushPromises()
+    expect(wrapper.text()).toContain('1.4 admin.userTags.personal')
+    expect(wrapper.text()).toContain('0.6 Veteran')
+    await wrapper.get('input[type="number"]').setValue('')
+    expect(wrapper.text()).toContain('0.7 Beta')
+    await wrapper.get('button.btn-primary').trigger('click')
+    expect(mocks.update).toHaveBeenCalledWith(1, {
+      allowed_groups: [100, 7], restrict_public_groups: false, group_rates: { 7: null }
+    })
   })
 
   it('preserves existing grants and rates on a successful save', async () => {

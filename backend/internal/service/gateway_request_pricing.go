@@ -28,6 +28,15 @@ func WithGatewayTokenRequestPricing(ctx context.Context) (context.Context, time.
 	return ctx, pricingAt
 }
 
+// WithInvalidRequestFallbackBilling rebinds a prompt-too-long retry to its
+// explicit billing group while retaining the original request pricing instant.
+func WithInvalidRequestFallbackBilling(ctx context.Context, key *APIKey) context.Context {
+	ctx = context.WithValue(ctx, apiKeyGroupFallbackContextKey{}, nil)
+	ctx = withAccountFallbackGroup(ctx, key.Group, key.Group)
+	ctx = context.WithValue(ctx, gatewayTokenRequestBillingGroupCtxKey{}, key.Group)
+	return WithAPIKeyForUsageContext(ctx, key)
+}
+
 func gatewayTokenRequestPricingAtFromContext(ctx context.Context) (time.Time, bool) {
 	if ctx == nil {
 		return time.Time{}, false

@@ -491,18 +491,25 @@ func inflightBillingModelCandidates(ctx context.Context, deps inflightEstimateDe
 	return primary, fallbacks, upstreamInput
 }
 
-func (d inflightEstimateDeps) rates(ctx context.Context, apiKey *APIKey) (text, image float64) {
+type inflightRates struct {
+	text, image, video float64
+}
+
+func (d inflightEstimateDeps) rates(ctx context.Context, apiKey *APIKey) inflightRates {
 	rate := 1.0
 	if d.cfg != nil && d.cfg.Default.RateMultiplier > 0 {
 		rate = d.cfg.Default.RateMultiplier
 	}
 	if apiKey != nil && apiKey.GroupID != nil && apiKey.Group != nil {
 		rate = apiKey.Group.RateMultiplier
-		if d.userGroupRate != nil && apiKey.User != nil {
+		if p := apiKey.billingGroupPrice(); p != nil {
+			rate = p.Rate
+		} else if d.userGroupRate != nil && apiKey.User != nil {
 			rate = d.userGroupRate(ctx, apiKey.User.ID, *apiKey.GroupID, rate)
 		}
 	}
-	return computePeakAwareMultipliers(apiKey, rate, timezone.Now())
+	text, image := computePeakAwareMultipliers(apiKey, rate, timezone.Now())
+	return inflightRates{text: text, image: image, video: resolveVideoRateMultiplier(apiKey, rate)}
 }
 
 func tokenCounts(cfg config.InflightReservationConfig, bodyBytes, maxTokens int) (int, int) {
@@ -542,7 +549,7 @@ func maxPerRequestPrice(resolved *ResolvedPricing) float64 {
 func validCost(v float64) bool { return v > 0 && !math.IsNaN(v) && !math.IsInf(v, 0) }
 
 // estimateOne 估算单个候选计费模型（未乘倍率的 token 部分与按次部分分开返回，便于套用不同倍率）。
-func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, model string, req InflightEstimateRequest, textRate, imageRate float64) float64 {
+func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, model string, req InflightEstimateRequest, rates inflightRates) float64 {
 	cfg := inflightReservationCfg(d.cfg)
 	units := req.Units
 	if units <= 0 {
@@ -570,7 +577,7 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 		if pricing == nil {
 			return 0
 		}
-		return (float64(inputTokens)*pricing.InputPricePerToken + float64(outputTokens)*pricing.OutputPricePerToken) * textRate
+		return (float64(inputTokens)*pricing.InputPricePerToken + float64(outputTokens)*pricing.OutputPricePerToken) * rates.text
 	}
 
 	var cost float64
@@ -578,12 +585,12 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 	switch req.Kind {
 	case InflightEstimateImage:
 		if perRequestMode {
-			cost = maxPerRequestPrice(resolved) * float64(units) * imageRate
+			cost = maxPerRequestPrice(resolved) * float64(units) * rates.image
 		}
 		if d.billing != nil {
 			cfgImg := imagePriceConfigFromAPIKey(apiKey)
 			for _, tier := range []string{ImageBillingSize1K, ImageBillingSize2K, ImageBillingSize4K} {
-				if b := d.billing.CalculateImageCost(model, tier, units, cfgImg, imageRate); b != nil && b.ActualCost > cost {
+				if b := d.billing.CalculateImageCost(model, tier, units, cfgImg, rates.image); b != nil && b.ActualCost > cost {
 					cost = b.ActualCost
 				}
 			}
@@ -593,10 +600,10 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 		}
 	case InflightEstimateVideo:
 		if perRequestMode {
-			cost = maxPerRequestPrice(resolved) * float64(units) * math.Max(textRate, imageRate)
+			cost = maxPerRequestPrice(resolved) * float64(units) * rates.video
 		}
 		if d.billing != nil {
-			if b := d.billing.CalculateVideoCost(model, req.VideoResolution, units, req.VideoDurationSeconds, videoPriceConfigFromAPIKey(apiKey), math.Max(textRate, imageRate)); b != nil && b.ActualCost > cost {
+			if b := d.billing.CalculateVideoCost(model, req.VideoResolution, units, req.VideoDurationSeconds, videoPriceConfigFromAPIKey(apiKey), rates.video); b != nil && b.ActualCost > cost {
 				cost = b.ActualCost
 			}
 		}
@@ -606,18 +613,20 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 			if u <= 0 {
 				u = 1
 			}
-			cost = maxPerRequestPrice(resolved) * u * textRate
+			cost = maxPerRequestPrice(resolved) * u * rates.text
 		}
 		if d.billing != nil && req.AudioUnits > 0 {
-			if b := d.billing.CalculateAudioCost(req.AudioMode, req.AudioUnits, groupAudioPriceConfigFromAPIKey(apiKey), textRate); b != nil && b.ActualCost > cost {
+			if b := d.billing.CalculateAudioCost(req.AudioMode, req.AudioUnits, groupAudioPriceConfigFromAPIKey(apiKey), rates.text); b != nil && b.ActualCost > cost {
 				cost = b.ActualCost
 			}
 		}
 	default:
 		if perRequestMode {
-			rate := textRate
+			rate := rates.text
 			if resolved.Mode == BillingModeImage {
-				rate = imageRate
+				rate = rates.image
+			} else if resolved.Mode == BillingModeVideo {
+				rate = rates.video
 			}
 			cost = maxPerRequestPrice(resolved) * float64(units) * rate
 		} else if req.Kind != InflightEstimatePerRequest {
@@ -626,7 +635,7 @@ func (d inflightEstimateDeps) estimateOne(ctx context.Context, apiKey *APIKey, m
 	}
 	if req.SearchCalls > 0 {
 		if d.billing != nil {
-			if b := d.billing.CalculateSearchCost(req.SearchCalls, groupSearchPricePer1kFromAPIKey(apiKey), textRate); b != nil && b.ActualCost > 0 {
+			if b := d.billing.CalculateSearchCost(req.SearchCalls, groupSearchPricePer1kFromAPIKey(apiKey), rates.text); b != nil && b.ActualCost > 0 {
 				cost += b.ActualCost
 			}
 		}
@@ -646,8 +655,12 @@ func (d inflightEstimateDeps) estimate(ctx context.Context, apiKey *APIKey, req 
 		// 非计量请求（媒体状态查询、custom-voices 等）：无需预留，也不算「无法定价」。
 		return 0, true
 	}
-	textRate, imageRate := d.rates(ctx, apiKey)
-	if textRate <= 0 && imageRate <= 0 {
+	rates := d.rates(ctx, apiKey)
+	free := rates.text <= 0 && rates.image <= 0
+	if req.Kind == InflightEstimateVideo {
+		free = rates.video <= 0 && (req.SearchCalls == 0 || rates.text <= 0)
+	}
+	if free {
 		// 免费分组：不计费，也无需预留。
 		return 0, true
 	}
@@ -661,7 +674,7 @@ func (d inflightEstimateDeps) estimate(ctx context.Context, apiKey *APIKey, req 
 						continue
 					}
 					candCtx := WithResolvedTargetPlatform(ctx, candPlatform)
-					if c := d.estimateForContext(candCtx, apiKey, req, textRate, imageRate, true); c > best {
+					if c := d.estimateForContext(candCtx, apiKey, req, rates, true); c > best {
 						best = c
 					}
 				}
@@ -673,7 +686,7 @@ func (d inflightEstimateDeps) estimate(ctx context.Context, apiKey *APIKey, req 
 			}
 		}
 	}
-	best := d.estimateForContext(ctx, apiKey, req, textRate, imageRate, composite)
+	best := d.estimateForContext(ctx, apiKey, req, rates, composite)
 	if best <= 0 {
 		logInflightUnpriced(req.Model, apiKey.GroupID)
 		return 0, false
@@ -681,12 +694,12 @@ func (d inflightEstimateDeps) estimate(ctx context.Context, apiKey *APIKey, req 
 	return best, true
 }
 
-func (d inflightEstimateDeps) estimateForContext(ctx context.Context, apiKey *APIKey, req InflightEstimateRequest, textRate, imageRate float64, composite bool) float64 {
+func (d inflightEstimateDeps) estimateForContext(ctx context.Context, apiKey *APIKey, req InflightEstimateRequest, rates inflightRates, composite bool) float64 {
 	primary, fallbacks, upstreamInput := inflightBillingModelCandidates(ctx, d, apiKey, req.Model)
 	bestOf := func(models []string) float64 {
 		best := 0.0
 		for _, m := range models {
-			if c := d.estimateOne(ctx, apiKey, m, req, textRate, imageRate); c > best {
+			if c := d.estimateOne(ctx, apiKey, m, req, rates); c > best {
 				best = c
 			}
 		}

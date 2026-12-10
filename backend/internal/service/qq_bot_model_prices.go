@@ -36,7 +36,7 @@ func (p *qqBotModelPrices) ModelPrice(ctx context.Context, model string, uid int
 		if user == nil || !user.IsActive() || user.DeletedAt != nil {
 			return nil, ErrUserNotFound
 		}
-		rates, err = p.rates.GetByUserID(ctx, uid)
+		rates, err = effectiveUserRates(ctx, p.rates, uid)
 		if err != nil {
 			return nil, err
 		}

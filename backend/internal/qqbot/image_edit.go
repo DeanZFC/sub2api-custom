@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
@@ -13,7 +14,7 @@ import (
 
 // The model selects only a numbered, validated image from the current input.
 // It cannot choose a download URL, filesystem path, API key or upstream model.
-func (s *Service) editImage(ctx context.Context, c Config, prompt, dataURL string) ([]byte, error) {
+func (s *Service) editImage(ctx context.Context, c Config, prompt string, sources ...string) ([]byte, error) {
 	if err := checkModelBudget(ctx, minimumImageBudget); err != nil {
 		return nil, err
 	}
@@ -22,26 +23,10 @@ func (s *Service) editImage(ctx context.Context, c Config, prompt, dataURL strin
 		return nil, budgetErr
 	}
 	defer cancel()
-	header, encoded, ok := strings.Cut(dataURL, ",")
-	if !ok || !strings.HasPrefix(header, "data:image/") || !strings.HasSuffix(header, ";base64") || len(encoded) > base64.StdEncoding.EncodedLen(10<<20) {
-		return nil, errors.New("编辑原图无效，请重新发送图片。")
+	if len(sources) < 1 || len(sources) > 2 {
+		return nil, errors.New("请提供一张原图及可选的衣物参考图")
 	}
-	data, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		return nil, errors.New("编辑原图无效，请重新发送图片。")
-	}
-	if _, err = inputImageDataURL(data); err != nil {
-		return nil, err
-	}
-	mime := http.DetectContentType(data)
-	if mime == "image/gif" {
-		data, err = normalizeImage(data)
-		if err != nil {
-			return nil, err
-		}
-		mime = "image/jpeg"
-	}
-	ext := map[string]string{"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}[mime]
+	var err error
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	if c.ImageOutputFormat != "" {
@@ -54,12 +39,16 @@ func (s *Service) editImage(ctx context.Context, c Config, prompt, dataURL strin
 			return nil, err
 		}
 	}
-	part, err := writer.CreatePart(textproto.MIMEHeader{"Content-Disposition": {`form-data; name="image"; filename="source.` + ext + `"`}, "Content-Type": {mime}})
-	if err != nil {
-		return nil, err
-	}
-	if _, err = part.Write(data); err != nil {
-		return nil, err
+	if len(sources) == 1 {
+		if err = writeEditImage(writer, "image", "source", sources[0]); err != nil {
+			return nil, err
+		}
+	} else {
+		for i, source := range sources {
+			if err = writeEditImage(writer, "image[]", fmt.Sprintf("source%d", i+1), source); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if err = writer.Close(); err != nil {
 		return nil, err
@@ -74,4 +63,35 @@ func (s *Service) editImage(ctx context.Context, c Config, prompt, dataURL strin
 		return nil, err
 	}
 	return checkRequestedImageFormat(result, c.ImageOutputFormat)
+}
+
+func writeEditImage(writer *multipart.Writer, field, filename, dataURL string) error {
+	header, encoded, ok := strings.Cut(dataURL, ",")
+	if !ok || !strings.HasPrefix(header, "data:image/") || !strings.HasSuffix(header, ";base64") || len(encoded) > base64.StdEncoding.EncodedLen(10<<20) {
+		return errors.New("编辑原图无效，请重新发送图片。")
+	}
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return errors.New("编辑原图无效，请重新发送图片。")
+	}
+	if _, err = inputImageDataURL(data); err != nil {
+		return err
+	}
+	mime := http.DetectContentType(data)
+	if mime == "image/gif" {
+		data, err = normalizeImage(data)
+		if err != nil {
+			return err
+		}
+		mime = "image/jpeg"
+	}
+	ext := map[string]string{"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}[mime]
+	part, err := writer.CreatePart(textproto.MIMEHeader{"Content-Disposition": {`form-data; name="` + field + `"; filename="` + filename + `.` + ext + `"`}, "Content-Type": {mime}})
+	if err != nil {
+		return err
+	}
+	if _, err = part.Write(data); err != nil {
+		return err
+	}
+	return nil
 }

@@ -553,6 +553,10 @@
               <span class="font-medium text-white">${{ tooltipData.cache_read_cost.toFixed(8) }}</span>
             </div>
           </div>
+          <div v-if="tooltipData?.group_price" class="flex items-center justify-between gap-6">
+            <span class="text-gray-400">{{ t('admin.userTags.snapshot') }}</span>
+            <span class="font-medium text-white">{{ tooltipData.group_price.tag_name ?? t('admin.userTags.' + tooltipData.group_price.source) }} · {{ formatMultiplier(tooltipData.group_price.rate) }}×</span>
+          </div>
           <!-- Rate and Summary -->
           <div class="flex items-center justify-between gap-6">
             <span class="text-gray-400">{{ t('usage.serviceTier') }}</span>

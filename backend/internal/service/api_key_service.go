@@ -1247,11 +1247,30 @@ func (s *APIKeyService) GetUserGroupRates(ctx context.Context, userID int64) (ma
 	if s.userGroupRateRepo == nil {
 		return nil, nil
 	}
-	rates, err := s.userGroupRateRepo.GetByUserID(ctx, userID)
+	rates, err := effectiveUserRates(ctx, s.userGroupRateRepo, userID)
 	if err != nil {
 		return nil, fmt.Errorf("get user group rates: %w", err)
 	}
 	return rates, nil
+}
+
+// GetAvailableGroupRates exposes only rates for groups the caller can currently bind.
+func (s *APIKeyService) GetAvailableGroupRates(ctx context.Context, userID int64) (map[int64]float64, error) {
+	rates, err := s.GetUserGroupRates(ctx, userID)
+	if err != nil || len(rates) == 0 {
+		return rates, err
+	}
+	available, err := s.GetAvailableGroups(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	visible := make(map[int64]float64)
+	for _, group := range available {
+		if rate, ok := rates[group.ID]; ok {
+			visible[group.ID] = rate
+		}
+	}
+	return visible, nil
 }
 
 // CheckAPIKeyQuotaAndExpiry checks if the API key is valid for use (not expired, quota not exhausted)

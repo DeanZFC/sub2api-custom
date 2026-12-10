@@ -140,6 +140,14 @@ func (h *UserHandler) List(c *gin.Context) {
 		GroupName:  strings.TrimSpace(c.Query("group_name")),
 		Attributes: parseAttributeFilters(c),
 	}
+	if raw, present := c.GetQuery("tag_id"); present {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			response.BadRequest(c, "Invalid tag ID")
+			return
+		}
+		filters.TagID = id
+	}
 	if raw := strings.TrimSpace(c.Query("api_key_group_id")); raw != "" {
 		if id, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil && id > 0 {
 			filters.APIKeyGroupID = id
@@ -153,6 +161,10 @@ func (h *UserHandler) List(c *gin.Context) {
 	}
 	principal := adminaccess.RestrictedFromContext(c.Request.Context())
 	if principal != nil {
+		if filters.TagID > 0 {
+			response.Forbidden(c, "Tag membership filtering requires user tag access")
+			return
+		}
 		includeSubscriptions := false
 		filters.IncludeSubscriptions = &includeSubscriptions
 	}

@@ -71,6 +71,7 @@ export async function list(
     status?: 'active' | 'disabled'
     role?: 'admin' | 'user'
     search?: string
+    tag_id?: number
     group_name?: string         // fuzzy filter by allowed group name
     api_key_group_id?: number   // filter users by the group their API keys are bound to
     attributes?: Record<number, string>  // attributeId -> value
@@ -89,6 +90,7 @@ export async function list(
     status: filters?.status,
     role: filters?.role,
     search: filters?.search,
+    tag_id: filters?.tag_id,
     group_name: filters?.group_name,
     api_key_group_id: filters?.api_key_group_id,
     include_subscriptions: filters?.include_subscriptions,

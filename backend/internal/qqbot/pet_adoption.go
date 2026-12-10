@@ -1,23 +1,23 @@
 package qqbot
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
+	_ "embed"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"image/png"
 	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
 )
 
+//go:embed pet_tuanzi.jpg
+var tuanziPortrait []byte
+
 type PetProfile struct {
 	Name        string `json:"name"`
 	Alias       string `json:"alias"`
-	Body        string `json:"body"`
 	Appearance  string `json:"appearance"`
 	Personality string `json:"personality"`
 	Food        string `json:"food"`
@@ -29,7 +29,6 @@ type PetAdminView struct {
 	PreviewID string     `json:"preview_id"`
 	Adopted   bool       `json:"adopted"`
 	Image     []byte     `json:"image"`
-	Overlay   []byte     `json:"overlay,omitempty"`
 	Cues      []string   `json:"cues,omitempty"`
 }
 
@@ -50,11 +49,8 @@ func (p PetProfile) validate(c Config) error {
 			return errors.New("群宠称呼与机器人指令重复")
 		}
 	}
-	if p.Body != "character" && p.Body != "animal" {
-		return errors.New("请选择卡通人物或直立小动物")
-	}
-	if strings.TrimSpace(p.Appearance) == "" || utf8.RuneCountInString(p.Appearance) > 400 || utf8.RuneCountInString(p.Personality) > 80 || utf8.RuneCountInString(p.Food) > 20 {
-		return errors.New("请填写 1～400 字的外观、最多 80 字的性格和最多 20 字的喜爱食物")
+	if utf8.RuneCountInString(p.Appearance) > 400 || utf8.RuneCountInString(p.Personality) > 80 || utf8.RuneCountInString(p.Food) > 20 {
+		return errors.New("外观最多 400 字、最多 80 字的性格和最多 20 字的喜爱食物")
 	}
 	return nil
 }
@@ -75,8 +71,8 @@ func (s *Service) AdminPet(ctx context.Context, app string, sandbox bool, group 
 		return nil, err
 	}
 	v := PetAdminView{}
-	var profile, base, raw []byte
-	err = s.db.QueryRowContext(ctx, `SELECT preview_id,adopted,profile,portrait,state FROM qq_bot_group_pets WHERE app_id=$1 AND sandbox=$2 AND group_id=$3`, app, sandbox, group).Scan(&v.PreviewID, &v.Adopted, &profile, &base, &raw)
+	var profile, base, look, raw []byte
+	err = s.db.QueryRowContext(ctx, `SELECT preview_id,adopted,profile,portrait,outfit_portrait,state FROM qq_bot_group_pets WHERE app_id=$1 AND sandbox=$2 AND group_id=$3`, app, sandbox, group).Scan(&v.PreviewID, &v.Adopted, &profile, &base, &look, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -95,18 +91,14 @@ func (s *Service) AdminPet(ctx context.Context, app string, sandbox bool, group 
 		for _, trick := range state.Tricks {
 			v.Cues = append(v.Cues, trick.Cue)
 		}
-		v.Image, err = petPortrait(base, state.Outfit, v.Profile.Fit)
-	} else {
-		layer, e := petLayers(map[string]string{"上衣": "红色卫衣", "裤子": "牛仔裤", "鞋子": "白球鞋"})
-		if e != nil {
-			return nil, e
-		}
-		var buf bytes.Buffer
-		err = png.Encode(&buf, layer)
-		v.Overlay = buf.Bytes()
+		v.Image, err = (petScene{profile: v.Profile, state: state, base: base, look: look}).portrait()
 	}
 	return &v, err
 }
+
+const claimPetLeaseSQL = `INSERT INTO qq_bot_pet_preview_leases(app_id,sandbox,group_id,token) VALUES($1,$2,$3,$4)
+	ON CONFLICT(app_id,sandbox,group_id) DO UPDATE SET token=EXCLUDED.token,started_at=NOW()
+	WHERE qq_bot_pet_preview_leases.started_at<NOW()-INTERVAL '5 minutes'`
 
 // Reserve a short lease and both image counters in one transaction. No SQL
 // transaction remains open while the upstream model generates the portrait.
@@ -126,13 +118,12 @@ func (s *Service) reservePetPreview(ctx context.Context, app string, sandbox boo
 	if err = p.validate(c); err != nil {
 		return c, err
 	}
+	custom := strings.TrimSpace(p.Appearance) != ""
 	base, key := imageConnection(c)
-	if !c.ImageEnabled || c.groupPolicy(group).DisableImages || base == "" || key == "" || c.ImageModel == "" {
+	if custom && (!c.ImageEnabled || c.groupPolicy(group).DisableImages || base == "" || key == "" || c.ImageModel == "") {
 		return c, errors.New("请先启用并保存本群可用的生图连接和模型")
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO qq_bot_pet_preview_leases(app_id,sandbox,group_id,token) VALUES($1,$2,$3,$4)
-	ON CONFLICT(app_id,sandbox,group_id) DO UPDATE SET token=EXCLUDED.token,started_at=NOW()
-	WHERE qq_bot_pet_preview_leases.started_at<NOW()-INTERVAL '5 minutes'`, app, sandbox, group, token)
+	result, err := tx.ExecContext(ctx, claimPetLeaseSQL, app, sandbox, group, token)
 	if err != nil {
 		return c, err
 	}
@@ -152,6 +143,9 @@ func (s *Service) reservePetPreview(ctx context.Context, app string, sandbox boo
 	if adopted || version != previous {
 		return c, errors.New("本群领养状态已变更，请刷新")
 	}
+	if !custom {
+		return c, tx.Commit()
+	}
 	if err = reserveCounter(ctx, tx, app, "all", "image", c.TotalDailyImageLimit); err != nil {
 		return c, err
 	}
@@ -167,21 +161,16 @@ func (s *Service) PreviewPet(ctx context.Context, app string, sandbox bool, grou
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_, _ = s.db.ExecContext(cleanup, `DELETE FROM qq_bot_pet_preview_leases WHERE app_id=$1 AND sandbox=$2 AND group_id=$3 AND token=$4`, app, sandbox, group, token)
-	}()
-	kind := "Q 版卡通人物"
-	if p.Body == "animal" {
-		kind = "直立的拟人小动物"
-	}
-	prompt := fmt.Sprintf("绘制单个%s的全身正面游戏换装底图。外观：%s。正方形纯浅色背景，角色居中站直，双手微张，穿贴身素色基础服，无帽无饰品，无文字、道具、边框。严格采用换装模板：头顶在画高 8%%，下巴 47%%，左右肩在画宽 40%% 和 60%%、高 49%%；腰高 66%%，双脚中心位于画宽 45%% 和 55%%、鞋底高 89%%。面部、躯干和脚尖朝向镜头，保持正面平视。", kind, p.Appearance)
-	c.ImageSize = "1024x1024"
-	c.ImageOutputFormat = ""
-	portrait, err := s.generateImage(ctx, c, prompt)
-	if err != nil {
-		return nil, err
+	defer s.releasePetLease(ctx, app, sandbox, group, token)
+	portrait := tuanziPortrait
+	if strings.TrimSpace(p.Appearance) != "" {
+		prompt := "按描述绘制单个角色，保留描述中的身体比例、服饰和画风。角色正面朝向镜头，采用自然姿态，全身完整居中。正方形浅色背景，无文字或边框。\n初始形象：" + p.Appearance
+		c.ImageSize = "1024x1024"
+		c.ImageOutputFormat = ""
+		portrait, err = s.generateImage(ctx, c, prompt)
+		if err != nil {
+			return nil, err
+		}
 	}
 	p.Fit = PetFit{Scale: 100}
 	portrait, err = petPortrait(portrait, nil, p.Fit)
@@ -209,9 +198,48 @@ func (s *Service) PreviewPet(ctx context.Context, app string, sandbox bool, grou
 	return s.AdminPet(ctx, app, sandbox, group)
 }
 
+func (s *Service) releasePetLease(ctx context.Context, app string, sandbox bool, group, token string) {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	_, _ = s.db.ExecContext(cleanup, `DELETE FROM qq_bot_pet_preview_leases WHERE app_id=$1 AND sandbox=$2 AND group_id=$3 AND token=$4`, app, sandbox, group, token)
+}
+
+// Replace only the selected group's artwork. Keep the adoption and learned interactions.
+func (s *Service) UseTuanziPortrait(ctx context.Context, app string, sandbox bool, group, version string) (*PetAdminView, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	c, err := s.lockConfig(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if err = petScope(c, app, sandbox, group); err != nil {
+		return nil, err
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE qq_bot_group_pets SET portrait=$5,preview_id=$6,outfit_label='',outfit_portrait=NULL,look_version=look_version+1,
+	    profile=jsonb_set(profile,'{appearance}','""'),state=jsonb_set(state,'{Outfit}','{}')
+	    WHERE app_id=$1 AND sandbox=$2 AND group_id=$3 AND adopted AND preview_id=$4`, app, sandbox, group, version, tuanziPortrait, randomID())
+	if err != nil {
+		return nil, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if n != 1 {
+		return nil, errors.New("群宠形象已变更，请刷新")
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return s.AdminPet(ctx, app, sandbox, group)
+}
+
 func (s *Service) AdoptPet(ctx context.Context, app string, sandbox bool, group, version string, profile PetProfile, fit PetFit) (*PetAdminView, error) {
 	if !fit.valid() || version == "" {
-		return nil, errors.New("请先生成并检查试穿预览")
+		return nil, errors.New("请先选择并检查形象预览")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -238,7 +266,7 @@ func (s *Service) AdoptPet(ctx context.Context, app string, sandbox bool, group,
 		return nil, err
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE qq_bot_group_pets SET adopted=true,state=$5,profile=$6::jsonb
-	WHERE app_id=$1 AND sandbox=$2 AND group_id=$3 AND preview_id=$4 AND NOT adopted AND profile->>'appearance'=$7 AND profile->>'body'=$8`, app, sandbox, group, version, string(state), string(profileJSON), profile.Appearance, profile.Body)
+	WHERE app_id=$1 AND sandbox=$2 AND group_id=$3 AND preview_id=$4 AND NOT adopted AND profile->>'appearance'=$7`, app, sandbox, group, version, string(state), string(profileJSON), profile.Appearance)
 	if err != nil {
 		return nil, err
 	}

@@ -1,8 +1,6 @@
 package qqbot
 
 import (
-	"bytes"
-	"image"
 	"testing"
 	"time"
 
@@ -55,20 +53,12 @@ func TestPetWardrobeAndCooperativeTraining(t *testing.T) {
 	require.False(t, apply("赞同 开工啦", "a"))
 	require.True(t, apply("赞同 开工啦", "b"))
 	require.True(t, s.Tricks[0].Approved)
-	require.True(t, apply("换上 红色卫衣 纪念领结 牛仔裤 白球鞋", "a"))
-	require.True(t, apply("换上 蓝跑鞋", "b"))
-	require.Equal(t, "红色卫衣", s.Outfit["上衣"])
-	layer, err := petLayers(s.Outfit)
+	require.True(t, apply("训练 在头顶 比心", "c"))
+	require.Equal(t, 1, s.Skills["在头顶 比心"].Count)
+	require.Equal(t, petCommand{"换装", "蓝色卫衣"}, parsePetCommand("换一件蓝色卫衣"))
+	// Legacy adopted pets retain their saved overlay until an AI look is applied.
+	layer, err := petLayers(map[string]string{"上衣": "红色卫衣"})
 	require.NoError(t, err)
-	_, _, _, head := layer.At(300, 100).RGBA()
-	require.Zero(t, head)
-	_, _, _, torso := layer.At(300, 340).RGBA()
-	require.NotZero(t, torso)
-	for _, slot := range petSlots {
-		img, err := wardrobePhoto(availableGarments(s, slot))
-		require.NoError(t, err)
-		cfg, _, err := image.DecodeConfig(bytes.NewReader(img))
-		require.NoError(t, err)
-		require.Positive(t, cfg.Width)
-	}
+	_, _, _, alpha := layer.At(300, 340).RGBA()
+	require.NotZero(t, alpha)
 }

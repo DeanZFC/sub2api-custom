@@ -7,6 +7,7 @@ import (
 )
 
 type User struct {
+	Tags           []UserTag
 	ID             int64
 	Email          string
 	Username       string

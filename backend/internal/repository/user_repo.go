@@ -562,6 +562,12 @@ func (r *userRepository) ListWithFilters(ctx context.Context, params pagination.
 		)
 	}
 
+	if filters.TagID > 0 {
+		q = q.Where(func(s *entsql.Selector) {
+			m := entsql.Table("user_tag_members")
+			s.Where(entsql.In(s.C(dbuser.FieldID), entsql.Select(m.C("user_id")).From(m).Where(entsql.EQ(m.C("tag_id"), filters.TagID))))
+		})
+	}
 	if filters.GroupName != "" {
 		q = q.Where(dbuser.HasAllowedGroupsWith(
 			dbgroup.NameContainsFold(filters.GroupName),
@@ -625,6 +631,14 @@ func (r *userRepository) ListWithFilters(ctx context.Context, params pagination.
 		userMap[u.ID] = &outUsers[len(outUsers)-1]
 	}
 
+	tagsByUser, err := r.TagsByUserIDs(ctx, userIDs)
+	if err != nil {
+		return nil, nil, err
+	}
+	for id, tags := range tagsByUser {
+		userMap[id].Tags = tags
+	}
+
 	shouldLoadSubscriptions := filters.IncludeSubscriptions == nil || *filters.IncludeSubscriptions
 	if shouldLoadSubscriptions {
 		// Batch load active subscriptions with groups to avoid N+1.
@@ -657,6 +671,28 @@ func (r *userRepository) ListWithFilters(ctx context.Context, params pagination.
 	}
 
 	return outUsers, paginationResultFromTotal(int64(total), params), nil
+}
+
+func (r *userRepository) TagsByUserIDs(ctx context.Context, ids []int64) (map[int64][]service.UserTag, error) {
+	rows, err := clientFromContext(ctx, r.client).QueryContext(ctx, `
+		SELECT m.user_id,t.id,t.name,t.color
+		FROM user_tag_members m JOIN user_tags t ON t.id=m.tag_id
+		WHERE m.user_id=ANY($1)
+		ORDER BY m.user_id,t.id`, pq.Array(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	tags := make(map[int64][]service.UserTag)
+	for rows.Next() {
+		var userID int64
+		var tag service.UserTag
+		if err := rows.Scan(&userID, &tag.ID, &tag.Name, &tag.Color); err != nil {
+			return nil, err
+		}
+		tags[userID] = append(tags[userID], tag)
+	}
+	return tags, rows.Err()
 }
 
 func userListOrder(params pagination.PaginationParams) []func(*entsql.Selector) {

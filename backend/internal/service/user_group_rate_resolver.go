@@ -46,6 +46,24 @@ func (r *userGroupRateResolver) Resolve(ctx context.Context, userID, groupID int
 		return groupDefaultMultiplier
 	}
 
+	if key, ok := APIKeyForUsageContext(ctx); ok && key.UserID == userID {
+		if p, found := key.groupPrices[groupID]; found {
+			return p.Rate
+		}
+	}
+	// Internal billing callers without an authenticated request snapshot still
+	// need a price reflecting the latest committed tag and personal rules.
+	if reader, ok := r.repo.(effectiveGroupPriceReader); ok {
+		prices, err := reader.EffectiveGroupPrices(ctx, userID, groupID)
+		if err != nil {
+			userGroupRateCacheFallbackTotal.Add(1)
+			logger.LegacyPrintf(r.logComponent, "load group price failed: user=%d group=%d err=%v", userID, groupID, err)
+		}
+		if price, found := prices[groupID]; found {
+			return price.Rate
+		}
+		return groupDefaultMultiplier
+	}
 	key := fmt.Sprintf("%d:%d", userID, groupID)
 	if r.cache != nil {
 		if cached, ok := r.cache.Get(key); ok {

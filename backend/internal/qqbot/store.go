@@ -151,6 +151,9 @@ func (s *Service) Enqueue(ctx context.Context, c Config, p Payload) (err error) 
 	if isGroupMessageEvent(p.Type) && !e.Author.Bot && c.Enabled && c.allows(e.GroupID) {
 		cmd, _ := command(e.Content, c.CustomCommands...)
 		petCommand = cmd == "群宠"
+		if petCommand && c.groupPolicy(e.GroupID).DisablePet {
+			return nil
+		}
 		if cmd == "" {
 			arg, called, lookupErr := s.petInvocation(ctx, c, e)
 			if lookupErr != nil {
@@ -395,6 +398,9 @@ func (s *Service) reserveUsage(ctx context.Context, c Config, j Job, kind string
 		return err
 	}
 	if !current.Enabled || current.AppID != c.AppID || !current.allows(j.GroupID) {
+		return errFeatureUnavailable
+	}
+	if j.PetReply && !current.petAvailable(c, j.GroupID) {
 		return errFeatureUnavailable
 	}
 	c = current

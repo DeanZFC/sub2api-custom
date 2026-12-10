@@ -3,6 +3,7 @@ package handler
 import (
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/qqbot"
@@ -38,6 +39,8 @@ func (h *QQBotHandler) GroupPet(c *gin.Context) {
 		}
 		if c.Request.Method == http.MethodPost {
 			out, err = h.bot.PreviewPet(ctx, app, sandbox, group, req.PreviewID, req.Profile)
+		} else if strings.HasSuffix(c.FullPath(), "/pet/tuanzi") {
+			out, err = h.bot.UseTuanziPortrait(ctx, app, sandbox, group, req.PreviewID)
 		} else {
 			out, err = h.bot.AdoptPet(ctx, app, sandbox, group, req.PreviewID, req.Profile, req.Fit)
 		}

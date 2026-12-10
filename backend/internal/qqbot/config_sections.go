@@ -128,6 +128,7 @@ type GroupPolicy struct {
 	DisableAutonomous    bool   `json:"disable_autonomous"`
 	DisableModeration    bool   `json:"disable_moderation"`
 	DisableChat          bool   `json:"disable_chat"`
+	DisablePet           bool   `json:"disable_pet,omitempty"`
 	DisableImages        bool   `json:"disable_images"`
 	DisableActivities    bool   `json:"disable_activities"`
 	DisableNotifications bool   `json:"disable_notifications"`

@@ -54,7 +54,7 @@ export function defaultHealthNotificationConfig(): QQHealthNotificationConfig {
     ttft_seconds: 10, failure_minutes: 3, recovery_minutes: 2, cooldown_minutes: 30 }
 }
 export interface QQGroupPolicy {
-  disable_autonomous?: boolean; disable_moderation?: boolean; group_id: string; label: string; disable_chat: boolean; disable_images: boolean
+  disable_pet?: boolean; disable_autonomous?: boolean; disable_moderation?: boolean; group_id: string; label: string; disable_chat: boolean; disable_images: boolean
   disable_activities: boolean; disable_notifications: boolean; chat_daily_limit: number | null; image_daily_limit: number | null
 }
 export interface QQBotConfig {
@@ -321,12 +321,13 @@ export interface QQSetupProbe { kind: string; status: 'ready' | 'blocked'; messa
 export interface QQActivityBundle { version: string; checkin: QQCheckinConfig; lottery: QQLotteryConfig; invite: QQInviteConfig; ranking: QQRankingConfig; budget: number | null }
 export interface QQSetupRequest { config: QQBotConfig; versions: Record<string, string>; sections: string[]; site_quota: number; regenerate_site_key?: boolean; image_site_quota?: number; regenerate_image_site_key?: boolean }
 export interface QQPetFit { x: number; y: number; scale: number }
-export interface QQPetProfile { name: string; alias: string; body: 'character' | 'animal'; appearance: string; personality: string; food: string }
-export interface QQGroupPet { preview_id: string; adopted: boolean; profile: QQPetProfile & { fit: QQPetFit }; image: string; overlay?: string; cues?: string[] }
+export interface QQPetProfile { name: string; alias: string; appearance: string; personality: string; food: string }
+export interface QQGroupPet { preview_id: string; adopted: boolean; profile: QQPetProfile & { fit: QQPetFit }; image: string; cues?: string[] }
 function petPath(group: string) { return `/admin/qqbot/groups/${encodeURIComponent(group)}/pet` }
 export const qqbotAPI = {
   forgetPetCue: async (app: string, sandbox: boolean, group: string, cue: string) => (await apiClient.delete<{pet: QQGroupPet}>(petPath(group) + `/cues/${encodeURIComponent(cue)}`, {params: {app_id: app, sandbox}})).data.pet,
   groupPet: async (app: string, sandbox: boolean, group: string) => (await apiClient.get<{pet: QQGroupPet | null}>(petPath(group), {params: {app_id: app, sandbox}})).data.pet,
+  usePetPreset: async (app: string, sandbox: boolean, group: string, preview: string) => (await apiClient.put<{pet: QQGroupPet}>(petPath(group) + '/tuanzi', {preview_id: preview}, {params: {app_id: app, sandbox}})).data.pet,
   previewPet: async (app: string, sandbox: boolean, group: string, profile: QQPetProfile, previous: string) => (await apiClient.post<{pet: QQGroupPet}>(petPath(group) + '/preview', {profile, preview_id: previous}, {params: {app_id: app, sandbox}, timeout: 230000})).data.pet,
   adoptPet: async (app: string, sandbox: boolean, group: string, preview: string, profile: QQPetProfile, fit: QQPetFit) => (await apiClient.put<{pet: QQGroupPet}>(petPath(group), {preview_id: preview, profile, fit}, {params: {app_id: app, sandbox}})).data.pet,
   reports: async (params: QQRewardReportFilter) => (await apiClient.get<QQRewardReport>('/admin/qqbot/reports', { params })).data,

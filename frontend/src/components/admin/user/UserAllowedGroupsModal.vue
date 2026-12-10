@@ -20,9 +20,13 @@
         </svg>
       </div>
 
+      <div v-else-if="loadError" role="alert" class="space-y-2">
+        <p>{{ loadError }}</p>
+        <button type="button" class="btn btn-secondary" @click="load">{{ t('admin.userTags.retry') }}</button>
+      </div>
       <div v-else class="space-y-6">
         <!-- 专属分组区域 -->
-        <div v-if="exclusiveGroups.length > 0">
+        <div v-if="exclusiveGroupConfigs.length > 0">
           <div class="mb-3 flex items-center gap-2">
             <div class="h-1.5 w-1.5 rounded-full bg-purple-500"></div>
             <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300">{{ t('admin.users.exclusiveGroups') }}</h4>
@@ -73,6 +77,9 @@
                       {{ t('admin.users.defaultRate') }}: <span class="font-medium text-gray-700 dark:text-gray-300">{{ config.defaultRate }}x</span>
                     </span>
                   </div>
+                  <p v-if="config.isSelected" class="mt-1 text-xs text-gray-600 dark:text-gray-300">
+                    {{ effectiveRateLabel(config) }}
+                  </p>
                 </div>
 
                 <!-- 专属倍率输入 -->
@@ -84,7 +91,7 @@
                     min="0.001"
                     :value="config.customRate ?? ''"
                     @input="updateCustomRate(config.groupId, ($event.target as HTMLInputElement).value)"
-                    :placeholder="String(config.defaultRate)"
+                    :placeholder="String(config.tagRate ?? config.defaultRate)"
                     class="hide-spinner w-24 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium transition-colors focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/20 dark:border-dark-500 dark:bg-dark-700 dark:focus:border-primary-500"
                   />
                 </div>
@@ -94,7 +101,7 @@
         </div>
 
         <!-- 公开分组区域 -->
-        <div v-if="publicGroups.length > 0">
+        <div v-if="publicGroupConfigs.length > 0">
           <div class="mb-3 flex flex-wrap items-center gap-2">
             <div class="h-1.5 w-1.5 rounded-full bg-green-500"></div>
             <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300">
@@ -153,6 +160,9 @@
                       {{ t('admin.users.defaultRate') }}: <span class="font-medium text-gray-700 dark:text-gray-300">{{ config.defaultRate }}x</span>
                     </span>
                   </div>
+                  <p v-if="config.isSelected" class="mt-1 text-xs text-gray-600 dark:text-gray-300">
+                    {{ effectiveRateLabel(config) }}
+                  </p>
                 </div>
 
                 <!-- 专属倍率输入 -->
@@ -164,7 +174,7 @@
                     min="0.001"
                     :value="config.customRate ?? ''"
                     @input="updateCustomRate(config.groupId, ($event.target as HTMLInputElement).value)"
-                    :placeholder="String(config.defaultRate)"
+                    :placeholder="String(config.tagRate ?? config.defaultRate)"
                     class="hide-spinner w-24 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium transition-colors focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/20 dark:border-dark-500 dark:bg-dark-700 dark:focus:border-primary-500"
                   />
                 </div>
@@ -173,8 +183,17 @@
           </div>
         </div>
 
+        <section v-if="subscriptionGroupConfigs.length" class="space-y-3">
+          <h4 class="text-sm font-semibold">{{ t('admin.userTags.activeSubscriptions') }}</h4>
+          <div v-for="config in subscriptionGroupConfigs" :key="config.groupId"
+            class="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-4 dark:border-dark-600">
+            <span class="font-medium">{{ config.groupName }}</span>
+            <span class="text-sm">{{ effectiveRateLabel(config) }}</span>
+          </div>
+        </section>
+
         <!-- 无分组提示 -->
-        <div v-if="groups.length === 0" class="flex flex-col items-center justify-center py-12 text-center">
+        <div v-if="groupConfigs.length === 0" class="flex flex-col items-center justify-center py-12 text-center">
           <div class="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-gray-100 dark:bg-dark-700">
             <svg class="h-8 w-8 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
@@ -203,9 +222,11 @@
 <script setup lang="ts">
 import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { listTags, lowestTagRate } from '@/api/admin/userTags'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
-import type { AdminUser, Group, GroupPlatform } from '@/types'
+import { extractApiErrorMessage } from '@/utils/apiError'
+import type { AdminUser, GroupPlatform } from '@/types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 
@@ -214,6 +235,9 @@ interface GroupRateConfig {
   groupName: string
   platform: GroupPlatform
   isExclusive: boolean
+  isSubscription: boolean
+  tagRate?: number
+  tagName?: string
   defaultRate: number
   customRate: number | null
   isSelected: boolean
@@ -224,65 +248,75 @@ const emit = defineEmits(['close', 'success'])
 const { t } = useI18n()
 const appStore = useAppStore()
 
-const groups = ref<Group[]>([])
+const originalAllowedGroups = ref<number[]>([])
 const groupConfigs = ref<GroupRateConfig[]>([])
 const originalGroupRates = ref<Record<number, number>>({}) // 记录原始专属倍率，用于检测删除
 const loading = ref(false)
 const loaded = ref(false)
+const loadError = ref('')
+let loadVersion = 0
 const submitting = ref(false)
 const restrictPublicGroups = ref(false)
 
-// 分离专属分组和公开分组
-const exclusiveGroups = computed(() => groups.value.filter((g) => g.is_exclusive))
-const publicGroups = computed(() => groups.value.filter((g) => !g.is_exclusive))
+const exclusiveGroupConfigs = computed(() => groupConfigs.value.filter(c => !c.isSubscription && c.isExclusive))
+const publicGroupConfigs = computed(() => groupConfigs.value.filter(c => !c.isSubscription && !c.isExclusive))
+const subscriptionGroupConfigs = computed(() => groupConfigs.value.filter(c => c.isSubscription))
 
-const exclusiveGroupConfigs = computed(() => groupConfigs.value.filter((c) => c.isExclusive))
-const publicGroupConfigs = computed(() => groupConfigs.value.filter((c) => !c.isExclusive))
+function effectiveRateLabel(config: GroupRateConfig) {
+  const source = config.customRate != null
+    ? t('admin.userTags.personal')
+    : config.tagName ?? t('admin.userTags.group')
+  return t('admin.userTags.effective', { rate: config.customRate ?? config.tagRate ?? config.defaultRate, source })
+}
 
-watch(
-  () => props.show,
-  (v) => {
-    if (v && props.user) {
-      load()
-    }
-  }
-)
-
-const load = async () => {
+async function load() {
+  const version = ++loadVersion
   loaded.value = false
+  const userId = props.user?.id
+  if (!props.show || !userId) return
+  loadError.value = ''
   loading.value = true
   try {
-    const res = await adminAPI.groups.list(1, 1000)
-    // 只显示标准类型且活跃的分组
-    groups.value = res.items.filter((g) => g.subscription_type === 'standard' && g.status === 'active')
-
-    // 初始化配置
-    const userAllowedGroups = props.user?.allowed_groups || []
-    const userGroupRates = props.user?.group_rates || {}
-    restrictPublicGroups.value = props.user?.restrict_public_groups ?? false
-
-    // 保存原始专属倍率，用于检测删除操作
-    originalGroupRates.value = { ...userGroupRates }
-
-    groupConfigs.value = groups.value.map((g) => ({
-      groupId: g.id,
-      groupName: g.name,
-      platform: g.platform,
-      isExclusive: g.is_exclusive,
-      defaultRate: g.rate_multiplier,
-      customRate: userGroupRates[g.id] ?? null,
-      // 专属分组：检查是否在 allowed_groups 中
-      // 公开分组：未开启限制时恒可用；开启后同样以 allowed_groups 为准
-      isSelected:
-        g.is_exclusive || restrictPublicGroups.value ? userAllowedGroups.includes(g.id) : true,
-    }))
+    const [groups, user, tags, subscriptions] = await Promise.all([
+      adminAPI.groups.getAll(),
+      adminAPI.users.getById(userId),
+      listTags(),
+      adminAPI.subscriptions.listByUser(userId)
+    ])
+    if (version !== loadVersion) return
+    const activeSubscriptions = new Set(subscriptions
+      .filter(sub => sub.status === 'active' && sub.expires_at && Date.parse(sub.expires_at) > Date.now())
+      .map(sub => sub.group_id))
+    originalAllowedGroups.value = user.allowed_groups ?? []
+    originalGroupRates.value = user.group_rates ?? {}
+    restrictPublicGroups.value = user.restrict_public_groups ?? false
+    groupConfigs.value = groups
+      .filter(g => g.status === 'active' && (g.subscription_type === 'standard' || activeSubscriptions.has(g.id)))
+      .map(g => {
+        const tag = lowestTagRate(tags, user.tags ?? [], g.id)
+        const isSubscription = g.subscription_type === 'subscription'
+        return {
+          groupId: g.id,
+          groupName: g.name,
+          platform: g.platform,
+          isExclusive: g.is_exclusive,
+          isSubscription,
+          defaultRate: g.rate_multiplier,
+          customRate: originalGroupRates.value[g.id] ?? null,
+          tagRate: tag?.rates[g.id],
+          tagName: tag?.name,
+          isSelected: isSubscription || (!g.is_exclusive && !restrictPublicGroups.value) || originalAllowedGroups.value.includes(g.id)
+        }
+      })
     loaded.value = true
   } catch (error) {
-    console.error('Failed to load groups:', error)
+    if (version === loadVersion) loadError.value = extractApiErrorMessage(error, t('admin.userTags.failed'))
   } finally {
-    loading.value = false
+    if (version === loadVersion) loading.value = false
   }
 }
+
+watch([() => props.show, () => props.user?.id], load, { immediate: true })
 
 const toggleExclusiveGroup = (groupId: number) => {
   const config = groupConfigs.value.find((c) => c.groupId === groupId)
@@ -327,7 +361,10 @@ const handleSave = async () => {
   try {
     // 构建 allowed_groups：专属分组中被勾选的，以及开启限制后被勾选的公开分组。
     // 未开启限制时不写入公开分组，保持该表"额外授予"的原有语义。
-    const allowedGroups = groupConfigs.value
+    const editable = groupConfigs.value.filter(c => !c.isSubscription)
+    const editableIds = new Set(editable.map(c => c.groupId))
+    const hiddenGrants = originalAllowedGroups.value.filter(id => !editableIds.has(id))
+    const allowedGroups = editable
       .filter((c) => c.isSelected && (c.isExclusive || restrictPublicGroups.value))
       .map((c) => c.groupId)
 
@@ -335,7 +372,7 @@ const handleSave = async () => {
     // - 有新专属倍率: 设置为该值
     // - 原本有专属倍率但现在被清空: 设置为 null（表示删除）
     const groupRates: Record<number, number | null> = {}
-    for (const c of groupConfigs.value) {
+    for (const c of editable) {
       const hadOriginalRate = originalGroupRates.value[c.groupId] !== undefined
 
       if (c.customRate !== null) {
@@ -348,7 +385,7 @@ const handleSave = async () => {
     }
 
     await adminAPI.users.update(props.user.id, {
-      allowed_groups: allowedGroups,
+      allowed_groups: [...hiddenGrants, ...allowedGroups],
       restrict_public_groups: restrictPublicGroups.value,
       group_rates: Object.keys(groupRates).length > 0 ? groupRates : undefined,
     })

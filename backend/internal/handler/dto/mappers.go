@@ -73,6 +73,7 @@ func UserFromServiceAdmin(u *service.User) *AdminUser {
 		Notes:                u.Notes,
 		LastUsedAt:           u.LastUsedAt,
 		GroupRates:           u.GroupRates,
+		Tags:                 u.Tags,
 		RestrictPublicGroups: u.RestrictPublicGroups,
 	}
 }
@@ -833,6 +834,7 @@ func UsageLogFromServiceAdmin(l *service.UsageLog) *AdminUsageLog {
 		UpstreamRequestID:       l.UpstreamRequestID,
 		BillingTier:             l.BillingTier,
 		AccountRateMultiplier:   l.AccountRateMultiplier,
+		GroupPrice:              l.GroupPrice,
 		AccountStatsCost:        l.AccountStatsCost,
 		IPAddress:               l.IPAddress,
 		Account:                 AccountSummaryFromService(l.Account),

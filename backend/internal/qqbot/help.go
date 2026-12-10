@@ -77,7 +77,7 @@ func (s *Service) loadHelpConfig(ctx context.Context, c Config, group string) (h
 			return h, fmt.Errorf("读取帮助推荐配置失败: %w", err)
 		}
 	}
-	if s.db != nil && c.Enabled && c.allows(group) {
+	if s.db != nil && c.Enabled && c.allows(group) && !c.groupPolicy(group).DisablePet {
 		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM qq_bot_group_pets WHERE app_id=$1 AND sandbox=$2 AND group_id=$3 AND adopted)`, c.AppID, c.Sandbox, group).Scan(&h.petAdopted); err != nil {
 			return h, err
 		}
@@ -132,7 +132,7 @@ func commandRegistry() []helpItem {
 		{action: "growth", label: "成长任务", description: "查看任务进度与奖励图", command: "成长任务", usage: "成长任务 [页码]", examples: []string{"成长任务", "成长任务 2"}, section: "活动"},
 		{action: "rankings", label: "今日排行榜", description: "查看今日 Token 与消费双榜", command: "今日排行榜", aliases: []string{"今日排行版"}, section: "活动"},
 		// 工具
-		{action: "group_pet", label: "群宠", description: "查看本群宠物、喂食、训练和换装", command: "群宠", usage: "群宠 [操作]", examples: []string{"群宠", "群宠 喂食", "群宠 衣柜"}, section: "工具"},
+		{action: "group_pet", label: "群宠", description: "查看本群宠物、喂食、训练和换装", command: "群宠", usage: "群宠 [操作]", examples: []string{"群宠", "群宠 喂食", "群宠 换装 蓝色外套"}, section: "工具"},
 		{action: "image", label: "生成图片", description: "生成图片，支持 GIF", command: "生图", usage: "生图 图片描述", input: true, examples: []string{"生图 一只穿宇航服的小猫", "生图 --gif 奔跑的小猫"}, section: "工具"},
 		// 帮助
 		{action: "tutorial", label: "使用教程", description: "绑定、接入、充值分步说明", command: "教程", usage: "教程 [主题]", input: true, examples: []string{"教程", "教程 接入"}, section: "帮助"},

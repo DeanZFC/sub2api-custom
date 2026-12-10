@@ -98,3 +98,20 @@ func TestGetUserGroupVisibilityEmptyAndErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestGetAvailableGroupRatesHidesUnauthorizedTagPrices(t *testing.T) {
+	repo := &userGroupRateRepoStubForListUsers{singleData: map[int64]map[int64]float64{1: {7: 0.8, 8: 0.9, 9: 1.1, 10: 1.2, 11: 0.7, 12: 0.6}}}
+	svc := &APIKeyService{
+		userGroupRateRepo: repo,
+		userRepo:          &visibilityUserRepo{user: &User{ID: 1, AllowedGroups: []int64{7}}},
+		userSubRepo:       &visibilitySubRepo{subscriptions: []UserSubscription{{UserID: 1, GroupID: 9, Status: SubscriptionStatusActive, ExpiresAt: time.Now().Add(time.Hour)}}},
+		groupRepo:         &visibilityGroupRepo{groups: []Group{{ID: 7, IsExclusive: true}, {ID: 8}, {ID: 9, SubscriptionType: SubscriptionTypeSubscription}, {ID: 10, SubscriptionType: SubscriptionTypeSubscription}, {ID: 11, IsExclusive: true}}},
+	}
+	rates, err := svc.GetAvailableGroupRates(context.Background(), 1)
+	require.NoError(t, err)
+	require.Equal(t, map[int64]float64{7: 0.8, 8: 0.9, 9: 1.1}, rates)
+	svc.userRepo.(*visibilityUserRepo).user.RestrictPublicGroups = true
+	rates, err = svc.GetAvailableGroupRates(context.Background(), 1)
+	require.NoError(t, err)
+	require.Equal(t, map[int64]float64{7: 0.8, 9: 1.1}, rates)
+}

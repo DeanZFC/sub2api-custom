@@ -41,6 +41,7 @@ type User struct {
 // AdminUser 是管理员接口使用的 user DTO（包含敏感/内部字段）。
 // 注意：普通用户接口不得返回 notes 等管理员备注信息。
 type AdminUser struct {
+	Tags []service.UserTag `json:"tags,omitempty"`
 	User
 
 	Notes      string     `json:"notes"`
@@ -710,6 +711,7 @@ type UsageLog struct {
 
 // AdminUsageLog 是管理员接口使用的 usage log DTO（包含管理员字段）。
 type AdminUsageLog struct {
+	GroupPrice *service.GroupPrice `json:"group_price,omitempty"`
 	UsageLog
 
 	QualityUsage *service.ScheduledTestTokenUsage `json:"quality_usage,omitempty"`

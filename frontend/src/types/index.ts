@@ -103,6 +103,7 @@ export interface User {
 }
 
 export interface AdminUser extends User {
+  tags?: Array<{ id: number; name: string; color: string }>
   // 管理员备注（普通用户接口不返回）
   notes: string
   last_used_at?: string | null
@@ -1972,6 +1973,7 @@ export interface UsageLogAccountSummary {
 }
 
 export interface AdminUsageLog extends UsageLog {
+  group_price?: { rate: number; source: 'tag' | 'personal' | 'group' | 'image' | 'video'; tag_id?: number; tag_name?: string }
   quality_usage?: {
     input_tokens: number | null
     output_tokens: number | null

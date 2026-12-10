@@ -39,6 +39,9 @@ func withChatCapabilities(messages []Message, c Config, j Job) []Message {
 	commands := make([]chatCommandCapability, 0, len(items)+1)
 	commands = append(commands, chatCommandCapability{Command: "帮助", Description: "查看完整真实功能清单", Status: chatCommandStatus(c, j, "help")})
 	for _, item := range items {
+		if item.action == "group_pet" && c.groupPolicy(j.GroupID).DisablePet {
+			continue
+		}
 		usage := item.command
 		if item.usage != "" {
 			usage = item.usage

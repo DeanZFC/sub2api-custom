@@ -22,6 +22,10 @@
               />
             </div>
 
+            <div v-if="visibleFilters.has('tag')" class="w-full sm:w-44">
+              <Select v-model="filters.tag" :options="tagOptions" searchable @change="pagination.page = 1; applyFilter()" />
+            </div>
+
             <!-- Role Filter (visible when enabled) -->
             <div v-if="visibleFilters.has('role')" class="w-full sm:w-32">
               <Select
@@ -231,6 +235,9 @@
                   </button>
                 </div>
               </div>
+              <button type="button" class="btn btn-secondary" @click="tagUserIds = [...selectedIds]">
+                {{ selectedCount ? t('admin.userTags.selectedTitle', { count: selectedCount }) : t('admin.userTags.title') }}
+              </button>
               <!-- Attributes Config Button -->
               <button
                 @click="showAttributesModal = true"
@@ -303,8 +310,15 @@
             </div>
           </template>
 
-          <template #cell-username="{ value }">
+          <template #cell-username="{ value, row }">
             <span class="text-sm text-gray-700 dark:text-gray-300">{{ value || '-' }}</span>
+            <div v-if="row.tags?.length" class="mt-1 flex flex-wrap gap-1">
+              <button v-for="tag in row.tags" :key="tag.id" type="button"
+                class="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-xs dark:border-dark-600"
+                @click="viewTagMembers(tag.id)">
+                <span class="h-2 w-2 rounded-full" :style="{ backgroundColor: tag.color }"></span>{{ tag.name }}
+              </button>
+            </div>
           </template>
 
           <template #cell-notes="{ value }">
@@ -783,6 +797,8 @@
       @success="loadUsers"
     />
     <UserApiKeysModal :show="showApiKeysModal" :user="viewingUser" @close="closeApiKeysModal" />
+    <UserTagsDialog v-if="tagUserIds" :user-ids="tagUserIds" :initial-tag-id="filters.tag"
+      @close="tagUserIds = null" @members="viewTagMembers" @refresh-users="loadUsers" @updated="onTagsUpdated" />
     <UserAllowedGroupsModal :show="showAllowedGroupsModal" :user="allowedGroupsUser" @close="closeAllowedGroupsModal" @success="loadUsers" />
     <UserBalanceModal :show="showBalanceModal" :user="balanceUser" :operation="balanceOperation" @close="closeBalanceModal" @success="loadUsers" />
     <UserBalanceHistoryModal :show="showBalanceHistoryModal" :user="balanceHistoryUser" @close="closeBalanceHistoryModal" @deposit="handleDepositFromHistory" @withdraw="handleWithdrawFromHistory" />
@@ -826,6 +842,9 @@ import UserEditModal from '@/components/admin/user/UserEditModal.vue'
 import BulkEditUserModal from '@/components/admin/user/BulkEditUserModal.vue'
 import UserPlatformQuotaModal from '@/components/admin/user/UserPlatformQuotaModal.vue'
 import UserApiKeysModal from '@/components/admin/user/UserApiKeysModal.vue'
+import UserTagsDialog from '@/components/admin/user/UserTagsDialog.vue'
+import { listTags, type UserTagConfig } from '@/api/admin/userTags'
+import { extractApiErrorMessage } from '@/utils/apiError'
 import UserAllowedGroupsModal from '@/components/admin/user/UserAllowedGroupsModal.vue'
 import UserBalanceModal from '@/components/admin/user/UserBalanceModal.vue'
 import UserBalanceHistoryModal from '@/components/admin/user/UserBalanceHistoryModal.vue'
@@ -1120,6 +1139,7 @@ const apiKeyGroupFilterOptions = computed(() =>
 
 // Filter values (role, status, and custom attributes)
 const filters = reactive({
+  tag: null as number | null,
   role: '',
   status: '',
   group: '',  // group name for fuzzy match, '' = all
@@ -1150,6 +1170,7 @@ const filterableAttributes = computed(() =>
 
 // Built-in filter definitions
 const builtInFilters = computed(() => [
+  { key: 'tag', name: t('admin.userTags.tag'), type: 'select' as const },
   { key: 'role', name: t('admin.users.columns.role'), type: 'select' as const },
   { key: 'status', name: t('admin.users.columns.status'), type: 'select' as const },
   { key: 'group', name: t('admin.users.authorizedGroupFilter'), type: 'select' as const },
@@ -1169,6 +1190,7 @@ const loadSavedFilters = () => {
     const savedValues = localStorage.getItem(FILTER_VALUES_KEY)
     if (savedValues) {
       const parsed = JSON.parse(savedValues)
+      if (typeof parsed.tag === 'number') filters.tag = parsed.tag
       if (parsed.role) filters.role = parsed.role
       if (parsed.status) filters.status = parsed.status
       if (parsed.group) filters.group = parsed.group
@@ -1189,6 +1211,7 @@ const saveFiltersToStorage = () => {
     localStorage.setItem(VISIBLE_FILTERS_KEY, JSON.stringify([...visibleFilters]))
     // Save filter values
     const values = {
+      tag: filters.tag,
       role: filters.role,
       status: filters.status,
       group: filters.group,
@@ -1310,6 +1333,43 @@ const showDeleteDialog = ref(false)
 const bulkDeleteIds = ref<number[]>([])
 const bulkDeleting = ref(false)
 const showApiKeysModal = ref(false)
+const tags = ref<UserTagConfig[]>([])
+const tagUserIds = ref<number[] | null>(null)
+const tagOptions = computed(() => [
+  { value: null, label: t('admin.userTags.all') },
+  ...tags.value.map(tag => ({ value: tag.id, label: tag.name }))
+])
+async function loadTags() {
+  try {
+    const items = await listTags()
+    tags.value = items
+    if (filters.tag !== null && !items.some(tag => tag.id === filters.tag)) {
+      filters.tag = null
+      pagination.page = 1
+      applyFilter()
+    }
+  } catch (err) {
+    appStore.showError(extractApiErrorMessage(err, t('admin.userTags.failed')))
+  }
+}
+function onTagsUpdated(items: UserTagConfig[]) {
+  tags.value = items
+  if (filters.tag !== null && !items.some(tag => tag.id === filters.tag)) {
+    filters.tag = null
+    pagination.page = 1
+    saveFiltersToStorage()
+  }
+  void loadUsers()
+}
+function viewTagMembers(id: number) {
+  tagUserIds.value = null
+  void loadTags()
+  clearSelection()
+  visibleFilters.add('tag')
+  filters.tag = id
+  pagination.page = 1
+  applyFilter()
+}
 const showAttributesModal = ref(false)
 const showPlatformQuotaModal = ref(false)
 const editingUser = ref<AdminUser | null>(null)
@@ -1568,6 +1628,7 @@ const loadUsers = async () => {
         role: filters.role as any,
         status: filters.status as any,
         search: searchQuery.value || undefined,
+        tag_id: filters.tag ?? undefined,
         group_name: filters.group || undefined,
         api_key_group_id: filters.apiKeyGroup ?? undefined,
         attributes: Object.keys(attrFilters).length > 0 ? attrFilters : undefined,
@@ -1657,12 +1718,14 @@ const getAttributeDefinitionName = (attrId: number): string => {
 const toggleBuiltInFilter = (key: string) => {
   if (visibleFilters.has(key)) {
     visibleFilters.delete(key)
+    if (key === 'tag') filters.tag = null
     if (key === 'role') filters.role = ''
     if (key === 'status') filters.status = ''
     if (key === 'group') filters.group = ''
     if (key === 'apiKeyGroup') filters.apiKeyGroup = null
   } else {
     visibleFilters.add(key)
+    if (key === 'tag') void loadTags()
     if (key === 'group') loadAllGroups()
     if (key === 'apiKeyGroup') loadAllGroupsForApiKeyFilter()
   }
@@ -1855,6 +1918,7 @@ const handleScroll = () => {
 onMounted(async () => {
   await loadAttributeDefinitions()
   loadSavedFilters()
+  if (visibleFilters.has('tag')) void loadTags()
   loadSavedColumns()
   loadUsers()
   if (hasVisibleGroupsColumn.value || visibleFilters.has('group')) {

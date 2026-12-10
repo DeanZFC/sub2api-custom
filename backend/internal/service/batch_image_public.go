@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -98,6 +99,7 @@ type BatchImagePublicService struct {
 }
 
 type BatchImagePricingSnapshot struct {
+	GroupPrice              *GroupPrice
 	BaseUnitPrice           float64
 	GroupRateMultiplier     float64
 	AccountRateMultiplier   float64
@@ -281,6 +283,7 @@ func (s *BatchImagePublicService) Submit(ctx context.Context, owner BatchImageOw
 		EstimatedCost:           pricingSnapshot.EstimatedCost,
 		HoldAmount:              &holdAmount,
 		BaseUnitPrice:           pricingSnapshot.BaseUnitPrice,
+		GroupPrice:              pricingSnapshot.GroupPrice,
 		GroupRateMultiplier:     pricingSnapshot.GroupRateMultiplier,
 		AccountRateMultiplier:   pricingSnapshot.AccountRateMultiplier,
 		BatchDiscountMultiplier: pricingSnapshot.BatchDiscountMultiplier,
@@ -1113,6 +1116,7 @@ func (s *BatchImagePublicService) ensureGroupAllowsBatchImage(ctx context.Contex
 }
 
 func (s *BatchImagePublicService) resolvePricingSnapshot(ctx context.Context, owner BatchImageOwner, req BatchImageSubmitRequest, provider string, account *Account) (*BatchImagePricingSnapshot, error) {
+	var groupPrice *GroupPrice
 	unit := -1.0
 	groupMultiplier := 1.0
 	discountMultiplier := defaultBatchImageDiscountMultiplier
@@ -1128,27 +1132,12 @@ func (s *BatchImagePublicService) resolvePricingSnapshot(ctx context.Context, ow
 		if !group.AllowBatchImageGeneration {
 			return nil, ErrBatchImageGroupDisabled
 		}
-		groupDefaultMultiplier := group.RateMultiplier
-		if groupDefaultMultiplier < 0 {
-			groupDefaultMultiplier = 0
+		price, err := s.batchImageGroupPrice(ctx, owner, group)
+		if err != nil {
+			return nil, ErrBatchImageSettlementPricingMissing
 		}
-		effectiveGroupMultiplier := groupDefaultMultiplier
-		if s.UserGroupRateRepo != nil {
-			userRate, rateErr := s.UserGroupRateRepo.GetByUserAndGroup(ctx, owner.UserID, group.ID)
-			if rateErr != nil {
-				return nil, ErrBatchImageSettlementPricingMissing
-			}
-			if userRate != nil {
-				effectiveGroupMultiplier = *userRate
-			}
-		}
-		groupMultiplier = effectiveGroupMultiplier
-		if group.ImageRateIndependent {
-			groupMultiplier = group.ImageRateMultiplier
-		}
-		if groupMultiplier < 0 {
-			groupMultiplier = 0
-		}
+		groupPrice = &price
+		groupMultiplier = price.Rate
 		discountMultiplier = group.BatchImageDiscountMultiplier
 		if discountMultiplier < 0 {
 			discountMultiplier = 0
@@ -1192,6 +1181,7 @@ func (s *BatchImagePublicService) resolvePricingSnapshot(ctx context.Context, ow
 	holdUnitPrice := standardUnitPrice * holdMultiplier
 	return &BatchImagePricingSnapshot{
 		BaseUnitPrice:           unit,
+		GroupPrice:              groupPrice,
 		GroupRateMultiplier:     groupMultiplier,
 		AccountRateMultiplier:   accountMultiplier,
 		BatchDiscountMultiplier: discountMultiplier,
@@ -1201,6 +1191,36 @@ func (s *BatchImagePublicService) resolvePricingSnapshot(ctx context.Context, ow
 		EstimatedCost:           billableUnitPrice * float64(len(req.Items)),
 		HoldAmount:              holdUnitPrice * float64(len(req.Items)),
 	}, nil
+}
+
+// A queued batch keeps the source and price observed when it was accepted.
+func (s *BatchImagePublicService) batchImageGroupPrice(ctx context.Context, owner BatchImageOwner, group *Group) (GroupPrice, error) {
+	if group.ImageRateIndependent {
+		return GroupPrice{Rate: math.Max(0, group.ImageRateMultiplier), Source: "image"}, nil
+	}
+	if key, ok := APIKeyForUsageContext(ctx); ok && key.UserID == owner.UserID && key.ID == owner.APIKeyID {
+		if price, found := key.groupPrices[group.ID]; found {
+			return price, nil
+		}
+	}
+	price := GroupPrice{Rate: math.Max(0, group.RateMultiplier), Source: "group"}
+	if reader, ok := s.UserGroupRateRepo.(effectiveGroupPriceReader); ok {
+		prices, err := reader.EffectiveGroupPrices(ctx, owner.UserID, group.ID)
+		if resolved, ok := prices[group.ID]; ok {
+			price = resolved
+		}
+		return price, err
+	}
+	if s.UserGroupRateRepo != nil {
+		rate, err := s.UserGroupRateRepo.GetByUserAndGroup(ctx, owner.UserID, group.ID)
+		if err != nil {
+			return GroupPrice{}, err
+		}
+		if rate != nil {
+			price = GroupPrice{Rate: math.Max(0, *rate), Source: "personal"}
+		}
+	}
+	return price, nil
 }
 
 func (s *BatchImagePublicService) enabled() bool {

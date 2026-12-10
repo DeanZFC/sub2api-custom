@@ -72,8 +72,10 @@ func (s *UsageLogRepoSuite) TestCreate() {
 	account := mustCreateAccount(s.T(), s.client, &service.Account{Name: "acc-create"})
 
 	tier := "ultrafast"
+	price := &service.GroupPrice{Rate: 0.8, Source: "tag", TagID: 41, TagName: "Veteran"}
 	log := &service.UsageLog{
 		ServiceTier:                &tier,
+		GroupPrice:                 price,
 		ServiceTierSurchargeWaived: true,
 		UserID:                     user.ID,
 		APIKeyID:                   apiKey.ID,
@@ -92,6 +94,7 @@ func (s *UsageLogRepoSuite) TestCreate() {
 	s.Require().NoError(err)
 	s.Require().True(saved.ServiceTierSurchargeWaived)
 	s.Require().Equal(tier, *saved.ServiceTier)
+	s.Require().Equal(price, saved.GroupPrice)
 }
 
 func TestUsageLogRepositoryCreate_BatchPathConcurrent(t *testing.T) {
