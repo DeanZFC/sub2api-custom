@@ -1065,6 +1065,11 @@ const (
 	ImageConcurrencyOverflowModeWait   = "wait"
 )
 
+const (
+	OpenAICapacityShedLongRetryAfterPolicySwitch = "switch"
+	OpenAICapacityShedLongRetryAfterPolicyRetry  = "retry"
+)
+
 // GatewayConfig API网关相关配置
 type GatewayConfig struct {
 	// OpenAICodexTicket configures optional account/model turn-state harvesting.
@@ -1079,6 +1084,8 @@ type GatewayConfig struct {
 	// OpenAI/Codex 请求可能在上游排队较久；默认不使用通用响应头超时截断。
 	OpenAIResponseHeaderTimeout         int  `mapstructure:"openai_response_header_timeout"`
 	DisableOpenAITransportErrorCooldown bool `mapstructure:"disable_openai_transport_error_cooldown"`
+	// OpenAICapacityShedLongRetryAfterPolicy controls non-pool OpenAI capacity-shed 503s with Retry-After over 8 seconds.
+	OpenAICapacityShedLongRetryAfterPolicy string `mapstructure:"openai_capacity_shed_long_retry_after_policy"`
 	// GrokResponseHeaderTimeout bounds the pre-first-byte wait for xAI/Grok.
 	// A zero value uses the provider-safe default instead of the generic gateway timeout.
 	GrokResponseHeaderTimeout int `mapstructure:"grok_response_header_timeout"`
@@ -2575,6 +2582,7 @@ func setDefaults() {
 	viper.SetDefault("gateway.response_header_timeout", 600) // 600秒(10分钟)等待上游响应头，LLM高负载时可能排队较久
 	viper.SetDefault("gateway.openai_response_header_timeout", 0)
 	viper.SetDefault("gateway.disable_openai_transport_error_cooldown", false)
+	viper.SetDefault("gateway.openai_capacity_shed_long_retry_after_policy", OpenAICapacityShedLongRetryAfterPolicyRetry)
 	viper.SetDefault("gateway.grok_response_header_timeout", 120)
 	viper.SetDefault("gateway.openai_first_output_timeout_seconds", 0)
 	viper.SetDefault("gateway.openai_high_effort_first_output_timeout_seconds", 0)
@@ -3555,6 +3563,12 @@ func (c *Config) Validate() error {
 	}
 	if c.Gateway.OpenAIResponseHeaderTimeout < 0 {
 		return fmt.Errorf("gateway.openai_response_header_timeout must be non-negative")
+	}
+	switch c.Gateway.OpenAICapacityShedLongRetryAfterPolicy {
+	case OpenAICapacityShedLongRetryAfterPolicySwitch, OpenAICapacityShedLongRetryAfterPolicyRetry:
+	default:
+		return fmt.Errorf("gateway.openai_capacity_shed_long_retry_after_policy must be one of: %s/%s",
+			OpenAICapacityShedLongRetryAfterPolicySwitch, OpenAICapacityShedLongRetryAfterPolicyRetry)
 	}
 	if c.Gateway.GrokResponseHeaderTimeout < 0 || c.Gateway.GrokResponseHeaderTimeout > 1800 {
 		return fmt.Errorf("gateway.grok_response_header_timeout must be between 0-1800 seconds")
