@@ -3,22 +3,6 @@
     <TablePageLayout>
       <!-- Single Row: Search, Filters, and Actions -->
       <template #filters>
-        <div v-if="assigningMembers" class="card mb-3 flex flex-wrap items-center gap-3 p-3">
-          <p class="min-w-0 flex-1 text-sm text-gray-700 dark:text-gray-200" role="status">
-            <template v-if="tagsState === 'loading'">{{ t('common.loading') }}</template>
-            <template v-else-if="tagsState === 'error'">{{ t('admin.userTags.failed') }}</template>
-            <template v-else-if="assignmentTag">{{ t('admin.userTags.assignMembersHint', { name: assignmentTag.name }) }}</template>
-            <template v-else>{{ t('admin.userTags.tagUnavailable') }}</template>
-          </p>
-          <button v-if="tagsState === 'error'" type="button" class="btn btn-secondary btn-sm" @click="loadTags">
-            {{ t('admin.userTags.retry') }}
-          </button>
-          <button type="button" class="btn btn-secondary btn-sm" @click="exitAssignment()">{{ t('common.cancel') }}</button>
-          <button type="button" class="btn btn-primary btn-sm" :disabled="!selectedCount || !assignmentTag || tagsState !== 'ready'"
-            @click="tagUserIds = [...selectedIds]">
-            {{ t('admin.userTags.addSelected', { count: selectedCount }) }}
-          </button>
-        </div>
         <div class="flex flex-wrap items-center gap-3">
           <!-- Left: Search + Active Filters -->
           <div class="flex min-w-0 basis-full flex-wrap items-center gap-3 md:basis-auto md:flex-1">
@@ -38,7 +22,7 @@
               />
             </div>
 
-            <div v-if="visibleFilters.has('tag')" class="w-full sm:w-44">
+            <div class="w-full sm:w-44">
               <Select v-model="filters.tag" :options="tagOptions" searchable @change="onTagFilterChanged" />
             </div>
 
@@ -262,11 +246,8 @@
               </button>
             </div>
 
-            <button v-if="selectedCount > 0 && !assigningMembers" type="button" class="btn btn-secondary flex-1 md:flex-initial" @click="tagUserIds = [...selectedIds]">
-              {{ t('admin.userTags.selectedTitle', { count: selectedCount }) }}
-            </button>
             <button
-              v-if="selectedCount > 0 && !assigningMembers"
+              v-if="selectedCount > 0"
               class="btn btn-secondary flex-1 md:flex-initial"
               data-test="bulk-edit-limits"
               @click="showBulkEditModal = true"
@@ -276,7 +257,7 @@
             </button>
 
             <button
-              v-if="selectedCount > 0 && !assigningMembers"
+              v-if="selectedCount > 0"
               class="btn btn-danger flex-1 md:flex-initial"
               data-test="bulk-delete-users"
               :disabled="bulkDeleting"
@@ -329,11 +310,13 @@
           <template #cell-username="{ value, row }">
             <span class="text-sm text-gray-700 dark:text-gray-300">{{ value || '-' }}</span>
             <div v-if="row.tags?.length" class="mt-1 flex flex-wrap gap-1">
-              <button v-for="tag in row.tags" :key="tag.id" type="button"
+              <span
+                v-for="tag in row.tags"
+                :key="tag.id"
                 class="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-xs dark:border-dark-600"
-                @click="viewTagMembers(tag.id)">
+              >
                 <span class="h-2 w-2 rounded-full" :style="{ backgroundColor: tag.color }"></span>{{ tag.name }}
-              </button>
+              </span>
             </div>
           </template>
 
@@ -813,9 +796,6 @@
       @success="loadUsers"
     />
     <UserApiKeysModal :show="showApiKeysModal" :user="viewingUser" @close="closeApiKeysModal" />
-    <UserTagsDialog v-if="tagUserIds && (!assigningMembers || assignmentTag)" :user-ids="tagUserIds"
-      :initial-tag-id="filters.tag" :assignment-tag="assigningMembers ? assignmentTag : undefined"
-      @close="tagUserIds = null" @updated="onTagsUpdated" />
     <UserAllowedGroupsModal :show="showAllowedGroupsModal" :user="allowedGroupsUser" @close="closeAllowedGroupsModal" @success="loadUsers" />
     <UserBalanceModal :show="showBalanceModal" :user="balanceUser" :operation="balanceOperation" @close="closeBalanceModal" @success="loadUsers" />
     <UserBalanceHistoryModal :show="showBalanceHistoryModal" :user="balanceHistoryUser" @close="closeBalanceHistoryModal" @deposit="handleDepositFromHistory" @withdraw="handleWithdrawFromHistory" />
@@ -860,7 +840,6 @@ import UserEditModal from '@/components/admin/user/UserEditModal.vue'
 import BulkEditUserModal from '@/components/admin/user/BulkEditUserModal.vue'
 import UserPlatformQuotaModal from '@/components/admin/user/UserPlatformQuotaModal.vue'
 import UserApiKeysModal from '@/components/admin/user/UserApiKeysModal.vue'
-import UserTagsDialog from '@/components/admin/user/UserTagsDialog.vue'
 import { listTags, type UserTagConfig } from '@/api/admin/userTags'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import UserAllowedGroupsModal from '@/components/admin/user/UserAllowedGroupsModal.vue'
@@ -1190,7 +1169,6 @@ const filterableAttributes = computed(() =>
 
 // Built-in filter definitions
 const builtInFilters = computed(() => [
-  { key: 'tag', name: t('admin.userTags.tag'), type: 'select' as const },
   { key: 'role', name: t('admin.users.columns.role'), type: 'select' as const },
   { key: 'status', name: t('admin.users.columns.status'), type: 'select' as const },
   { key: 'group', name: t('admin.users.authorizedGroupFilter'), type: 'select' as const },
@@ -1204,7 +1182,9 @@ const loadSavedFilters = () => {
     const savedVisible = localStorage.getItem(VISIBLE_FILTERS_KEY)
     if (savedVisible) {
       const parsed = JSON.parse(savedVisible) as string[]
-      parsed.forEach(key => visibleFilters.add(key))
+      parsed.forEach(key => {
+        if (key !== 'tag') visibleFilters.add(key)
+      })
     }
     // Load filter values
     const savedValues = localStorage.getItem(FILTER_VALUES_KEY)
@@ -1354,64 +1334,40 @@ const bulkDeleteIds = ref<number[]>([])
 const bulkDeleting = ref(false)
 const showApiKeysModal = ref(false)
 const tags = ref<UserTagConfig[]>([])
-const tagsState = ref<'loading' | 'ready' | 'error'>('loading')
-const tagUserIds = ref<number[] | null>(null)
 const tagOptions = computed(() => [
   { value: null, label: t('admin.userTags.all') },
   ...tags.value.map(tag => ({ value: tag.id, label: tag.name }))
 ])
 async function loadTags() {
-  tagsState.value = 'loading'
   try {
     const items = await listTags()
     tags.value = items
-    tagsState.value = 'ready'
     if (filters.tag !== null && !items.some(tag => tag.id === filters.tag)) {
       filters.tag = null
       onTagFilterChanged()
     }
   } catch (err) {
-    tagsState.value = 'error'
     appStore.showError(extractApiErrorMessage(err, t('admin.userTags.failed')))
   }
 }
-function onTagsUpdated() {
-  tagUserIds.value = null
-  if (assigningMembers.value && assignmentTag.value) {
-    exitAssignment(assignmentTag.value.id)
-    return
-  }
-  if (visibleFilters.has('tag')) void loadTags()
-  void loadUsers()
-}
-
 function parseTagId(raw: unknown) {
   if (typeof raw !== 'string' || !/^[1-9]\d*$/.test(raw)) return null
   const id = Number(raw)
   return Number.isSafeInteger(id) ? id : null
 }
 const linkedTagId = computed(() => parseTagId(route.query.tag))
-const assigningMembers = computed(() => route.query.assign_tag !== undefined)
-const assignmentTag = computed(() => tags.value.find(tag => tag.id === parseTagId(route.query.assign_tag)))
 
-function exitAssignment(memberTagId?: number) {
-  void router.replace({ query: { ...route.query, assign_tag: undefined, tag: memberTagId } })
-}
-
-// A link from the tag directory starts with all members or all candidates, independent of saved filters.
-function applyMemberLink(id: number | null) {
+// Direct links to a tag filter start independently of saved filters.
+function applyMemberLink(id: number) {
   clearSelection()
   searchQuery.value = ''
   Object.assign(filters, { role: '', status: '', group: '', apiKeyGroup: null, tag: id })
   for (const key of Object.keys(activeAttributeFilters)) delete activeAttributeFilters[Number(key)]
-  if (id !== null) visibleFilters.add('tag')
   pagination.page = 1
 }
-watch([linkedTagId, () => route.query.assign_tag], ([id, assign], [, previousAssign]) => {
-  tagUserIds.value = null
-  if (assign === undefined && previousAssign === undefined && id === filters.tag) return
-  if (assign !== undefined) applyMemberLink(null)
-  else if (id !== null || previousAssign !== undefined) applyMemberLink(id)
+watch(linkedTagId, id => {
+  if (id === filters.tag) return
+  if (id !== null) applyMemberLink(id)
   else {
     clearSelection()
     filters.tag = null
@@ -1421,19 +1377,13 @@ watch([linkedTagId, () => route.query.assign_tag], ([id, assign], [, previousAss
   void loadUsers()
 })
 function syncLinkedTag() {
-  if (!assigningMembers.value && route.query.tag !== undefined && linkedTagId.value !== filters.tag) {
+  if (route.query.tag !== undefined && linkedTagId.value !== filters.tag) {
     void router.replace({ query: { ...route.query, tag: filters.tag ?? undefined } })
   }
 }
 function onTagFilterChanged() {
   clearSelection()
   pagination.page = 1
-  syncLinkedTag()
-  applyFilter()
-}
-function viewTagMembers(id: number) {
-  applyMemberLink(id)
-  void loadTags()
   syncLinkedTag()
   applyFilter()
 }
@@ -1781,22 +1731,16 @@ const getAttributeDefinitionName = (attrId: number): string => {
   return def?.name || String(attrId)
 }
 
-// Toggle a built-in filter (role/status)
+// Toggle an optional built-in filter.
 const toggleBuiltInFilter = (key: string) => {
   if (visibleFilters.has(key)) {
     visibleFilters.delete(key)
-    if (key === 'tag') {
-      filters.tag = null
-      syncLinkedTag()
-      clearSelection()
-    }
     if (key === 'role') filters.role = ''
     if (key === 'status') filters.status = ''
     if (key === 'group') filters.group = ''
     if (key === 'apiKeyGroup') filters.apiKeyGroup = null
   } else {
     visibleFilters.add(key)
-    if (key === 'tag') void loadTags()
     if (key === 'group') loadAllGroups()
     if (key === 'apiKeyGroup') loadAllGroupsForApiKeyFilter()
   }
@@ -1989,9 +1933,8 @@ const handleScroll = () => {
 onMounted(async () => {
   await loadAttributeDefinitions()
   loadSavedFilters()
-  if (assigningMembers.value) applyMemberLink(null)
-  else if (linkedTagId.value !== null) applyMemberLink(linkedTagId.value)
-  if (assigningMembers.value || visibleFilters.has('tag')) void loadTags()
+  if (linkedTagId.value !== null) applyMemberLink(linkedTagId.value)
+  void loadTags()
   loadSavedColumns()
   loadUsers()
   if (hasVisibleGroupsColumn.value || visibleFilters.has('group')) {

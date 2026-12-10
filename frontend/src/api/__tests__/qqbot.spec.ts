@@ -21,6 +21,20 @@ describe('QQ bot config version headers', () => {
     expect(post).toHaveBeenCalledWith('/admin/qqbot/chat-preview', request, { timeout: 180000 })
   })
 
+  it('uploads one portrait reference and confirms the server-generated draft by ID', async () => {
+    const profile = { name: '团子', alias: '', appearance: '', personality: '', food: '' }
+    const reference = new File([Uint8Array.of(1, 2, 3)], 'character.png', {type: 'image/png'})
+    post.mockResolvedValueOnce({ data: { pet: {} } })
+    put.mockResolvedValueOnce({ data: { pet: {} } })
+    await qqbotAPI.previewPet('app', false, 'g', profile, 'base', { reference, replacePortrait: true })
+    expect(post).toHaveBeenCalledWith('/admin/qqbot/groups/g/pet/preview', {
+      profile, preview_id: 'base', reference_image: 'AQID', replace_portrait: true,
+    }, { params: { app_id: 'app', sandbox: false }, timeout: 230000 })
+    await qqbotAPI.confirmPetPortrait('app', false, 'g', 'base', 'draft')
+    expect(put).toHaveBeenCalledWith('/admin/qqbot/groups/g/pet/portrait',
+      { preview_id: 'base', draft_id: 'draft' }, { params: { app_id: 'app', sandbox: false } })
+  })
+
   it('queues announcements with the saved bot identity and stable request ID', async () => {
     const request = { app_id: 'app', sandbox: false, groups: ['group'], text: '公告', mention_all: true, request_id: '11111111-1111-4111-8111-111111111111' }
     const value = { batch_id: 'batch', jobs: [{ id: 'job', group_id: 'group' }], duplicate: false }

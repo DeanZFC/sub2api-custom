@@ -322,13 +322,29 @@ export interface QQActivityBundle { version: string; checkin: QQCheckinConfig; l
 export interface QQSetupRequest { config: QQBotConfig; versions: Record<string, string>; sections: string[]; site_quota: number; regenerate_site_key?: boolean; image_site_quota?: number; regenerate_image_site_key?: boolean }
 export interface QQPetFit { x: number; y: number; scale: number }
 export interface QQPetProfile { name: string; alias: string; appearance: string; personality: string; food: string }
-export interface QQGroupPet { preview_id: string; adopted: boolean; profile: QQPetProfile & { fit: QQPetFit }; image: string; cues?: string[] }
+export interface QQGroupPet { preview_id: string; adopted: boolean; profile: QQPetProfile & { fit: QQPetFit }; image: string; cues?: string[]; portrait_preview?: { id: string; image: string; appearance: string } }
 function petPath(group: string) { return `/admin/qqbot/groups/${encodeURIComponent(group)}/pet` }
 export const qqbotAPI = {
   forgetPetCue: async (app: string, sandbox: boolean, group: string, cue: string) => (await apiClient.delete<{pet: QQGroupPet}>(petPath(group) + `/cues/${encodeURIComponent(cue)}`, {params: {app_id: app, sandbox}})).data.pet,
   groupPet: async (app: string, sandbox: boolean, group: string) => (await apiClient.get<{pet: QQGroupPet | null}>(petPath(group), {params: {app_id: app, sandbox}})).data.pet,
   usePetPreset: async (app: string, sandbox: boolean, group: string, preview: string) => (await apiClient.put<{pet: QQGroupPet}>(petPath(group) + '/tuanzi', {preview_id: preview}, {params: {app_id: app, sandbox}})).data.pet,
-  previewPet: async (app: string, sandbox: boolean, group: string, profile: QQPetProfile, previous: string) => (await apiClient.post<{pet: QQGroupPet}>(petPath(group) + '/preview', {profile, preview_id: previous}, {params: {app_id: app, sandbox}, timeout: 230000})).data.pet,
+  previewPet: async (app: string, sandbox: boolean, group: string, profile: QQPetProfile, previous: string, options?: { reference?: File; replacePortrait?: boolean }) => {
+    let reference: string | undefined
+    if (options?.reference) {
+      const file = options.reference
+      reference = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result).split(',')[1])
+        reader.onerror = () => reject(reader.error)
+        reader.readAsDataURL(file)
+      })
+    }
+    const body = { profile, preview_id: previous, reference_image: reference, replace_portrait: options?.replacePortrait }
+    return (await apiClient.post<{pet: QQGroupPet}>(petPath(group) + '/preview', body, {params: {app_id: app, sandbox}, timeout: 230000})).data.pet
+  },
+  confirmPetPortrait: async (app: string, sandbox: boolean, group: string, previous: string, draft: string) => (
+    await apiClient.put<{pet: QQGroupPet}>(petPath(group) + '/portrait', {preview_id: previous, draft_id: draft}, {params: {app_id: app, sandbox}})
+  ).data.pet,
   adoptPet: async (app: string, sandbox: boolean, group: string, preview: string, profile: QQPetProfile, fit: QQPetFit) => (await apiClient.put<{pet: QQGroupPet}>(petPath(group), {preview_id: preview, profile, fit}, {params: {app_id: app, sandbox}})).data.pet,
   reports: async (params: QQRewardReportFilter) => (await apiClient.get<QQRewardReport>('/admin/qqbot/reports', { params })).data,
   sendAnnouncement: async (request: QQAnnouncementRequest) => (await apiClient.post<QQAnnouncementResult>('/admin/qqbot/announcements', request)).data,

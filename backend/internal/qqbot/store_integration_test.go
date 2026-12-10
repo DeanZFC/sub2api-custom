@@ -252,6 +252,10 @@ func testDB(t *testing.T) *sql.DB {
 	require.NoError(t, err)
 	_, err = db.Exec(string(raw))
 	require.NoError(t, err)
+	raw, err = migrations.FS.ReadFile("387_qq_bot_pet_portrait_draft.sql")
+	require.NoError(t, err)
+	_, err = db.Exec(string(raw))
+	require.NoError(t, err)
 	return db
 }
 func savedBot(t *testing.T, db *sql.DB) *Service {

@@ -1,4 +1,4 @@
-import { mount, flushPromises, RouterLinkStub } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('vue-router', async importOriginal => ({
   ...await importOriginal<typeof import('vue-router')>(), onBeforeRouteLeave: vi.fn()
@@ -9,9 +9,11 @@ import TagGroupRatesPanel from '@/components/admin/user/TagGroupRatesPanel.vue'
 import Select from '@/components/common/Select.vue'
 
 const api = vi.hoisted(() => ({
-  listTags: vi.fn(), saveTag: vi.fn(), deleteTag: vi.fn(), setTagRate: vi.fn()
+  listTags: vi.fn(), saveTag: vi.fn(), deleteTag: vi.fn(), setTagRate: vi.fn(), setTagMembers: vi.fn()
 }))
+const userList = vi.hoisted(() => vi.fn())
 vi.mock('@/api/admin/userTags', () => api)
+vi.mock('@/api/admin/users', () => ({ list: userList }))
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<main><slot /></main>' } }))
 vi.mock('@/api/admin/groups', () => ({ getAllIncludingInactive: async () => [{ id: 6, name: 'GPT', rate_multiplier: 1.5 }] }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showSuccess: vi.fn(), showError: vi.fn() }) }))
@@ -21,20 +23,20 @@ vi.mock('vue-i18n', async importOriginal => ({
 
 const veteran = { id: 4, name: '元老', members: 2, rates: { 6: 0.8 }, color: '#b45309' }
 const open = () => mount(UserTagsView, {
-  global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, Icon: true, RouterLink: RouterLinkStub } }
+  global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, Icon: true, Teleport: true } }
 })
 beforeEach(() => {
   vi.resetAllMocks()
   api.listTags.mockImplementation(async () => [structuredClone(veteran)])
+  userList.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20, pages: 0 })
 })
 
 describe('User tag directory', () => {
-  it('opens both member actions and edits or removes an existing rate', async () => {
+  it('shows the member panel and edits or removes an existing rate', async () => {
     const wrapper = open()
     await flushPromises()
-    expect(wrapper.findAllComponents(RouterLinkStub).map(link => link.props('to'))).toEqual([
-      { name: 'AdminUsers', query: { tag: 4 } }, { name: 'AdminUsers', query: { assign_tag: 4 } }
-    ])
+    expect(wrapper.text()).toContain('admin.userTags.memberList')
+    expect(wrapper.text()).toContain('admin.userTags.addMembers')
     const editor = wrapper.getComponent(TagGroupRatesPanel)
     await editor.get('li button').trigger('click')
     await flushPromises()

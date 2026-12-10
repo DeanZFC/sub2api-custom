@@ -59,6 +59,7 @@ func RegisterAdminRoutes(
 			bot.GET("/groups/:group_id/info", h.QQBot.GroupInfo)
 			bot.GET("/groups/:group_id/pet", h.QQBot.GroupPet)
 			bot.POST("/groups/:group_id/pet/preview", h.QQBot.GroupPet)
+			bot.PUT("/groups/:group_id/pet/portrait", h.QQBot.GroupPet)
 			bot.PUT("/groups/:group_id/pet/tuanzi", h.QQBot.GroupPet)
 			bot.PUT("/groups/:group_id/pet", h.QQBot.GroupPet)
 			bot.DELETE("/groups/:group_id/pet/cues/:cue", h.QQBot.GroupPet)

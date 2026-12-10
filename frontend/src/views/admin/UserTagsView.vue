@@ -27,17 +27,7 @@
       </aside>
       <div class="min-w-0 space-y-5">
         <section class="card space-y-4 p-5">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="text-lg font-semibold">{{ selected?.name ?? t('admin.userTags.new') }}</h2>
-            <div v-if="selected" class="flex flex-wrap gap-2">
-              <RouterLink class="btn btn-secondary btn-sm" :to="{ name: 'AdminUsers', query: { tag: selected.id } }">
-                {{ t('admin.userTags.viewMembers', { count: selected.members }) }}
-              </RouterLink>
-              <RouterLink class="btn btn-secondary btn-sm" :to="{ name: 'AdminUsers', query: { assign_tag: selected.id } }">
-                {{ t('admin.userTags.addMembers') }}
-              </RouterLink>
-            </div>
-          </div>
+          <h2 class="text-lg font-semibold">{{ selected?.name ?? t('admin.userTags.new') }}</h2>
           <form class="flex flex-wrap items-end gap-3" @submit.prevent="saveDefinition">
             <label class="min-w-40 flex-1 text-sm">{{ t('admin.userTags.name') }}
               <input v-model.trim="name" class="input mt-1" required maxlength="64" :disabled="mutating" />
@@ -59,6 +49,7 @@
           <TagGroupRatesPanel :key="selected.id" :tag="selected" :groups="groups" :disabled="busy"
             :confirm-discard="confirmDiscard" @dirty="rateDirty = $event" @pending="ratePending = $event" @saved="rateSaved" />
         </section>
+        <UserTagMembersPanel v-if="selected" :key="selected.id" :tag="selected" @count="selected.members = $event" />
       </div>
     </div>
     <ConfirmDialog v-if="discardDialogOpen" :show="true" danger :title="t('admin.userTags.discardTitle')"
@@ -72,12 +63,12 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Icon from '@/components/icons/Icon.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import TagGroupRatesPanel from '@/components/admin/user/TagGroupRatesPanel.vue'
+import UserTagMembersPanel from '@/components/admin/user/UserTagMembersPanel.vue'
 import Select from '@/components/common/Select.vue'
 import { useTagDraftGuard } from '@/composables/useTagDraftGuard'
 import { deleteTag, listTags, saveTag, type UserTagConfig } from '@/api/admin/userTags'

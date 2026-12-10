@@ -155,9 +155,9 @@ func TestGroupPetAdoptionAndGroupConversation(t *testing.T) {
 	c, err = s.Config(ctx)
 	require.NoError(t, err)
 	profile := PetProfile{Name: "团子", Alias: "团团", Appearance: appearance, Food: "草莓"}
-	_, err = s.PreviewPet(ctx, c.AppID, !c.Sandbox, "group", "", profile)
+	_, err = s.PreviewPet(ctx, c.AppID, !c.Sandbox, "group", PetPreviewRequest{Profile: profile})
 	require.Error(t, err)
-	preview, err := s.PreviewPet(ctx, c.AppID, c.Sandbox, "group", "", profile)
+	preview, err := s.PreviewPet(ctx, c.AppID, c.Sandbox, "group", PetPreviewRequest{Profile: profile})
 	require.NoError(t, err)
 	require.NotEmpty(t, preview.Image)
 	require.False(t, preview.Adopted)
@@ -170,7 +170,7 @@ func TestGroupPetAdoptionAndGroupConversation(t *testing.T) {
 	active, err := s.AdoptPet(ctx, c.AppID, c.Sandbox, "group", preview.PreviewID, profile, PetFit{Scale: 101})
 	require.NoError(t, err)
 	require.True(t, active.Adopted)
-	_, err = s.PreviewPet(ctx, c.AppID, c.Sandbox, "group", preview.PreviewID, profile)
+	_, err = s.PreviewPet(ctx, c.AppID, c.Sandbox, "group", PetPreviewRequest{PreviewID: preview.PreviewID, Profile: profile})
 	require.Error(t, err)
 	require.Equal(t, 1, generations)
 	c.DailyImageLimit = 50
@@ -304,7 +304,7 @@ func TestGroupPetAdoptionAndGroupConversation(t *testing.T) {
 	c.ImageEnabled = false
 	_, err = s.SaveConfig(ctx, c)
 	require.NoError(t, err)
-	preset, err := s.PreviewPet(ctx, c.AppID, c.Sandbox, "other-group", "", PetProfile{Name: "晓晓"})
+	preset, err := s.PreviewPet(ctx, c.AppID, c.Sandbox, "other-group", PetPreviewRequest{Profile: PetProfile{Name: "晓晓"}})
 	require.NoError(t, err)
 	require.NotEmpty(t, preset.Image)
 	require.Equal(t, 1, generations)
@@ -333,4 +333,103 @@ func TestGroupPetAdoptionAndGroupConversation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, tuanziPortrait, newLook.Image)
 	require.Equal(t, "团子", newLook.Profile.Name)
+}
+
+func TestGroupPetReplaceBasePortrait(t *testing.T) {
+	db := testDB(t)
+	s := savedBot(t, db)
+	ctx := context.Background()
+	c, err := s.Config(ctx)
+	require.NoError(t, err)
+
+	reference := testInputPNG(t)
+	var calls []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.URL.Path)
+		switch r.URL.Path {
+		case "/v1/images/edits":
+			file, _, err := r.FormFile("image")
+			require.NoError(t, err)
+			defer file.Close()
+			uploaded, err := io.ReadAll(file)
+			require.NoError(t, err)
+			require.Equal(t, reference, uploaded)
+			require.Contains(t, r.FormValue("prompt"), "参考图")
+		case "/v1/images/generations":
+			var body struct{ Prompt string }
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			require.Contains(t, body.Prompt, "银发")
+		default:
+			t.Errorf("unexpected model path %s", r.URL.Path)
+		}
+		fmt.Fprintf(w, `{"data":[{"b64_json":"%s"}]}`, base64.StdEncoding.EncodeToString(reference))
+	}))
+	defer server.Close()
+	c.BaseURL, c.ImageModel, c.ImageEnabled = server.URL+"/v1", "test", true
+	c.TotalDailyImageLimit, c.DailyImageLimit = 10, 10
+	_, err = s.SaveConfig(ctx, c)
+	require.NoError(t, err)
+	profile := PetProfile{Name: "小马哥", Food: "苹果", Personality: "好奇"}
+	initial, err := s.PreviewPet(ctx, c.AppID, c.Sandbox, "group", PetPreviewRequest{Profile: profile})
+	require.NoError(t, err)
+	active, err := s.AdoptPet(ctx, c.AppID, c.Sandbox, "group", initial.PreviewID, profile, PetFit{Scale: 100})
+	require.NoError(t, err)
+
+	req := PetPreviewRequest{PreviewID: active.PreviewID, ReplacePortrait: true}
+	_, err = s.PreviewPet(ctx, c.AppID, c.Sandbox, "group", req)
+	require.Error(t, err)
+	req.ReferenceImage = []byte("not an image")
+	_, err = s.PreviewPet(ctx, c.AppID, c.Sandbox, "group", req)
+	require.Error(t, err)
+	req.ReferenceImage = reference
+	first, err := s.PreviewPet(ctx, c.AppID, c.Sandbox, "group", req)
+	require.NoError(t, err)
+	require.NotNil(t, first.PortraitPreview)
+	require.Equal(t, active.Image, first.Image)
+	require.NotEqual(t, active.Image, first.PortraitPreview.Image)
+
+	req.ReferenceImage = nil
+	req.Profile.Appearance = "银发"
+	second, err := s.PreviewPet(ctx, c.AppID, c.Sandbox, "group", req)
+	require.NoError(t, err)
+	require.NotNil(t, second.PortraitPreview)
+	read, err := s.AdminPet(ctx, c.AppID, c.Sandbox, "group")
+	require.NoError(t, err)
+	require.Equal(t, second, read)
+	require.Equal(t, active.PreviewID, read.PreviewID)
+	require.Equal(t, active.Image, read.Image)
+	_, err = s.ConfirmPetPortrait(ctx, c.AppID, c.Sandbox, "group", active.PreviewID, first.PortraitPreview.ID)
+	require.Error(t, err)
+	_, err = s.ConfirmPetPortrait(ctx, c.AppID, c.Sandbox, "other-group", active.PreviewID, second.PortraitPreview.ID)
+	require.Error(t, err)
+
+	// A member trained and dressed the pet while the admin reviewed the portrait.
+	_, err = db.Exec(`UPDATE qq_bot_group_pets SET state=state || '{"Full":70,"Skills":{"握手":{"Count":5}},"Outfit":{"上衣":"红色卫衣"}}'::jsonb,
+		outfit_label='红色卫衣', outfit_portrait=portrait, look_version=12 WHERE group_id='group'`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO qq_bot_pet_friends(app_id,sandbox,group_id,member_id,bond) VALUES($1,$2,'group','friend',9)`, c.AppID, c.Sandbox)
+	require.NoError(t, err)
+	applied, err := s.ConfirmPetPortrait(ctx, c.AppID, c.Sandbox, "group", active.PreviewID, second.PortraitPreview.ID)
+	require.NoError(t, err)
+	require.True(t, applied.Adopted)
+	require.Equal(t, second.PortraitPreview.Image, applied.Image)
+	require.NotEqual(t, active.PreviewID, applied.PreviewID)
+	expectedProfile := active.Profile
+	expectedProfile.Appearance = "银发"
+	require.Equal(t, expectedProfile, applied.Profile)
+	scene, err := s.petTurn(ctx, c, Job{GroupID: "group"}, petCommand{verb: "查看"}, false)
+	require.NoError(t, err)
+	require.Empty(t, scene.look)
+	require.Empty(t, scene.state.Outfit)
+	require.Equal(t, 5, scene.state.Skills["握手"].Count)
+	require.Equal(t, 70, scene.state.Full)
+	require.EqualValues(t, 13, scene.version)
+	var bond, used int
+	require.NoError(t, db.QueryRow(`SELECT bond FROM qq_bot_pet_friends WHERE member_id='friend'`).Scan(&bond))
+	require.Equal(t, 9, bond)
+	require.NoError(t, db.QueryRow(`SELECT count FROM qq_bot_daily_usage WHERE scope='group:group' AND kind='image'`).Scan(&used))
+	require.Equal(t, 2, used)
+	_, err = s.ConfirmPetPortrait(ctx, c.AppID, c.Sandbox, "group", active.PreviewID, second.PortraitPreview.ID)
+	require.Error(t, err)
+	require.Equal(t, []string{"/v1/images/edits", "/v1/images/generations"}, calls)
 }

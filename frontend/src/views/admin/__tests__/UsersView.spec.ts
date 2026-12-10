@@ -4,10 +4,8 @@ import { reactive } from 'vue'
 
 import type { AdminUser } from '@/types'
 import UsersView from '../UsersView.vue'
-import UserTagsDialog from '@/components/admin/user/UserTagsDialog.vue'
-import { setTagMembers } from '@/api/admin/userTags'
 
-const tagRoute = reactive({ query: {} as { tag?: string; assign_tag?: string } })
+const tagRoute = reactive({ query: {} as { tag?: string } })
 const replaceRoute = vi.fn()
 vi.mock('vue-router', async importOriginal => ({
   ...await importOriginal<typeof import('vue-router')>(),
@@ -15,7 +13,6 @@ vi.mock('vue-router', async importOriginal => ({
   useRouter: () => ({ replace: replaceRoute })
 }))
 vi.mock('@/api/admin/userTags', () => ({
-  setTagMembers: vi.fn(),
   listTags: vi.fn().mockResolvedValue([{ id: 4, name: '元老', color: '#b45309', members: 2, rates: {} }, { id: 5, name: 'VIP', members: 1, rates: {} }])
 }))
 
@@ -197,7 +194,6 @@ describe('admin UsersView', () => {
     vi.useRealTimers()
     tagRoute.query = {}
     replaceRoute.mockClear()
-    vi.mocked(setTagMembers).mockClear()
     localStorage.clear()
 
     listUsers.mockReset()
@@ -239,45 +235,12 @@ describe('admin UsersView', () => {
     wrapper.unmount()
   })
 
-  it('adds the selection from all users to the linked tag and opens its member list', async () => {
-    localStorage.setItem('user-filter-values', JSON.stringify({ role: 'admin', tag: 5 }))
-    tagRoute.query = { assign_tag: '4' }
+  it('keeps tag membership controls out of user management', async () => {
+    tagRoute.query = {}
     const wrapper = mountBulkDeleteView()
     await flushPromises()
-    expect(listUsers.mock.lastCall?.[2]).toMatchObject({ tag_id: undefined, role: '' })
-    expect(wrapper.get('[role="status"]').text()).toContain('元老')
-    await wrapper.get('[data-test="select-42"]').trigger('click')
-    await wrapper.findAll('button').find(button => button.text() === 'admin.userTags.addSelected:1')!.trigger('click')
-    const dialog = wrapper.getComponent(UserTagsDialog)
-    expect(dialog.text()).toContain('元老')
-    expect(dialog.text()).not.toContain('admin.userTags.removeSelected')
-    await dialog.findAll('button').find(button => button.text() === 'admin.userTags.addSelected:1')!.trigger('click')
-    await flushPromises()
-    expect(setTagMembers).toHaveBeenCalledWith(4, [42], 'add')
-    expect(replaceRoute).toHaveBeenCalledWith({ query: { assign_tag: undefined, tag: 4 } })
-    tagRoute.query = { tag: '4' }
-    await flushPromises()
-    expect(listUsers.mock.lastCall?.[2].tag_id).toBe(4)
-    expect(wrapper.get('[data-test="selected-keys"]').text()).toBe('')
-    wrapper.unmount()
-  })
-
-  it('discards a pending selection on target changes and blocks a missing target until cancellation', async () => {
-    tagRoute.query = { assign_tag: '4' }
-    const wrapper = mountBulkDeleteView()
-    await flushPromises()
-    await wrapper.get('[data-test="select-42"]').trigger('click')
-    await wrapper.findAll('button').find(button => button.text() === 'admin.userTags.addSelected:1')!.trigger('click')
-    tagRoute.query = { assign_tag: '9' }
-    await flushPromises()
-    expect(wrapper.findComponent(UserTagsDialog).exists()).toBe(false)
-    expect(wrapper.get('[role="status"]').text()).toBe('admin.userTags.tagUnavailable')
-    expect(wrapper.get('[data-test="selected-keys"]').text()).toBe('')
-    await wrapper.get('[data-test="select-42"]').trigger('click')
-    expect(wrapper.findAll('button').find(button => button.text() === 'admin.userTags.addSelected:1')!.attributes('disabled')).toBeDefined()
-    await wrapper.findAll('button').find(button => button.text() === 'common.cancel')!.trigger('click')
-    expect(replaceRoute).toHaveBeenCalledWith({ query: { assign_tag: undefined, tag: undefined } })
-    expect(setTagMembers).not.toHaveBeenCalled()
+    expect(wrapper.findAll('button').some(button => button.text().includes('admin.userTags.selectedTitle'))).toBe(false)
+    expect(wrapper.findAll('button').some(button => button.text().includes('admin.userTags.addSelected'))).toBe(false)
     wrapper.unmount()
   })
 
