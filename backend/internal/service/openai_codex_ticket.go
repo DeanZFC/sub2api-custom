@@ -799,9 +799,6 @@ func (s *OpenAIGatewayService) applyOpenAICodexTicket(ctx context.Context, accou
 // （默认非空），此时若门控仍按客户端原始模型判定，就会把「实际出站是非门控
 // 模型、根本不需要票」的 compact 请求整片误拦成不可调度。
 func (s *OpenAIGatewayService) openAICodexTicketOutboundModel(account *Account, requestedModel string, requireCompact bool) string {
-	if account.IsExcelBPSEnabledForModel(requestedModel) && s.excelBPSGloballyEnabled(context.Background()) {
-		return account.GetMappedModel(requestedModel)
-	}
 	model := strings.TrimSpace(requestedModel)
 	if account == nil || model == "" {
 		return model
@@ -1318,12 +1315,12 @@ func IsOpenAICodexTicketExtraKey(key string) bool {
 func MergeOpenAICodexTicketExtra(extra, current map[string]any) map[string]any {
 	result := maps.Clone(extra)
 	for key := range result {
-		if IsOpenAICodexTicketPrivateExtraKey(key) || key == ExcelBPSCredentialStateExtraKey {
+		if IsOpenAICodexTicketPrivateExtraKey(key) {
 			delete(result, key)
 		}
 	}
 	for key, value := range current {
-		if IsOpenAICodexTicketPrivateExtraKey(key) || key == ExcelBPSCredentialStateExtraKey {
+		if IsOpenAICodexTicketPrivateExtraKey(key) {
 			if result == nil {
 				result = make(map[string]any)
 			}
@@ -1399,11 +1396,7 @@ func IsMaskedProxyURL(raw string) bool {
 // Credential shadows do not own tickets. Keep their existing forwarding policy
 // instead of imposing a gate for a key the harvester never populates.
 func isOpenAICodexTicketAccount(account *Account, upstreamModels ...string) bool {
-	if account == nil || !account.IsOpenAIOAuthLike() || account.IsShadow() || account.IsRetiredVMRoute() ||
-		account.IsOpenAIPersonalAccessToken() || account.IsOpenAIAgentIdentity() || account.IsExcelOAuth() || account.isExcelBPSAllModelsEnabled() {
-		return false
-	}
-	return len(upstreamModels) == 0 || !account.isExcelBPSUpstreamModelEnabled(upstreamModels[0])
+	return isNativeOpenAICodexTicketAccount(account)
 }
 
 // IsOpenAICodexTicketPrivateExtraKey also covers the retired account-level proxy
@@ -1417,7 +1410,7 @@ func IsOpenAICodexTicketPrivateExtraKey(key string) bool {
 func RedactOpenAICodexTicketExtra(extra map[string]any) map[string]any {
 	redacted := maps.Clone(extra)
 	for key := range redacted {
-		if IsOpenAICodexTicketPrivateExtraKey(key) || key == ExcelBPSCredentialStateExtraKey {
+		if IsOpenAICodexTicketPrivateExtraKey(key) {
 			delete(redacted, key)
 		}
 	}
@@ -1425,22 +1418,16 @@ func RedactOpenAICodexTicketExtra(extra map[string]any) map[string]any {
 }
 
 // IsOpenAICodexTicketHarvestAccount validates a selected account without exposing ticket material.
-func IsOpenAICodexTicketHarvestAccount(account *Account, bpsEnabled ...bool) bool {
-	if len(bpsEnabled) > 0 && !bpsEnabled[0] {
-		return isNativeOpenAICodexTicketAccount(account)
-	}
+func IsOpenAICodexTicketHarvestAccount(account *Account) bool {
 	return isOpenAICodexTicketAccount(account, OpenAICodexStateProbeDefaultModel)
 }
 
 func isNativeOpenAICodexTicketAccount(account *Account) bool {
-	return account != nil && account.IsOpenAIOAuthLike() && !account.IsShadow() && !account.IsRetiredVMRoute() && !account.IsOpenAIPersonalAccessToken() && !account.IsOpenAIAgentIdentity() && !account.IsExcelOAuth()
+	return account != nil && account.IsOpenAIOAuthLike() && !account.IsShadow() && !account.IsRetiredVMRoute() && !account.hasRetiredOAuthClient() && !account.IsOpenAIPersonalAccessToken() && !account.IsOpenAIAgentIdentity()
 }
 
 func (s *OpenAIGatewayService) isOpenAICodexTicketAccount(ctx context.Context, account *Account, models ...string) bool {
-	if !isNativeOpenAICodexTicketAccount(account) {
-		return false
-	}
-	return isOpenAICodexTicketAccount(account, models...) || !s.excelBPSGloballyEnabled(ctx)
+	return isOpenAICodexTicketAccount(account, models...)
 }
 
 func codexTicketMatchesIPv6Route(a *Account, ticket *openAICodexTicket) bool {

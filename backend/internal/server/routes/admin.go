@@ -440,11 +440,6 @@ func registerAccountRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAu
 		accounts.PUT("/ollama-cloud-usage/settings", h.Admin.Account.UpdateOllamaCloudUsageSettings)
 		accounts.GET("/opencode-go-usage/settings", h.Admin.Account.GetOpenCodeGoUsageSettings)
 		accounts.PUT("/opencode-go-usage/settings", h.Admin.Account.UpdateOpenCodeGoUsageSettings)
-		if h.Admin.OpenAIReauth != nil {
-			accounts.GET("/:id/openai-reauth", h.Admin.OpenAIReauth.GetStatus)
-			accounts.POST("/:id/openai-reauth", h.Admin.OpenAIReauth.CreateTask)
-			accounts.PUT("/:id/openai-reauth/config", h.Admin.OpenAIReauth.SaveConfig)
-		}
 		accounts.GET("/astra-gateway/status", h.Admin.Account.AstraGatewayStatus)
 		accounts.GET("/astra-gateway/history", h.Admin.Account.AstraGatewayHistory)
 		accounts.POST("/astra-gateway/test", h.Admin.Account.AstraGatewayTest)
@@ -547,11 +542,6 @@ func registerAnnouncementRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 func registerOpenAIOAuthRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	openai := admin.Group("/openai")
 	{
-		if h.Admin.OpenAIReauth != nil {
-			openai.GET("/credential-encryption", h.Admin.OpenAIReauth.CredentialEncryption)
-			openai.POST("/credential-encryption", h.Admin.OpenAIReauth.InitializeCredentialEncryption)
-			openai.GET("/reauth-runtime", h.Admin.OpenAIReauth.WorkerStatus)
-		}
 		openai.POST("/generate-auth-url", h.Admin.OpenAIOAuth.GenerateAuthURL)
 		openai.POST("/exchange-code", h.Admin.OpenAIOAuth.ExchangeCode)
 		openai.POST("/refresh-token", h.Admin.OpenAIOAuth.RefreshToken)

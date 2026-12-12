@@ -454,13 +454,6 @@ func openAICompactSupportTier(account *Account) int {
 	return 0
 }
 
-func openAICompactSupportTierForRequest(account *Account, model string) int {
-	if account.IsExcelBPSEnabledForModel(model) {
-		return 2
-	}
-	return openAICompactSupportTier(account)
-}
-
 // isOpenAICompatibleAccountEligibleForRequest 判断 OpenAI 兼容账号是否满足本次请求的调度条件。
 // 检查内容包括：平台匹配、账号可用性、quota 自动暂停、spark 路由限制、模型支持及端点能力。
 //
@@ -553,14 +546,14 @@ func openAICompatibleAccountEligibilityFailureReasonBeforeProfit(ctx context.Con
 	if requestedModel != "" && !openAISchedulingModelSupported(ctx, account, requestedModel, requireCompact) {
 		return "model_not_supported"
 	}
-	if !accountSupportsOpenAICapabilitiesForRequest(account, requestedModel, requiredCapability, "") {
+	if !accountSupportsOpenAICapabilities(account, requiredCapability, "") {
 		if account.IsGrok() && requiredCapability == OpenAIEndpointCapabilityGrokMediaGeneration {
 			_, reason := account.GrokMediaGenerationEligibility()
 			slog.Debug("grok_media_account_ineligible", "account_id", account.ID, "reason", reason)
 		}
 		return "capability_mismatch"
 	}
-	if requireCompact && openAICompactSupportTierForRequest(account, requestedModel) == 0 {
+	if requireCompact && openAICompactSupportTier(account) == 0 {
 		return "compact_unsupported"
 	}
 	if vetoed, reason := openAIImageSizeVetoReason(ctx, account); vetoed {
@@ -934,9 +927,6 @@ func prioritizeOpenAICompactAccounts(accounts []*Account) []*Account {
 // would be sent for a given request, honoring the legacy compact-only mapping
 // when the caller is on the /responses/compact path.
 func resolveOpenAIAccountUpstreamModelForRequest(account *Account, requestedModel string, requireCompact bool) string {
-	if account.IsExcelBPSEnabledForModel(requestedModel) {
-		return account.GetMappedModel(requestedModel)
-	}
 	// Forward checks the raw Chat Completions fallback before passthrough.
 	// These API-key accounts therefore apply normal account model_mapping and
 	// upstream normalization, but never compact_model_mapping.
@@ -1160,9 +1150,6 @@ func (s *OpenAIGatewayService) tryStickySessionHit(ctx context.Context, groupID 
 	if vetoed, _ := openAIProfitControlVetoReason(ctx, account); vetoed {
 		return nil
 	}
-	if s.shouldYieldStickyToExcelBPS(ctx, account, groupID, platform, requestedModel, requireCompact, excludedIDs, requiredCapability, "", OpenAIUpstreamTransportAny) {
-		return nil
-	}
 	if s.openAICodexTicketShouldYieldSticky(ctx, account, groupID, platform, requestedModel, requireCompact, excludedIDs) {
 		return nil
 	}
@@ -1219,7 +1206,7 @@ func (s *OpenAIGatewayService) selectBestAccount(ctx context.Context, groupID *i
 		}
 		compactTier := 0
 		if requireCompact {
-			compactTier = openAICompactSupportTierForRequest(fresh, requestedModel)
+			compactTier = openAICompactSupportTier(fresh)
 			if compactTier == 0 {
 				compactBlocked = true
 				filterStats.exclude("compact_unsupported")
@@ -1242,9 +1229,6 @@ func (s *OpenAIGatewayService) selectBestAccount(ctx context.Context, groupID *i
 		a, b := eligible[i], eligible[j]
 		if due := comparePerformanceTrialDue(a, b); due != 0 {
 			return due < 0
-		}
-		if platform == PlatformOpenAI && a.IsExcelBPSEnabledForModel(requestedModel) != b.IsExcelBPSEnabledForModel(requestedModel) {
-			return a.IsExcelBPSEnabledForModel(requestedModel)
 		}
 		if requireCompact && compactTiers[a.ID] != compactTiers[b.ID] {
 			return compactTiers[a.ID] > compactTiers[b.ID]
@@ -1441,8 +1425,6 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 						_ = s.deleteStickySessionAccountID(ctx, groupID, sessionHash)
 					} else if vetoed, _ := openAIProfitControlVetoReason(ctx, account); vetoed {
 						// Profit admission decides whether the replacement may bind.
-					} else if s.shouldYieldStickyToExcelBPS(ctx, account, groupID, platform, requestedModel, requireCompact, excludedIDs, requiredCapability, "", OpenAIUpstreamTransportAny) {
-						// A usable BPS replacement becomes the ordinary session target.
 					} else {
 						result, err := s.tryAcquireAccountSlot(ctx, accountID, account.Concurrency, &account)
 						if err == nil && result != nil && result.Acquired {
@@ -1564,9 +1546,6 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 
 		sort.SliceStable(available, func(i, j int) bool {
 			a, b := available[i], available[j]
-			if platform == PlatformOpenAI && a.account.IsExcelBPSEnabledForModel(requestedModel) != b.account.IsExcelBPSEnabledForModel(requestedModel) {
-				return a.account.IsExcelBPSEnabledForModel(requestedModel)
-			}
 			if a.account.Priority != b.account.Priority {
 				return a.account.Priority < b.account.Priority
 			}
@@ -1595,7 +1574,7 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 		if requireCompact {
 			appendTier := func(out []accountWithLoad, tier int) []accountWithLoad {
 				for _, item := range available {
-					if openAICompactSupportTierForRequest(item.account, requestedModel) == tier {
+					if openAICompactSupportTier(item.account) == tier {
 						out = append(out, item)
 					}
 				}
@@ -1610,11 +1589,6 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 			selectionOrder = append(selectionOrder, available...)
 		}
 
-		if platform == PlatformOpenAI {
-			sort.SliceStable(selectionOrder, func(i, j int) bool {
-				return selectionOrder[i].account.IsExcelBPSEnabledForModel(requestedModel) && !selectionOrder[j].account.IsExcelBPSEnabledForModel(requestedModel)
-			})
-		}
 		sort.SliceStable(selectionOrder, func(i, j int) bool {
 			return comparePerformanceTrialDue(selectionOrder[i].account, selectionOrder[j].account) < 0
 		})

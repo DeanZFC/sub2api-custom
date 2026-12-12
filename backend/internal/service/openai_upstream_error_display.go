@@ -53,7 +53,7 @@ func OpenAIUpstreamErrorClientMessage(payload []byte, message string) string {
 func openAIInternalFailureMessage(message string) bool {
 	lower := strings.ToLower(message)
 	for _, marker := range []string{
-		"stream disconnected before completion", "did not deliver validated output", "excel bps",
+		"stream disconnected before completion", "did not deliver validated output",
 		"internal server error", "internal error", "stack trace", "traceback (most recent call last)",
 		"context deadline exceeded", "unexpected eof", "connection reset", "stream error: stream id",
 	} {

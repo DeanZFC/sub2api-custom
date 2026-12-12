@@ -60,7 +60,7 @@ func loadIPv6Config() (ipv6Config, error) {
 	return c, nil
 }
 func ipv6Eligible(a *Account) bool {
-	return a != nil && a.IsOpenAIOAuth() && !a.IsShadow() && !a.IsOpenAIAgentIdentity() && !a.IsRetiredVMRoute() && !a.IsExcelBPSEnabled() && !a.IsOVHIPv6Bound()
+	return a != nil && a.IsOpenAIOAuth() && !a.IsShadow() && !a.IsOpenAIAgentIdentity() && !a.hasRetiredOAuthClient() && !a.IsRetiredVMRoute() && !a.IsOVHIPv6Bound()
 }
 
 type OpenAIIPv6Status struct {
@@ -87,7 +87,7 @@ func (s *OpenAIIPv6Service) drained(ctx context.Context, id int64) error {
 		return err
 	}
 	if !ipv6Eligible(a) {
-		return infraerrors.BadRequest("OPENAI_IPV6_INELIGIBLE", "Fixed IPv6 requires an OpenAI OAuth parent account without VM, Agent Identity, or Excel BPS")
+		return infraerrors.BadRequest("OPENAI_IPV6_INELIGIBLE", "Fixed IPv6 requires an OpenAI OAuth parent account without VM or Agent Identity")
 	}
 	shadows, err := s.accounts.ListShadowsByParent(ctx, id)
 	if err != nil {

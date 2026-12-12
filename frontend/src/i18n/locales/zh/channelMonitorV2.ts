@@ -41,6 +41,7 @@ export default {
       legacyExclusions: '此策略之前排除了 {count} 个账号。',
       includeLegacyAccounts: '清空原有排除名单，按模型支持范围检测',
       defaultEffort: '模型默认档位',
+      effortUnavailable: '当前检测范围并非全部支持 {effort}，将使用模型默认档位。可在「检测规则与频率」中重新选择。',
       groupUnavailable: '不可用，可取消选择',
       releaseConfirm: '解除本策略对 {account} 的 {model} 隔离？若账号仍受其他策略或人工限制，调度继续遵守这些限制。',
       releaseHold: '解除本策略隔离',

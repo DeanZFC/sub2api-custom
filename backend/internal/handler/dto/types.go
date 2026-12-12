@@ -220,7 +220,6 @@ type AdminGroup struct {
 }
 
 type Account struct {
-	ExcelBPSCredentialState *service.ExcelBPSCredentialState `json:"excel_bps_credential_state,omitempty"`
 	// Redacted ticket summaries contain no reusable turn-state, cookies or credentials.
 	CodexTurnTickets []service.OpenAICodexTicketStatus `json:"codex_turn_tickets,omitempty"`
 	ID               int64                             `json:"id"`
@@ -355,12 +354,11 @@ type Account struct {
 // repeated account_groups and groups object graphs. Fetch /admin/accounts/:id
 // for the complete Account DTO when editing or inspecting an account.
 type AccountListItem struct {
-	ExcelBPSCredentialState *service.ExcelBPSCredentialState `json:"excel_bps_credential_state,omitempty"`
-	ID                      int64                            `json:"id"`
-	Name                    string                           `json:"name"`
-	Notes                   *string                          `json:"notes"`
-	Platform                string                           `json:"platform"`
-	Type                    string                           `json:"type"`
+	ID       int64   `json:"id"`
+	Name     string  `json:"name"`
+	Notes    *string `json:"notes"`
+	Platform string  `json:"platform"`
+	Type     string  `json:"type"`
 
 	Credentials       map[string]any                 `json:"credentials,omitempty"`
 	CredentialsStatus map[string]bool                `json:"credentials_status,omitempty"`

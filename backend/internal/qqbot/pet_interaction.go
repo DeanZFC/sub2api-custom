@@ -106,7 +106,7 @@ func (s *Service) sendGroupPet(ctx context.Context, c Config, j Job, arg string,
 	inspect := petCommand{verb: "查看"}
 	scene, err := s.petTurn(ctx, c, j, inspect, false)
 	if errors.Is(err, sql.ErrNoRows) {
-		return s.send(ctx, c, j, "本群还没有群宠。管理员可以在后台「QQ 机器人 → 群管理 → 群宠领养」确认领养。", nil, 1)
+		return s.send(ctx, c, j, "本群还没有群宠。管理员可以在后台「QQ 机器人 → 群管理 → 群宠」确认领养。", nil, 1)
 	}
 	if err != nil {
 		return err
@@ -203,10 +203,12 @@ func (s *Service) sendGroupPet(ctx context.Context, c Config, j Job, arg string,
 			}
 		}
 	}
-	text := fmt.Sprintf("**%s**\n%s\n\n▍当前状态\n饱食 %d/100　·　心情 %d/100\n与你的亲密度 %d\n穿搭：%s", scene.profile.Name, scene.reply, scene.state.Full, scene.state.Mood, scene.bond, replyPlainLabel(scene.outfit()))
+	text := fmt.Sprintf("**群宠：%s**\n%s\n\n▍当前状态\n饱食 %d/100　·　心情 %d/100\n与你的亲密度 %d\n穿搭：%s", scene.profile.Name, scene.reply, scene.state.Full, scene.state.Mood, scene.bond, replyPlainLabel(scene.outfit()))
 	err = s.sendFormattedWithKeyboard(ctx, c, j, text, photo, 2, keyboard)
 	var rejected *qqRequestError
 	switch {
+	case errors.As(err, &rejected) && rejected.Code == 40035007:
+		return s.sendFormattedWithKeyboard(ctx, c, j, text+"\nQQ 素材库已满，这张新图暂时无法发送。", nil, 2, keyboard)
 	case errors.Is(err, errGroupImageUpload):
 		return s.sendFormattedWithKeyboard(ctx, c, j, text+"\n图片上传失败，可以点「查看」再试。", nil, 2, keyboard)
 	case errors.As(err, &rejected) && rejected.StatusCode >= 400 && rejected.StatusCode < 500:

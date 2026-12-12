@@ -24,6 +24,6 @@ func TestAccountExportExcludesServerManagedTicketMaterial(t *testing.T) {
 	for _, secret := range []string{"private-ticket", "private-cookie", "private-password"} {
 		require.NotContains(t, recorder.Body.String(), secret)
 	}
-	require.Contains(t, recorder.Body.String(), "openai_excel_bps")
+	require.NotContains(t, recorder.Body.String(), "openai_excel_bps")
 	require.Len(t, extra, 4)
 }

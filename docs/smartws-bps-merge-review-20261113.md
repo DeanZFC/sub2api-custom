@@ -1,5 +1,7 @@
 # SmartWS / Excel BPS 合并评估
 
+> 历史合并记录。Excel BPS 已移除，下文中的相关入口、配置和操作不再适用。
+
 范围：静态对比本地 `/Users/dean/Project/sub2api`（v0.2.21-custom.3）与下载版 `/Users/dean/Downloads/sub2api-source`（0.2.21-yoshub.29）。本报告的优化建议来自源码对比；本次另对 VM/IPv6 兼容边界运行本地回归测试，未调用真实上游。SmartWS/BPS 的候选优化尚未实施。
 
 ## 结论与实施优先级

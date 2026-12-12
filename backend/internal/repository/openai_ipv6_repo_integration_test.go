@@ -54,7 +54,10 @@ func TestOpenAIIPv6RepositoryLifecycle(t *testing.T) {
 	_, err = integrationDB.Exec("UPDATE proxies SET backup_proxy_id=$2 WHERE id=$1", foreign.original, b.ManagedProxyID)
 	require.Error(t, err)
 
-	for _, assignment := range []string{"proxy_id=NULL", "extra=extra-'openai_ipv6_bound'", "deleted_at=NOW()", "extra=extra||'{\"openai_excel_bps\":true}'::jsonb"} {
+	// A legacy switch in an old snapshot must not invalidate the native binding.
+	_, err = integrationDB.Exec(`UPDATE accounts SET extra=extra||'{"openai_excel_bps":true}'::jsonb WHERE id=$1`, f.parent)
+	require.NoError(t, err)
+	for _, assignment := range []string{"proxy_id=NULL", "extra=extra-'openai_ipv6_bound'", "deleted_at=NOW()"} {
 		_, err = integrationDB.Exec("UPDATE accounts SET "+assignment+" WHERE id=$1", f.parent)
 		require.Error(t, err)
 	}

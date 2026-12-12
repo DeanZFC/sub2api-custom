@@ -649,9 +649,6 @@ func (s *defaultOpenAIAccountScheduler) selectBySessionHash(
 		clearBinding()
 		return nil, false, nil
 	}
-	if s.service.shouldYieldStickyToExcelBPS(ctx, account, req.GroupID, req.Platform, req.RequestedModel, req.RequireCompact, req.ExcludedIDs, req.RequiredCapability, req.RequiredImageCapability, req.RequiredTransport) {
-		return nil, true, nil
-	}
 	if s.service.openAICodexTicketShouldYieldSticky(ctx, account, req.GroupID, req.Platform, req.RequestedModel, req.RequireCompact, req.ExcludedIDs) {
 		return nil, true, nil
 	}
@@ -993,7 +990,7 @@ func (s *defaultOpenAIAccountScheduler) buildOpenAIAccountLoadPlan(
 	if req.RequireCompact {
 		candidates = make([]openAIAccountCandidateScore, 0, len(allCandidates))
 		for _, candidate := range allCandidates {
-			if openAICompactSupportTierForRequest(candidate.account, req.RequestedModel) == 0 {
+			if openAICompactSupportTier(candidate.account) == 0 {
 				staleSnapshotCompactRetry = append(staleSnapshotCompactRetry, candidate)
 				continue
 			}
@@ -1225,27 +1222,11 @@ func (s *defaultOpenAIAccountScheduler) buildOpenAISelectionOrder(
 		return append(primary, overflow...)
 	}
 
-	buildBPSPreferredOrder := func(pool []openAIAccountCandidateScore) []openAIAccountCandidateScore {
-		if req.Platform != PlatformOpenAI || strings.TrimSpace(req.RequestedModel) == "" {
-			return buildSelectionOrder(pool)
-		}
-		bps := make([]openAIAccountCandidateScore, 0, len(pool))
-		native := make([]openAIAccountCandidateScore, 0, len(pool))
-		for _, candidate := range pool {
-			if candidate.account.IsExcelBPSEnabledForModel(req.RequestedModel) {
-				bps = append(bps, candidate)
-			} else {
-				native = append(native, candidate)
-			}
-		}
-		return append(buildSelectionOrder(bps), buildSelectionOrder(native)...)
-	}
-
 	if req.RequireCompact {
 		supported := make([]openAIAccountCandidateScore, 0, len(plan.candidates))
 		unknown := make([]openAIAccountCandidateScore, 0, len(plan.candidates))
 		for _, candidate := range plan.candidates {
-			switch openAICompactSupportTierForRequest(candidate.account, req.RequestedModel) {
+			switch openAICompactSupportTier(candidate.account) {
 			case 2:
 				supported = append(supported, candidate)
 			case 1:
@@ -1253,15 +1234,15 @@ func (s *defaultOpenAIAccountScheduler) buildOpenAISelectionOrder(
 			}
 		}
 		selectionOrder := make([]openAIAccountCandidateScore, 0, len(plan.allCandidates))
-		selectionOrder = append(selectionOrder, buildBPSPreferredOrder(supported)...)
-		selectionOrder = append(selectionOrder, buildBPSPreferredOrder(unknown)...)
+		selectionOrder = append(selectionOrder, buildSelectionOrder(supported)...)
+		selectionOrder = append(selectionOrder, buildSelectionOrder(unknown)...)
 		if len(plan.staleSnapshotCompactRetry) > 0 && s.service.schedulerSnapshot != nil {
 			selectionOrder = append(selectionOrder, sortOpenAICompactRetryCandidates(plan.staleSnapshotCompactRetry)...)
 		}
 		return selectionOrder
 	}
 
-	return buildBPSPreferredOrder(plan.candidates)
+	return buildSelectionOrder(plan.candidates)
 }
 
 func sortOpenAICompactRetryCandidates(pool []openAIAccountCandidateScore) []openAIAccountCandidateScore {
@@ -1359,7 +1340,7 @@ func (s *defaultOpenAIAccountScheduler) tryAcquireOpenAISelectionOrderWithBudget
 			release(result, candidate.account.ID)
 			continue
 		}
-		if req.RequireCompact && openAICompactSupportTierForRequest(fresh, req.RequestedModel) == 0 {
+		if req.RequireCompact && openAICompactSupportTier(fresh) == 0 {
 			compactBlocked = true
 			release(result, candidate.account.ID)
 			continue
@@ -1478,7 +1459,7 @@ func (s *defaultOpenAIAccountScheduler) tryFallbackToWeightedSticky(
 		if !s.isAccountRequestCompatible(ctx, account, req) || !s.isAccountTransportCompatible(account, req.RequiredTransport, req.RequestedModel) {
 			continue
 		}
-		if req.RequireCompact && openAICompactSupportTierForRequest(account, req.RequestedModel) == 0 {
+		if req.RequireCompact && openAICompactSupportTier(account) == 0 {
 			continue
 		}
 		// Keep weighted sticky fallback subject to the same free-tier gate as the
@@ -1709,7 +1690,7 @@ func (s *defaultOpenAIAccountScheduler) selectByLoadBalanceCandidates(ctx contex
 		if account.PerformanceTrialDueAt == nil {
 			continue
 		}
-		if req.RequireCompact && openAICompactSupportTierForRequest(account, req.RequestedModel) == 0 {
+		if req.RequireCompact && openAICompactSupportTier(account) == 0 {
 			continue
 		}
 		if load := loadMap[account.ID]; load != nil && account.Concurrency > 0 && load.CurrentConcurrency >= account.TotalConcurrency() {
@@ -1874,7 +1855,7 @@ func openAICostOverflowExpanded(req OpenAIAccountScheduleRequest, plan openAIAcc
 	}
 	supported, unknown := 0, 0
 	for _, candidate := range plan.candidates {
-		switch openAICompactSupportTierForRequest(candidate.account, req.RequestedModel) {
+		switch openAICompactSupportTier(candidate.account) {
 		case 2:
 			supported++
 		case 1:
@@ -1950,7 +1931,7 @@ func (s *defaultOpenAIAccountScheduler) finishLoadBalanceSelectionFallback(
 			if fresh == nil || !s.isAccountTransportCompatible(fresh, req.RequiredTransport, req.RequestedModel) || !s.isAccountRequestCompatible(ctx, fresh, req) {
 				continue
 			}
-			if req.RequireCompact && openAICompactSupportTierForRequest(fresh, req.RequestedModel) == 0 {
+			if req.RequireCompact && openAICompactSupportTier(fresh) == 0 {
 				compactBlocked = true
 				continue
 			}
@@ -2072,7 +2053,7 @@ func (s *defaultOpenAIAccountScheduler) isAccountRequestCompatibleReason(ctx con
 		s.service.isUpstreamModelRestrictedByChannel(ctx, *req.GroupID, account, req.RequestedModel, req.RequireCompact) {
 		return false, "channel_upstream_restricted"
 	}
-	if !accountSupportsOpenAICapabilitiesForRequest(account, req.RequestedModel, req.RequiredCapability, req.RequiredImageCapability) {
+	if !accountSupportsOpenAICapabilities(account, req.RequiredCapability, req.RequiredImageCapability) {
 		return false, "capability_mismatch"
 	}
 	if vetoed, reason := openAIImageSizeVetoReason(ctx, account); vetoed {
@@ -2781,7 +2762,7 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 		}
 		acceptLegacyAccount := func(account *Account) bool {
 			return s.isOpenAIAccountTransportCompatible(account, requiredTransport, requestedModel) &&
-				accountSupportsOpenAICapabilitiesForRequest(account, requestedModel, requiredCapability, requiredImageCapability)
+				accountSupportsOpenAICapabilities(account, requiredCapability, requiredImageCapability)
 		}
 		if requiredTransport == OpenAIUpstreamTransportAny || requiredTransport == OpenAIUpstreamTransportHTTPSSE {
 			effectiveExcludedIDs := cloneExcludedAccountIDs(excludedIDs)
@@ -2887,16 +2868,6 @@ func accountSupportsOpenAICapabilities(account *Account, requiredCapability Open
 		account.SupportsOpenAIImageCapability(requiredImageCapability)
 }
 
-func accountSupportsOpenAICapabilitiesForRequest(account *Account, model string, endpoint OpenAIEndpointCapability, image OpenAIImagesCapability) bool {
-	if account != nil && image == "" && account.IsExcelBPSEnabledForModel(model) {
-		switch endpoint {
-		case OpenAIEndpointCapabilityChatCompletions, OpenAIEndpointCapabilityResponses:
-			return true
-		}
-	}
-	return accountSupportsOpenAICapabilities(account, endpoint, image)
-}
-
 func cloneExcludedAccountIDs(excludedIDs map[int64]struct{}) map[int64]struct{} {
 	if len(excludedIDs) == 0 {
 		return nil
@@ -2913,9 +2884,6 @@ func (s *OpenAIGatewayService) isOpenAIAccountTransportCompatible(account *Accou
 		return true
 	}
 	if s == nil || account == nil {
-		return false
-	}
-	if len(requestedModels) > 0 && account.IsExcelBPSEnabledForModel(requestedModels[0]) {
 		return false
 	}
 	if requiredTransport == OpenAIUpstreamTransportResponsesWebsocketV2Ingress {

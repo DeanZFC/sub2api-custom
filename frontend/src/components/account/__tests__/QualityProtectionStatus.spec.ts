@@ -113,7 +113,7 @@ describe('quality pause details', () => {
     await trigger().trigger('mouseenter'); await flushPromises()
     const cards = dialog()!.querySelectorAll('[data-intelligence-hold]')
     for (const text of ['model-a', '糖果题 · 异常', '回答 19，参考答案 21', '恢复进度 1/2']) expect(cards[0].textContent).toContain(text)
-    expect(cards[1].textContent).toContain('鹈鹕作品 · 人工否决')
+    expect(cards[1].textContent).toContain('作品 · 人工否决')
     expect(cards[1].textContent).toContain('没有自行车')
     expect(cards[1].textContent).not.toContain('糖果题')
     expect(cards[2].textContent).toContain('该轮未保留分项明细')

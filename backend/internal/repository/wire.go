@@ -73,8 +73,6 @@ var ProviderSet = wire.NewSet(
 	NewCompositeModelRouteRepository,
 	NewAccountRepository,
 	NewAccountPerformanceRepository,
-	NewOpenAIOAuthReauthRepository,
-	NewOpenAICredentialEncryptor,
 	NewCodexHarvestNodeRepository,
 	NewCodexHarvestFlowRepository,
 	NewAdminAccountRepository,

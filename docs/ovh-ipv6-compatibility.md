@@ -25,7 +25,7 @@
 
 ## 主应用使用边界
 
-账号接入首轮限定原生 OpenAI OAuth 母账号及其继承出口的影子。Excel OAuth/BPS、Agent Identity、API Key、其他平台和仍有 VM 退休/旧 IPv6 绑定的账号不能叠加 OVH 分配；内容审核 Key 通过独立入口使用。此限制避免绕过现有 BPS 的授权与 Mihomo/IP 池；不替换这些传输逻辑。
+账号接入首轮限定原生 OpenAI OAuth 母账号及其继承出口的影子。Agent Identity、API Key、其他平台和仍有 VM 退休/旧 IPv6 绑定的账号不能叠加 OVH 分配；内容审核 Key 通过独立入口使用。
 
 代理页可开启新地址分配、预领取待绑定地址、查看实际租约及存储统计；开关只控制新分配，关闭不解除已有地址。创建/导入/批量操作须明确选择 OVH 模式，普通 random/least_used 不选取托管地址，公共出口池也排除仍保留绑定的退休 VM 代理。账号更换或删除固定出口前，需要停用母账号与全部影子并核实在途请求为零；修改名称等不改变出口的编辑无需停用。切换到轮转代理池时先解除固定出口，再设置代理池，系统不会静默截成一个普通代理。
 
@@ -95,7 +95,7 @@ OpenAI 与 TypeSafe 的 Key 分开管理，同一字符串在两个引擎中使�
 
 ## 2026-11-13 本地验证记录
 
-- `go test -tags=unit ./...`：73 个有测试的包通过，包含现有 SmartWS/BPS/票据/影子/计费相关回归。
+- `go test -tags=unit ./...`：73 个有测试的包通过，包含现有 SmartWS/票据/影子/计费相关回归。
 - `go test -tags=integration ./internal/repository -count=1 -timeout=10m`：完整仓库集成回归通过，使用临时 PostgreSQL 18.1 和 Redis 8.4。全量验证发现的普通 JSON extra 与延迟触发器兼容问题已修复。
 - 新旧 IPv6、审核 Key、实际 AdminService 的专项集成再次通过：涵盖创建、预留绑定、活跃账号同出口编辑、在途请求与影子排空、批量独占换址、事务回滚、控制 origin 变更、退役重试、普通账号 JSON/DDL 兼容。
 - 新 daemon/client 及审核 Key 的 race 测试通过；daemon Linux amd64 和主服务本地构建通过。

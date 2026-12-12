@@ -11,6 +11,9 @@ import (
 // 设计为包级函数（非任何 service 的方法），以便 OpenAIGatewayService / OpenAIQuotaService /
 // AccountUsageService 等不同接收者共享同一实现。
 func resolveCredentialAccount(ctx context.Context, repo AccountRepository, account *Account) (*Account, error) {
+	if account.hasRetiredOAuthClient() {
+		return nil, errRetiredOAuthClient
+	}
 	if account == nil || !account.IsShadow() {
 		return account, nil
 	}
@@ -26,11 +29,11 @@ func resolveCredentialAccount(ctx context.Context, repo AccountRepository, accou
 	if parent.IsShadow() {
 		return nil, fmt.Errorf("spark shadow parent %d is itself a shadow", parent.ID)
 	}
+	if parent.hasRetiredOAuthClient() {
+		return nil, errRetiredOAuthClient
+	}
 	if !parent.IsOpenAIOAuth() {
 		return nil, fmt.Errorf("spark shadow parent %d is not OpenAI OAuth", parent.ID)
-	}
-	if parent.IsExcelOAuth() {
-		return nil, fmt.Errorf("spark shadow parent %d uses Excel OAuth; native Codex credentials are required", parent.ID)
 	}
 	return parent, nil
 }

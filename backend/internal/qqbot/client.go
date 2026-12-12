@@ -643,14 +643,15 @@ func (s *Service) sendFormattedWithKeyboard(ctx context.Context, c Config, j Job
 			text = strings.TrimLeft(text, "\n")
 		}
 		if len(img) > 0 {
-			material, err := s.uploadMarkdownImage(ctx, c, img)
-			if material.ID != "" {
-				defer s.releaseMarkdownImage(ctx, c, material.ID)
-			}
+			size, _, err := image.DecodeConfig(bytes.NewReader(img))
 			if err != nil {
 				return fmt.Errorf("%w: %w", errGroupImageUpload, err)
 			}
-			prefix += "![群宠](" + material.URL + ")\n"
+			material, err := s.markdownImageFor(ctx, c, img)
+			if err != nil {
+				return fmt.Errorf("%w: %w", errGroupImageUpload, err)
+			}
+			prefix += fmt.Sprintf("![群宠 #%dpx #%dpx](%s)\n", size.Width, size.Height, material.URL)
 		}
 		// GROUP_AT_MESSAGE_CREATE already has QQ's automatic mention.
 		// Store exactly the delivered body, without our mention prefix.

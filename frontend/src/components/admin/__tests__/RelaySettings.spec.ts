@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent } from 'vue'
 import CodexTicketSettings from '../settings/CodexTicketSettings.vue'
-import ExcelBPSImageSettings from '../settings/ExcelBPSImageSettings.vue'
 
 const { getSettings, updateSettings, getAll, showSuccess } = vi.hoisted(() => ({
   getSettings: vi.fn(), updateSettings: vi.fn(), getAll: vi.fn(), showSuccess: vi.fn()
@@ -74,41 +73,5 @@ describe('independently saved relay settings', () => {
     await wrapper.get('form').trigger('submit')
     expect(updateSettings).not.toHaveBeenCalled()
     expect(wrapper.get('[role="alert"]').text()).toContain('内核')
-  })
-
-  it('keeps saving disabled when initial settings cannot be read', async () => {
-    getSettings.mockRejectedValue(new Error('read failed'))
-    const wrapper = mount(ExcelBPSImageSettings, options); wrappers.push(wrapper)
-    await flushPromises()
-    expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
-    await wrapper.get('form').trigger('submit')
-    expect(updateSettings).not.toHaveBeenCalled()
-  })
-
-  it('requires a credential-free HTTPS origin for relay mode and validates resource budgets', async () => {
-    getSettings.mockResolvedValue({ excel_bps_image_relay_enabled: true, excel_bps_image_base_url: 'https://relay.example' })
-    const wrapper = mount(ExcelBPSImageSettings, options); wrappers.push(wrapper)
-    await flushPromises()
-    await wrapper.get('#excel-bps-image-base-url').setValue('https://user:pass@relay.example')
-    await wrapper.get('form').trigger('submit')
-    expect(updateSettings).not.toHaveBeenCalled()
-    await wrapper.get('#excel-bps-image-base-url').setValue('https://relay.example')
-    await wrapper.get('#excel-bps-image-body-limit').setValue(128)
-    await wrapper.get('#excel-bps-image-budget').setValue(512)
-    await wrapper.get('form').trigger('submit')
-    expect(updateSettings).not.toHaveBeenCalled()
-    await wrapper.get('#excel-bps-image-budget').setValue(1024)
-    await wrapper.get('form').trigger('submit')
-    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ excel_bps_image_base_url: 'https://relay.example', excel_bps_image_budget_mib: 1024 }))
-  })
-
-  it('allows native image mode without a relay URL and keeps image-only payloads', async () => {
-    getSettings.mockResolvedValue({ excel_bps_image_relay_enabled: true, excel_bps_image_mode: 'native', site_name: 'keep' })
-    const wrapper = mount(ExcelBPSImageSettings, options); wrappers.push(wrapper)
-    await flushPromises()
-    await wrapper.get('form').trigger('submit')
-    expect(updateSettings).toHaveBeenCalledOnce()
-    expect(updateSettings.mock.calls[0]![0]).toMatchObject({ excel_bps_image_mode: 'native', excel_bps_image_base_url: '' })
-    expect(updateSettings.mock.calls[0]![0]).not.toHaveProperty('site_name')
   })
 })

@@ -92,7 +92,7 @@ func (r *OpenAITokenRefresher) CacheKey(account *Account) string {
 
 // CanRefresh 检查是否能处理此账号
 func (r *OpenAITokenRefresher) CanRefresh(account *Account) bool {
-	if account.IsRetiredVMRoute() {
+	if account.IsRetiredVMRoute() || account.hasRetiredOAuthClient() {
 		return false
 	}
 	if account.IsCredentialShadow() {

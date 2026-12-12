@@ -269,8 +269,8 @@ func (s *adminServiceImpl) bulkUpdateManagedProxyAccounts(ctx context.Context, i
 }
 
 func validateOVHIPv6Eligibility(a *Account) error {
-	if a == nil || !a.IsOpenAIOAuth() || a.IsOpenAIAgentIdentity() || a.IsExcelOAuth() || a.Extra["openai_excel_bps"] == true || a.IsRetiredVMRoute() || a.IsOpenAIIPv6Bound() {
-		return infraerrors.BadRequest("OVH_IPV6_INELIGIBLE", "OVH 固定 IPv6 仅支持原生 OpenAI OAuth，不能与 Excel BPS、Agent Identity、旧固定 IPv6 或 VM 路由叠加")
+	if a == nil || !a.IsOpenAIOAuth() || a.IsOpenAIAgentIdentity() || a.hasRetiredOAuthClient() || a.IsRetiredVMRoute() || a.IsOpenAIIPv6Bound() {
+		return infraerrors.BadRequest("OVH_IPV6_INELIGIBLE", "OVH 固定 IPv6 仅支持原生 OpenAI OAuth，不能与 Agent Identity、旧固定 IPv6 或 VM 路由叠加")
 	}
 	return nil
 }

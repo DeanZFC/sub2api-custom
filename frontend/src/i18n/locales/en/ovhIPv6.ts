@@ -26,7 +26,7 @@ export default {
   fixedBindingLimit: 'Account limit: 1 (fixed)',
   manualBindingOnly: 'Only change binding limits for manually imported proxies',
   mode: { ovh_ipv6: 'Allocate a new OVH IPv6', random: 'Select a random proxy', least_used: 'Select the least-used manual proxy' },
-  allocateOnSave: 'Allocate dedicated IPv6 on save for native OpenAI OAuth parent accounts only. Excel/BPS, Agent Identity, shadow accounts and retired VM routes are excluded. Allocation failures are returned as errors.',
+  allocateOnSave: 'Allocate dedicated IPv6 on save for native OpenAI OAuth parent accounts only. Agent Identity, shadow accounts and retired VM routes are excluded. Allocation failures are returned as errors.',
   oauthTiming: 'Automatic allocation happens when saving the account. For a fixed authorization or validation egress, first add a reserved IPv6 to the IP pool and select it here.',
   reserved: 'Awaiting assignment',
   addSingle: 'Add OVH IPv6',

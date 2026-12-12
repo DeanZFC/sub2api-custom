@@ -785,44 +785,6 @@ func lockAndMergeAccountProbeExtra(
 		}
 	}
 	extra := service.MergeOpenAICodexTicketExtra(service.StripRetiredAccountExtra(copyJSONMap(normalizeJSONMap(account.Extra))), currentExtra)
-	extra = service.MergeExcelBPS403Marker(extra, currentExtra)
-	// A login may finish after the service validated this edit. Its callback also
-	// locks the account first, so recheck a submitted pending marker under this
-	// row lock before persisting it over the newly completed grant.
-	if _, pendingSupplied := extra[service.ExcelBPSAuthorizationPendingKey]; pendingSupplied {
-		if extra["openai_excel_bps"] != true || account.IsExcelOAuth() {
-			delete(extra, service.ExcelBPSAuthorizationPendingKey)
-		} else {
-			if err := rows.Close(); err != nil {
-				return nil, err
-			}
-			grantRows, err := client.QueryContext(ctx, `SELECT EXISTS (SELECT 1 FROM openai_excel_oauth_credentials WHERE account_id=$1 AND credentials_ciphertext<>'')`, account.ID)
-			if err != nil {
-				return nil, err
-			}
-			var exists bool
-			if !grantRows.Next() {
-				err = grantRows.Err()
-				if err == nil {
-					err = sql.ErrNoRows
-				}
-			} else {
-				err = grantRows.Scan(&exists)
-			}
-			closeErr := grantRows.Close()
-			if err != nil {
-				return nil, err
-			}
-			if closeErr != nil {
-				return nil, closeErr
-			}
-			if exists {
-				delete(extra, service.ExcelBPSAuthorizationPendingKey)
-			} else {
-				extra[service.ExcelBPSAuthorizationPendingKey] = true
-			}
-		}
-	}
 	for _, key := range []string{
 		service.UpstreamBillingProbeEnabledExtraKey,
 		service.UpstreamBillingRateSyncEnabledExtraKey,
@@ -3101,7 +3063,7 @@ func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates m
 	if scoped := r.accountTransactionScope(ctx); scoped != r {
 		return scoped.UpdateExtra(ctx, id, updates)
 	}
-	updates = stripExcelBPS403MarkerUpdates(stripCodexFingerprintSeedFromExtraUpdate(service.StripRetiredAccountExtra(updates)))
+	updates = stripCodexFingerprintSeedFromExtraUpdate(service.StripRetiredAccountExtra(updates))
 	if len(updates) == 0 {
 		return nil
 	}
@@ -3141,12 +3103,6 @@ func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates m
 	extraExpression := "COALESCE(extra, '{}'::jsonb) || $1::jsonb"
 	if clearProbeSnapshot {
 		extraExpression = "(" + extraExpression + ") - 'upstream_billing_probe'"
-	}
-	if _, requested := updates["openai_excel_bps"]; requested {
-		extraExpression = reconcileExcelAuthorizationSQL(extraExpression, "credentials")
-		if updates["openai_excel_bps"] == true {
-			extraExpression = "(" + extraExpression + ") - 'openai_excel_bps_403_disabled_at' - 'openai_excel_bps_403_last_probe_at'"
-		}
 	}
 	if service.ShouldEnsureCodexFingerprintSeedForExtraUpdates(updates) {
 		extraExpression = ensureCodexFingerprintSeedSQL(extraExpression)
@@ -3404,7 +3360,7 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	updates.Extra = stripExcelBPS403MarkerUpdates(stripCodexFingerprintSeedFromExtraUpdate(service.StripRetiredAccountExtra(updates.Extra)))
+	updates.Extra = stripCodexFingerprintSeedFromExtraUpdate(service.StripRetiredAccountExtra(updates.Extra))
 
 	setClauses := make([]string, 0, 8)
 	args := make([]any, 0, 8)
@@ -3532,12 +3488,10 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 				" AND COALESCE(btrim("+credentialPlaceholder+"::jsonb ->> 'account_mode') <> 'zen', true) IS NOT TRUE")
 	}
 
-	_, reconcileExcelSwitch := updates.Extra["openai_excel_bps"]
-	reconcileExcel := reconcileExcelSwitch || len(updates.Credentials) > 0
 	_, changesBaseURL := updates.Credentials["base_url"]
 	_, explicitTier := updates.Extra[service.OpenAIIgnoreDefaultServiceTierDowngradeExtraKey]
 	resetTier := changesBaseURL && !explicitTier
-	if reconcileExcel || resetTier || len(updates.Extra) > 0 || len(ollamaGroupIdentityChanges) > 0 || len(opencodeGroupIdentityChanges) > 0 || ollamaProxyIdentityChanged != "" || updates.EnsureCodexFingerprintSeed {
+	if resetTier || len(updates.Extra) > 0 || len(ollamaGroupIdentityChanges) > 0 || len(opencodeGroupIdentityChanges) > 0 || ollamaProxyIdentityChanged != "" || updates.EnsureCodexFingerprintSeed {
 		extraExpression := "COALESCE(extra, '{}'::jsonb)"
 		if resetTier {
 			extraExpression = "(CASE WHEN platform = 'openai' AND (credentials ->> 'base_url') IS DISTINCT FROM (" + credentialPlaceholder + "::jsonb ->> 'base_url') THEN " + extraExpression + " - '" + service.OpenAIIgnoreDefaultServiceTierDowngradeExtraKey + "' ELSE " + extraExpression + " END)"
@@ -3550,30 +3504,6 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 			extraExpression += " || $" + itoa(idx) + "::jsonb"
 			args = append(args, payload)
 			idx++
-			if enabled, exists := updates.Extra["openai_excel_bps"].(bool); exists && !enabled {
-				extraExpression = "(" + extraExpression + ") - 'openai_excel_bps' - 'openai_excel_bps_models' - 'openai_excel_bps_cache_creation_as_input' - 'openai_excel_bps_auto_disable_on_403' - 'openai_excel_bps_auto_move_on_403' - 'openai_excel_bps_403_target_group_id' - 'openai_excel_bps_mihomo'"
-			} else {
-				// Turning the protocol back on acknowledges an automatic 403 shutdown.
-				if enabled {
-					extraExpression = "(" + extraExpression + ") - 'openai_excel_bps_403_disabled_at' - 'openai_excel_bps_403_last_probe_at'"
-				}
-				// JSON null is a present scope and would disable every model.
-				// Remove the key to restore the all-models routing contract.
-				if scope, exists := updates.Extra["openai_excel_bps_models"]; exists && scope == nil {
-					extraExpression = "(" + extraExpression + ") - 'openai_excel_bps_models'"
-				}
-				if enabled, exists := updates.Extra["openai_excel_bps_cache_creation_as_input"].(bool); exists && !enabled {
-					extraExpression = "(" + extraExpression + ") - 'openai_excel_bps_cache_creation_as_input'"
-				}
-				if enabled, exists := updates.Extra["openai_excel_bps_auto_disable_on_403"].(bool); exists && !enabled {
-					extraExpression = "(" + extraExpression + ") - 'openai_excel_bps_auto_disable_on_403'"
-				}
-				if enabled, exists := updates.Extra[service.ExcelBPSAutoMoveOn403Key].(bool); exists && !enabled {
-					extraExpression = "(" + extraExpression + ") - 'openai_excel_bps_auto_move_on_403' - 'openai_excel_bps_403_target_group_id'"
-				} else if target, exists := updates.Extra[service.ExcelBPS403TargetGroupIDKey]; exists && target == nil {
-					extraExpression = "(" + extraExpression + ") - 'openai_excel_bps_403_target_group_id'"
-				}
-			}
 			if upstreamBillingProbeExplicitlyDisabled(updates.Extra) || upstreamBillingProbeSnapshotClearRequested(updates.Extra) {
 				extraExpression = "(" + extraExpression + ") - 'upstream_billing_probe'"
 			}
@@ -3643,13 +3573,6 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 		}
 		if len(caseBranches) > 0 {
 			extraExpression = "CASE" + strings.Join(caseBranches, "") + " ELSE " + extraExpression + " END"
-		}
-		if reconcileExcel {
-			credentialsExpression := "credentials"
-			if credentialPlaceholder != "" {
-				credentialsExpression = "COALESCE(credentials, '{}'::jsonb) || " + credentialPlaceholder + "::jsonb"
-			}
-			extraExpression = reconcileExcelAuthorizationSQL(extraExpression, credentialsExpression)
 		}
 		if updates.EnsureCodexFingerprintSeed {
 			extraExpression = ensureCodexFingerprintSeedSQL(extraExpression)

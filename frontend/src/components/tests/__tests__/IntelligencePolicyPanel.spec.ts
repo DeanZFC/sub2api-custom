@@ -194,6 +194,42 @@ describe('intelligence monitoring policy', () => {
     expect(w.get('[data-policy-id="9"]').text()).toContain('Nightly')
     w.unmount()
   })
+  it('uses the common efforts from scope and restores the preferred level when targets change back', async () => {
+    api.scope.mockImplementation(async (_groups, models: string[]) => ({
+      targets: models.length, account_ids: [1], group_counts: { 1: 1 },
+      reasoning_efforts: models.length === 1 ? ['high', 'xhigh', 'max'] : ['high'],
+    }))
+    const w = mountPanel([{ ...plan, reasoning_effort: 'xhigh' }])
+    await w.get('[data-edit-policy]').trigger('click')
+    await flushPromises()
+    const select = w.get<HTMLSelectElement>('[data-intelligence-effort]')
+    expect(Array.from(select.element.options, o => o.value)).toEqual(['default', 'high', 'xhigh', 'max'])
+    expect(select.element.value).toBe('xhigh')
+    await select.setValue('max')
+    await w.get('input[value="gpt-b"]').setValue(true)
+    await flushPromises()
+    expect(select.element.value).toBe('default')
+    expect(w.get('[role="status"]').text()).toContain('max')
+    await w.get('input[value="gpt-b"]').setValue(false)
+    await flushPromises()
+    expect(select.element.value).toBe('max')
+    expect(w.find('[role="status"]').exists()).toBe(false)
+    w.unmount()
+  })
+  it('saves model default when the server explicitly reports no common effort', async () => {
+    api.scope.mockResolvedValue({ targets: 1, account_ids: [1], group_counts: { 1: 1 }, reasoning_efforts: [] })
+    const w = mountPanel([{ ...plan, reasoning_effort: 'high' }])
+    await w.get('[data-edit-policy]').trigger('click')
+    await flushPromises()
+    const select = w.get<HTMLSelectElement>('[data-intelligence-effort]').element
+    expect(Array.from(select.options, o => o.value)).toEqual(['default'])
+    expect(w.get('[role="status"]').text()).toContain('high')
+    api.update.mockResolvedValue(plan)
+    await w.get('[data-save-policy]').trigger('click')
+    await flushPromises()
+    expect(api.update).toHaveBeenCalledWith(9, expect.objectContaining({ reasoning_effort: 'default' }))
+    w.unmount()
+  })
   it('restores and submits an explicitly selected model-default effort', async () => {
     const existing = {
       ...plan,

@@ -140,6 +140,9 @@ func (p *OpenAITokenProvider) GetAccessToken(ctx context.Context, account *Accou
 		return "", errors.New("not an openai oauth account")
 	}
 
+	if account.hasRetiredOAuthClient() {
+		return "", errRetiredOAuthClient
+	}
 	cacheKey := OpenAITokenCacheKey(account)
 
 	// 1) Try cache first.

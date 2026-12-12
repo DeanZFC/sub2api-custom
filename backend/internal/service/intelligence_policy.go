@@ -183,10 +183,18 @@ func (a *Account) IntelligenceMonitoringEligible(now time.Time) bool {
 // SupportsIntelligenceModel checks the upstream target that would receive the
 // text probe, including account aliases and native passthrough behavior.
 func (a *Account) SupportsIntelligenceModel(model string) bool {
+	return a.intelligenceTargetModel(model) != ""
+}
+
+func (a *Account) intelligenceTargetModel(model string) string {
 	if a == nil || !intelligenceTextModel(model) || !a.IsModelSupported(model) {
-		return false
+		return ""
 	}
-	return intelligenceTextModel(resolveOpenAIAccountUpstreamModelForRequest(a, model, false))
+	target := resolveOpenAIAccountUpstreamModelForRequest(a, model, false)
+	if !intelligenceTextModel(target) {
+		return ""
+	}
+	return target
 }
 
 func intelligenceTextModel(model string) bool {

@@ -38,7 +38,6 @@ func TestCodexTicketSendRechecksPersistedAccount(t *testing.T) {
 		{"token", func(a *Account) { a.Credentials["access_token"] = "refreshed" }},
 		{"groups", func(a *Account) { a.GroupIDs = []int64{2} }},
 		{"proxy", func(a *Account) { id := int64(9); a.ProxyID = &id }},
-		{"bps_protocol", func(a *Account) { a.Extra["openai_excel_bps"] = true }},
 		{"vm_route", func(a *Account) { a.Extra["openai_vm_bound"] = true }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

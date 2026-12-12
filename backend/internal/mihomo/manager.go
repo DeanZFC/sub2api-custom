@@ -61,8 +61,6 @@ type Status struct {
 	Endpoint          string                   `json:"endpoint"`
 	Supported         bool                     `json:"supported"`
 	NodeStates        []NodeStatus             `json:"node_states"`
-	BPSWarmPool       BPSWarmStatus            `json:"bps_warm_pool"`
-	BPSIPWarmPool     BPSWarmStatus            `json:"bps_ip_warm_pool"`
 }
 
 type NodeStatus struct {
@@ -98,17 +96,6 @@ type saved struct {
 }
 
 type Manager struct {
-	bpsWarmMu     sync.Mutex
-	bpsWarmTarget int
-	bpsMu         sync.Mutex
-	bpsPorts      map[string]int
-	bpsSessions   map[string]*bpsSession
-	bpsHealth     map[string]*bpsNodeHealth
-	bpsDynamic    map[string]bool                     // configured dynamic outbound identities; protected by bpsMu
-	bpsProbe      func(context.Context, string) error // isolated tests only
-	bpsStaticMode bool                                // dedicated static (IP 管理) pool: no kernel, no listeners
-	bpsStatic     map[string]string                   // static node key -> upstream proxy URL; protected by bpsMu
-
 	astraGate            sync.RWMutex
 	astraLanes           chan int
 	countryLookupURL     string // test-only override; administrators cannot change the lookup target
@@ -147,8 +134,6 @@ func New(dir string) *Manager {
 
 func (m *Manager) Status() Status {
 	s := m.baseStatus()
-	s.BPSWarmPool = m.BPSWarmStatus()
-	s.BPSIPWarmPool = bpsStaticManager.BPSWarmStatus()
 	return s
 }
 func (m *Manager) baseStatus() Status {
@@ -796,11 +781,6 @@ func (m *Manager) collectionConfig(s saved, ports []int) ([]byte, error) {
 		}
 		listeners = append(listeners, map[string]any{"name": "STATIC-" + name, "type": "mixed", "listen": "127.0.0.1", "port": binding.Port, "proxy": target})
 	}
-	bpsListeners, err := m.bpsListeners(s)
-	if err != nil {
-		return nil, err
-	}
-	listeners = append(listeners, bpsListeners...)
 	astraNames := []string{"REJECT"}
 	for _, node := range astraNodes(s) {
 		astraNames = append(astraNames, node.ID)
@@ -857,11 +837,6 @@ func (m *Manager) start(ctx context.Context, path, secret string) error {
 	for lane := 0; lane < defaultCollectLanes; lane++ {
 		ports = append(ports, fmt.Sprintf("127.0.0.1:%d", collectPort+lane))
 	}
-	m.bpsMu.Lock()
-	for _, port := range m.bpsPorts {
-		ports = append(ports, fmt.Sprintf("127.0.0.1:%d", port))
-	}
-	m.bpsMu.Unlock()
 	for lane := 0; lane < AstraLanes; lane++ {
 		ports = append(ports, fmt.Sprintf("127.0.0.1:%d", astraPort+lane))
 	}

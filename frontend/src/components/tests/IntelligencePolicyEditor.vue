@@ -46,6 +46,9 @@
             {{ t('common.retry') }}
           </button>
         </fieldset>
+        <p v-if="effortUnavailable" role="status" class="text-sm text-amber-700 dark:text-amber-300">
+          {{ tr('effortUnavailable', { effort: preferredEffort }) }}
+        </p>
         <div v-if="plan?.excluded_account_ids?.length" class="space-y-1 text-sm">
           <p class="input-hint">{{ tr('legacyExclusions', { count: plan.excluded_account_ids.length }) }}</p>
           <label class="flex items-center gap-2">
@@ -69,7 +72,7 @@
           <div class="mt-2 grid gap-2 sm:grid-cols-2">
             <label class="input-label"
               >{{ t('admin.tests.reasoningEffort') }}
-              <select v-model="effort" class="input w-full" data-intelligence-effort :disabled="busy">
+              <select v-model="effort" class="input w-full" data-intelligence-effort :disabled="busy || !coverage || scopePending">
                 <option v-for="level in effortOptions" :key="level" :value="level">{{ effortLabel(level) }}</option>
               </select>
             </label>
@@ -188,14 +191,21 @@ const availableModels = ref<string[]>([]),
   catalogRefresh = ref(0)
 const error = ref(''),
   busy = ref(false)
-const effort = ref(props.plan?.protection?.intelligence?.model_default_effort ? 'default' : props.plan?.reasoning_effort || 'high')
+const preferredEffort = ref(props.plan?.protection?.intelligence?.model_default_effort ? 'default' : props.plan?.reasoning_effort || 'high')
 const effortLabel = (level: string) => (level === 'default' ? tr('defaultEffort') : level)
-const effortOptions = computed(() => [
-  ...new Set(['default', 'low', 'medium', 'high', ...(props.plan?.reasoning_effort ? [props.plan.reasoning_effort] : [])]),
-])
 const coverage = ref<IntelligenceScope>(),
   scopePending = ref(false),
   scopeError = ref(false)
+const effortOptions = computed(() => {
+  // Only older servers omit this field. An empty array means model default only.
+  const levels = coverage.value?.reasoning_efforts ?? ['low', 'medium', 'high', preferredEffort.value]
+  return [...new Set(['default', ...levels])]
+})
+const effortUnavailable = computed(() => !effortOptions.value.includes(preferredEffort.value))
+const effort = computed({
+  get: () => effortUnavailable.value ? 'default' : preferredEffort.value,
+  set: (value: string) => { preferredEffort.value = value },
+})
 watch(
   [groupIds, modelIds, excludedIds, catalogRefresh],
   async ([groups, models, excluded], _, cleanup) => {

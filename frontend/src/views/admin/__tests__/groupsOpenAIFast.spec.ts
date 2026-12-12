@@ -60,7 +60,6 @@ describe("groupsOpenAIFast", () => {
 
   it("provides localized tier labels and states protocol and billing limits", () => {
     for (const { groups: { openaiFast } } of [zh, en]) {
-      expect(openaiFast.hint).toContain("Excel BPS");
       expect(openaiFast).toMatchObject({
         title: expect.any(String),
         force: expect.any(String),

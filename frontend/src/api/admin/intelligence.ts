@@ -66,6 +66,7 @@ export async function reviewPolicyArtwork(id: number, verdict: 'pass' | 'fail', 
 
 export interface IntelligenceScope {
   targets: number
+  reasoning_efforts?: string[]
   account_ids: number[]
   group_counts: Record<string, number>
 }

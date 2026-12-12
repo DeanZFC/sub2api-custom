@@ -463,7 +463,7 @@ func (r *proxyRepository) ListActive(ctx context.Context) ([]service.Proxy, erro
 	return outProxies, nil
 }
 
-// Active lists feed shared BPS/harvest pools as well as account selectors. A
+// Active lists feed shared harvest pools as well as account selectors. A
 // retired VM proxy remains in the database for recovery, but must never become
 // an ordinary shared exit. VM usernames are account IDs, not a reserved prefix.
 func (r *proxyRepository) sharedActiveProxyQuery() *dbent.ProxyQuery {

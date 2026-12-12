@@ -1649,6 +1649,8 @@ func filterSchedulerCredentials(credentials map[string]any) map[string]any {
 		// 裁掉后 Seedance 账号在选号阶段必然被剔除，表现为 /v1/models 能列出模型、
 		// 建任务恒定 503 seedance_no_eligible_account。
 		"openai_capabilities",
+		// 调度时需要识别已退役的 OAuth 客户端，避免把旧主凭据当成原生账号。
+		"client_id",
 		// Gemini 显式缓存的候选过滤（GeminiExplicitCacheExclusions）读本投影判定账号是否支持显式缓存：
 		// 官方地址、Vertex 认证方式与上游网关的显式缓存声明。缺这几个键时只能按类型粗筛，
 		// 不支持的账号要逐个选中后才被剔除。
@@ -1729,13 +1731,6 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 		"astra_model_disabled",
 		"astra_model_blocked_keys",
 		"astra_model_empty_mapping",
-		"openai_excel_bps",
-		"openai_excel_bps_auto_disable_on_403",
-		service.ExcelBPSAutoMoveOn403Key,
-		service.ExcelBPS403TargetGroupIDKey,
-		"openai_excel_bps_mihomo",
-		"openai_excel_bps_proxy_source",
-		"openai_excel_bps_models",
 		service.OpenAICodexSkipHarvestExtraKey,
 		// 透传账号显式开启按模型筛选后，候选过滤同样依赖本投影里的开关判定白名单。
 		"openai_passthrough_model_filter",
@@ -1784,7 +1779,7 @@ func filterSchedulerExtra(extra map[string]any) map[string]any {
 	}
 	filtered := make(map[string]any)
 	for _, key := range keys {
-		if value, ok := extra[key]; ok && (value != nil || key == "openai_excel_bps_models") {
+		if value, ok := extra[key]; ok && value != nil {
 			if key == service.UpstreamBillingProbeExtraKey {
 				filteredProbe := filterSchedulerUpstreamBillingProbe(value)
 				if filteredProbe == nil {

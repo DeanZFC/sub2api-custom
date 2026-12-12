@@ -71,7 +71,7 @@ func (r *accountRepository) ApplyAstraScheduling(ctx context.Context, id int64, 
 		return result, err
 	}
 	candidate := &service.Account{Platform: accountPlatform, Type: accountType, ParentAccountID: parentID, Credentials: credentials, Extra: extra}
-	if !service.IsOpenAICodexTicketHarvestAccount(candidate, false) {
+	if !service.IsOpenAICodexTicketHarvestAccount(candidate) {
 		return result, errors.New("configuration_changed")
 	}
 	var state astraActionState

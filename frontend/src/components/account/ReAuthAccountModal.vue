@@ -123,7 +123,6 @@
         :session-id="currentSessionId"
         :loading="currentLoading"
         :error="currentError"
-        :excel-oauth="isExcelOAuth"
         :show-help="isAnthropic"
         :show-proxy-warning="isAnthropic"
         :show-cookie-option="isAnthropic"
@@ -190,7 +189,7 @@ import {
   type AddMethod,
   type AuthInputMethod
 } from '@/composables/useAccountOAuth'
-import { useOpenAIOAuth, OPENAI_EXCEL_OAUTH_CLIENT_ID } from '@/composables/useOpenAIOAuth'
+import { useOpenAIOAuth } from '@/composables/useOpenAIOAuth'
 import { useGeminiOAuth } from '@/composables/useGeminiOAuth'
 import { useAntigravityOAuth } from '@/composables/useAntigravityOAuth'
 import type { Account } from '@/types'
@@ -238,7 +237,6 @@ const geminiOAuthType = ref<'code_assist' | 'google_one' | 'ai_studio'>('code_as
 
 // Computed - check platform
 const isOpenAI = computed(() => props.account?.platform === 'openai')
-const isExcelOAuth = computed(() => isOpenAI.value && props.account?.credentials?.client_id === OPENAI_EXCEL_OAUTH_CLIENT_ID)
 const isOpenAILike = computed(() => isOpenAI.value)
 const isGemini = computed(() => props.account?.platform === 'gemini')
 const isAnthropic = computed(() => props.account?.platform === 'anthropic')
@@ -329,7 +327,7 @@ const handleGenerateUrl = async () => {
   if (!props.account) return
 
   if (isOpenAILike.value) {
-    await openaiOAuth.generateAuthUrl(props.account.proxy_id, undefined, isExcelOAuth.value ? 'excel' : 'codex')
+    await openaiOAuth.generateAuthUrl(props.account.proxy_id)
   } else if (isGemini.value) {
     const creds = (props.account.credentials || {}) as Record<string, unknown>
     const tierId = typeof creds.tier_id === 'string' ? creds.tier_id : undefined
@@ -367,10 +365,6 @@ const handleExchangeCode = async () => {
       props.account.proxy_id
     )
     if (!tokenInfo) return
-    if (isExcelOAuth.value && tokenInfo.client_id !== OPENAI_EXCEL_OAUTH_CLIENT_ID) {
-      oauthClient.error.value = t('admin.accounts.oauth.openai.excelSessionMismatch')
-      return
-    }
 
     // Build credentials and extra info
     const credentials = oauthClient.buildCredentials(tokenInfo)

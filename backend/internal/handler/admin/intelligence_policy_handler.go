@@ -4,10 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -137,8 +135,7 @@ func (h *ScheduledTestHandler) ReviewIntelligenceArt(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"verdict": req.Verdict})
 }
 
-// Count the same account/model pairs as the execution snapshot. The response
-// contains only IDs and counts; account configuration stays with the service.
+// Preview the same targets and reasoning options used when saving the policy.
 func (h *GroupHandler) IntelligenceScope(c *gin.Context) {
 	var req struct {
 		Groups   []int64  `json:"group_ids" binding:"required,min=1,max=100,dive,gt=0"`
@@ -149,50 +146,14 @@ func (h *GroupHandler) IntelligenceScope(c *gin.Context) {
 		response.BadRequest(c, "invalid detection scope")
 		return
 	}
-	excluded := make(map[int64]bool, len(req.Excluded))
-	for _, id := range req.Excluded {
-		excluded[id] = true
+	scope, err := service.BuildIntelligenceScope(req.Groups, req.Models, req.Excluded, func(group int64) ([]service.Account, error) {
+		return h.adminService.ListAccountsForSchedulerScoreFilter(c.Request.Context(), service.PlatformOpenAI, "", "", "", group, "")
+	})
+	if err != nil {
+		response.InternalError(c, "unable to load detection scope")
+		return
 	}
-	seen := map[int64]int{}
-	counts := map[int64]int{}
-	now := time.Now()
-	ids := []int64{}
-	total := 0
-	for _, group := range req.Groups {
-		if _, ok := counts[group]; ok {
-			continue
-		}
-		accounts, err := h.adminService.ListAccountsForSchedulerScoreFilter(c.Request.Context(), service.PlatformOpenAI, "", "", "", group, "")
-		if err != nil {
-			response.InternalError(c, "unable to load detection scope")
-			return
-		}
-		counts[group] = 0
-		for i := range accounts {
-			a := &accounts[i]
-			if excluded[a.ID] || !a.IntelligenceMonitoringEligible(now) {
-				continue
-			}
-			n, ok := seen[a.ID]
-			if !ok {
-				for _, model := range req.Models {
-					if a.SupportsIntelligenceModel(model) {
-						n++
-					}
-				}
-				seen[a.ID] = n
-				if n > 0 || len(req.Models) == 0 {
-					ids = append(ids, a.ID)
-					total += n
-				}
-			}
-			if n > 0 || len(req.Models) == 0 {
-				counts[group]++
-			}
-		}
-	}
-	slices.Sort(ids)
-	c.JSON(http.StatusOK, gin.H{"account_ids": ids, "group_counts": counts, "targets": total})
+	c.JSON(http.StatusOK, scope)
 }
 
 func (h *ScheduledTestHandler) ReleaseIntelligenceHold(c *gin.Context) {

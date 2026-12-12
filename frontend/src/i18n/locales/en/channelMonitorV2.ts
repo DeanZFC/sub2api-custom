@@ -41,6 +41,7 @@ export default {
       legacyExclusions: 'This policy previously excluded {count} accounts.',
       includeLegacyAccounts: 'Clear previous exclusions and include accounts that support the selected models',
       defaultEffort: 'Model default',
+      effortUnavailable: 'Not all selected targets support {effort}. Model default will be used. You can change this under Checks and frequency.',
       groupUnavailable: 'Unavailable, deselect to remove',
       releaseConfirm: 'Release this policy’s hold on {model} for {account}? Other policy and manual restrictions still apply.',
       releaseHold: 'Release policy hold',

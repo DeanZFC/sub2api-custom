@@ -52,8 +52,6 @@
         </div>
       </section>
       <CodexTicketFeatureSettings v-if="activeTab === 'features'" />
-      <ExcelBPSProtocolSettings v-if="activeTab === 'features'" />
-      <ExcelBPSImageSettings v-if="activeTab === 'features'" />
       <!-- Independently saved settings stay outside this form. -->
       <form @submit.prevent="saveSettings" class="space-y-6" novalidate>
         <!-- Tab: Security — Admin API Key -->
@@ -9032,10 +9030,8 @@
 </template>
 
 <script setup lang="ts">
-import ExcelBPSProtocolSettings from '@/components/admin/settings/ExcelBPSProtocolSettings.vue'
 import CodexTicketFeatureSettings from '@/components/admin/settings/CodexTicketFeatureSettings.vue'
 import { FeatureFlags, resolveFeatureFlag } from '@/utils/featureFlags'
-import ExcelBPSImageSettings from '@/components/admin/settings/ExcelBPSImageSettings.vue'
 import { ref, reactive, computed, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { listPlatformIds } from "@/constants/platformCatalog";

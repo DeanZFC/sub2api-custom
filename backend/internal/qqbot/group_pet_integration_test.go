@@ -28,6 +28,9 @@ func TestGroupPetAdoptionAndGroupConversation(t *testing.T) {
 	var replies []qqTestReply
 	var photos []string
 	var mu sync.Mutex
+	uploads := 0
+	materials := make(map[string]markdownImage)
+	pictures := make(map[string]string)
 	const appearance = "一只四足着地、尾巴蓬松的橘猫，水彩风格"
 	var prepare struct {
 		Name string `json:"file_name"`
@@ -49,13 +52,14 @@ func TestGroupPetAdoptionAndGroupConversation(t *testing.T) {
 		require.Len(t, data, prepare.Size)
 		require.Equal(t, fmt.Sprintf("%x", md5.Sum(data)), prepare.MD5)
 		require.Equal(t, fmt.Sprintf("%x", sha1.Sum(data)), prepare.SHA1)
-		photos = append(photos, base64.StdEncoding.EncodeToString(data))
+		uploads++
+		pictures[prepare.Name] = base64.StdEncoding.EncodeToString(data)
 		w.Header().Set("ETag", `"`+prepare.MD5+`"`)
 	}))
 	defer put.Close()
-	const mediaURL = "qqbot-media://image/v1/test-image"
+	const mediaURL = "qqbot-media://image/v1/"
 	mode := ""
-	var attempts, released int
+	var attempts int
 	generations := 0
 	var editPrompts []string
 	var editSources []int
@@ -69,9 +73,7 @@ func TestGroupPetAdoptionAndGroupConversation(t *testing.T) {
 				Prompt string `json:"prompt"`
 			}
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
-			require.Contains(t, request.Prompt, appearance)
-			require.NotContains(t, request.Prompt, "Q 版")
-			require.NotContains(t, request.Prompt, "换装模板")
+			require.Equal(t, appearance, request.Prompt)
 			fmt.Fprintf(w, `{"data":[{"b64_json":"%s"}]}`, base64.StdEncoding.EncodeToString(testInputPNG(t)))
 		case "/v1/images/edits":
 			require.NoError(t, r.ParseMultipartForm(24<<20))
@@ -107,8 +109,28 @@ func TestGroupPetAdoptionAndGroupConversation(t *testing.T) {
 			fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"我们一起玩吧！"}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}`)
 		case "/token":
 			fmt.Fprint(w, `{"access_token":"test-only","expires_in":7200}`)
+		case "/v2/media-images":
+			require.Equal(t, http.MethodGet, r.Method)
+			if mode == "quota full" || mode == "upload rejected" {
+				fmt.Fprint(w, `{"images":[]}`)
+				return
+			}
+			if r.URL.Query().Get("cursor") == "" {
+				fmt.Fprint(w, `{"images":[],"next_cursor":"older+page"}`)
+				return
+			}
+			require.Equal(t, "older+page", r.URL.Query().Get("cursor"))
+			listed := make([]markdownImage, 0, len(materials))
+			for _, material := range materials {
+				listed = append(listed, material)
+			}
+			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"images": listed}))
 		case "/v2/media-images/prepare":
 			if mode == "upload rejected" {
+				http.Error(w, `{"code":40035006}`, http.StatusBadGateway)
+				return
+			}
+			if mode == "quota full" {
 				http.Error(w, `{"code":40035007}`, http.StatusBadRequest)
 				return
 			}
@@ -120,11 +142,9 @@ func TestGroupPetAdoptionAndGroupConversation(t *testing.T) {
 			var request map[string]string
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
 			require.Equal(t, map[string]string{"upload_id": "upload", "md5": prepare.MD5}, request)
-			fmt.Fprintf(w, `{"image_id":"pet","url":%q}`, mediaURL)
-		case "/v2/media-images/pet/delete":
-			require.Equal(t, http.MethodDelete, r.Method)
-			released++
-			fmt.Fprint(w, `{}`)
+			material := markdownImage{ID: prepare.Name, URL: mediaURL + prepare.Name, FileName: prepare.Name}
+			materials[prepare.Name] = material
+			require.NoError(t, json.NewEncoder(w).Encode(material))
 		case "/v2/groups/group/messages", "/v2/groups/other-group/messages":
 			reply := readQQTestReply(t, r)
 			attempts++
@@ -136,6 +156,12 @@ func TestGroupPetAdoptionAndGroupConversation(t *testing.T) {
 				case "connection lost":
 					panic(http.ErrAbortHandler)
 				}
+				start := strings.Index(reply.text(), mediaURL) + len(mediaURL)
+				end := strings.IndexByte(reply.text()[start:], ')')
+				require.NotEqual(t, -1, end)
+				name := reply.text()[start : start+end]
+				require.Contains(t, materials, name)
+				photos = append(photos, pictures[name])
 			}
 			replies = append(replies, reply)
 			fmt.Fprintf(w, `{"id":"sent-%d"}`, len(replies))
@@ -204,10 +230,9 @@ func TestGroupPetAdoptionAndGroupConversation(t *testing.T) {
 	require.NotContains(t, replies[0].text(), mediaURL)
 	require.Equal(t, 2, replies[1].MsgType)
 	require.Equal(t, 2, replies[1].Sequence)
-	require.Contains(t, replies[1].text(), "![群宠]("+mediaURL+")")
+	require.Contains(t, replies[1].text(), "![群宠 #600px #600px]("+mediaURL)
 	require.Contains(t, replies[1].text(), "穿搭：基础造型")
 	require.Equal(t, "群宠 喂食", replies[1].Keyboard.Content.Rows[0].Buttons[1].Action.Data)
-	require.Equal(t, 1, released)
 	send("group", "a", "feed", "团子，给你一颗草莓", groupMessageCreate)
 	send("group", "a", "feed", "团子，给你一颗草莓", groupAtMessageCreate)
 	require.Len(t, replies, 4)
@@ -215,6 +240,10 @@ func TestGroupPetAdoptionAndGroupConversation(t *testing.T) {
 	require.Contains(t, replies[3].text(), "亲密度 1")
 	require.Len(t, editPrompts, 1)
 	require.Contains(t, editPrompts[0], "草莓")
+	beforeView := uploads
+	send("group", "a", "look-again", "团团", groupMessageCreate)
+	require.Equal(t, beforeView, uploads)
+	require.Equal(t, photos[0], photos[len(photos)-1])
 	send("group", "a", "feed-again", "群宠 喂食", groupMessageCreate)
 	require.Contains(t, replies[len(replies)-1].text(), "一分钟")
 	send("group", "b", "feed-other", "群宠 喂食", groupMessageCreate)
@@ -262,6 +291,7 @@ func TestGroupPetAdoptionAndGroupConversation(t *testing.T) {
 	c, err = s.Config(ctx)
 	require.NoError(t, err)
 	send("group", "a", "chat", "团子，今天想做什么", groupMessageCreate)
+	require.Contains(t, replies[len(replies)-1].text(), "群宠：团子")
 	require.Contains(t, replies[len(replies)-1].text(), "我们一起玩吧")
 	require.NotNil(t, replies[len(replies)-1].Keyboard)
 	// Only a confirmed failure gets a text-and-buttons fallback.
@@ -270,6 +300,7 @@ func TestGroupPetAdoptionAndGroupConversation(t *testing.T) {
 		attempts, accepted, seq int
 	}{
 		{"upload rejected", 2, 2, 2},
+		{"quota full", 2, 2, 2},
 		{"message rejected", 3, 2, 3},
 		{"connection lost", 2, 1, 0},
 	} {
@@ -280,15 +311,18 @@ func TestGroupPetAdoptionAndGroupConversation(t *testing.T) {
 		require.Len(t, replies, sent+tc.accepted)
 		if tc.seq != 0 {
 			fallback := replies[len(replies)-1]
+			if mode == "quota full" {
+				require.Contains(t, fallback.text(), "QQ 素材库已满")
+			} else {
+				require.Contains(t, fallback.text(), "可以点「查看」再试")
+			}
 			require.NotContains(t, fallback.text(), mediaURL)
-			require.Contains(t, fallback.text(), "可以点「查看」再试")
 			require.Contains(t, fallback.text(), "饱食")
 			require.Equal(t, tc.seq, fallback.Sequence)
 			require.NotNil(t, fallback.Keyboard)
 		}
 	}
 	mode = ""
-	require.Equal(t, len(photos), released)
 	// A concurrent drawing owns the group lease; menus still work without another paid edit.
 	_, err = db.ExecContext(ctx, claimPetLeaseSQL, c.AppID, c.Sandbox, "group", "in-flight")
 	require.NoError(t, err)
@@ -343,6 +377,8 @@ func TestGroupPetReplaceBasePortrait(t *testing.T) {
 	require.NoError(t, err)
 
 	reference := testInputPNG(t)
+	const editPrompt = "  保留真实肤质。\n只调整背景。  "
+	const generationPrompt = "银发\n自然光"
 	var calls []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, r.URL.Path)
@@ -354,11 +390,11 @@ func TestGroupPetReplaceBasePortrait(t *testing.T) {
 			uploaded, err := io.ReadAll(file)
 			require.NoError(t, err)
 			require.Equal(t, reference, uploaded)
-			require.Contains(t, r.FormValue("prompt"), "参考图")
+			require.Equal(t, editPrompt, r.FormValue("prompt"))
 		case "/v1/images/generations":
 			var body struct{ Prompt string }
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
-			require.Contains(t, body.Prompt, "银发")
+			require.Equal(t, generationPrompt, body.Prompt)
 		default:
 			t.Errorf("unexpected model path %s", r.URL.Path)
 		}
@@ -370,6 +406,8 @@ func TestGroupPetReplaceBasePortrait(t *testing.T) {
 	_, err = s.SaveConfig(ctx, c)
 	require.NoError(t, err)
 	profile := PetProfile{Name: "小马哥", Food: "苹果", Personality: "好奇"}
+	_, err = s.PreviewPet(ctx, c.AppID, c.Sandbox, "group", PetPreviewRequest{Profile: profile, ReferenceImage: reference})
+	require.EqualError(t, err, "请输入生图提示词")
 	initial, err := s.PreviewPet(ctx, c.AppID, c.Sandbox, "group", PetPreviewRequest{Profile: profile})
 	require.NoError(t, err)
 	active, err := s.AdoptPet(ctx, c.AppID, c.Sandbox, "group", initial.PreviewID, profile, PetFit{Scale: 100})
@@ -382,6 +420,10 @@ func TestGroupPetReplaceBasePortrait(t *testing.T) {
 	_, err = s.PreviewPet(ctx, c.AppID, c.Sandbox, "group", req)
 	require.Error(t, err)
 	req.ReferenceImage = reference
+	req.Profile.Appearance = " \n "
+	_, err = s.PreviewPet(ctx, c.AppID, c.Sandbox, "group", req)
+	require.EqualError(t, err, "请输入生图提示词")
+	req.Profile.Appearance = editPrompt
 	first, err := s.PreviewPet(ctx, c.AppID, c.Sandbox, "group", req)
 	require.NoError(t, err)
 	require.NotNil(t, first.PortraitPreview)
@@ -389,7 +431,7 @@ func TestGroupPetReplaceBasePortrait(t *testing.T) {
 	require.NotEqual(t, active.Image, first.PortraitPreview.Image)
 
 	req.ReferenceImage = nil
-	req.Profile.Appearance = "银发"
+	req.Profile.Appearance = generationPrompt
 	second, err := s.PreviewPet(ctx, c.AppID, c.Sandbox, "group", req)
 	require.NoError(t, err)
 	require.NotNil(t, second.PortraitPreview)
@@ -415,7 +457,7 @@ func TestGroupPetReplaceBasePortrait(t *testing.T) {
 	require.Equal(t, second.PortraitPreview.Image, applied.Image)
 	require.NotEqual(t, active.PreviewID, applied.PreviewID)
 	expectedProfile := active.Profile
-	expectedProfile.Appearance = "银发"
+	expectedProfile.Appearance = generationPrompt
 	require.Equal(t, expectedProfile, applied.Profile)
 	scene, err := s.petTurn(ctx, c, Job{GroupID: "group"}, petCommand{verb: "查看"}, false)
 	require.NoError(t, err)

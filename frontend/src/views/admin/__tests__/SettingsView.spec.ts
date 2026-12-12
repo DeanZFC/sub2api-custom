@@ -598,8 +598,6 @@ function mountView() {
         BackupSettings: true,
         CodexTicketSettings: true,
         CodexTicketFeatureSettings: { template: '<section data-testid="codex-ticket-feature-settings" />' },
-        ExcelBPSProtocolSettings: true,
-        ExcelBPSImageSettings: true,
       },
     },
   });
@@ -1482,8 +1480,6 @@ describe("admin SettingsView payment visible method controls", () => {
           BackupSettings: true,
         CodexTicketSettings: true,
         CodexTicketFeatureSettings: { template: '<section data-testid="codex-ticket-feature-settings" />' },
-        ExcelBPSProtocolSettings: true,
-        ExcelBPSImageSettings: true,
         },
       },
     });
@@ -1902,8 +1898,6 @@ describe("admin SettingsView payment visible method controls", () => {
           BackupSettings: true,
         CodexTicketSettings: true,
         CodexTicketFeatureSettings: { template: '<section data-testid="codex-ticket-feature-settings" />' },
-        ExcelBPSProtocolSettings: true,
-        ExcelBPSImageSettings: true,
         },
       },
     });

@@ -1,5 +1,7 @@
 # BPS、Mihomo 与打票合并记录（2026-11-04）
 
+> 历史合并记录。Excel BPS 已移除，下文中的相关入口、配置和操作不再适用。
+
 本次按功能合入 [ranxi2001/sub2api production](https://github.com/ranxi2001/sub2api/commit/981f3645a6df2a099b8dde1acdbbb8a77875a68a) 截至 `981f3645a6df2a099b8dde1acdbbb8a77875a68a` 的相关更新。自定义代码基线为 `653e6397b1f872da8a47b77bf311fd55771727ec`。未整体替换上游分支，保留当前 VM、PAT、Agent Identity、影子凭据及其他自定义模块。
 
 ## 合入功能
@@ -23,9 +25,7 @@
 
 打票总开关位于「系统设置 → 功能开关 → Codex 打票功能」，默认关闭。开启并保存后才显示打票管理及采票相关入口；关闭时隐藏这些入口并停止打票页面轮询。菜单与打票运行共用 `openai_codex_ticket_enabled`，原有明确启用的配置继续生效。
 
-- [Excel / BPS 授权与诊断](excel-bps-authorization-and-diagnostics.md)：协议开关、两种授权方式、错误定位与 403 恢复。
 - [Mihomo 与打票更新](mihomo-ticket-updates-20261104.md)：固定代理、两轮验收、快速复用和调度。
-- [授权 Worker 配置](../tools/reauth-runtime/README.md)：托管与外部 Worker、依赖和持久化目录。
 
 托管 Worker 支持 Linux amd64/arm64，固定使用经 SHA256 校验的上游 `v2.19.4`，与本项目版本号独立。macOS/Windows 或自备 Worker 使用外部模式；手动 Excel OAuth 不依赖 Worker。部署时需持久化 `DATA_DIR` 中的凭据加密密钥。
 

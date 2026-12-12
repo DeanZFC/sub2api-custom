@@ -242,7 +242,6 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 		SettingKeyAffiliateEnabled,
 		SettingKeyRiskControlEnabled,
 		SettingKeyAllowUserViewErrorRequests,
-		SettingKeyExcelBPSEnabled,
 		SettingKeyOpenAICodexTicketEnabled,
 	}
 
@@ -310,7 +309,6 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 
 	return &PublicSettings{
 		OpenAICodexTicketEnabled:            codexTicketEnabled,
-		ExcelBPSEnabled:                     settings[SettingKeyExcelBPSEnabled] != "false",
 		RegistrationEnabled:                 settings[SettingKeyRegistrationEnabled] == "true",
 		EmailVerifyEnabled:                  emailVerifyEnabled,
 		ForceEmailOnThirdPartySignup:        settings[SettingKeyForceEmailOnThirdPartySignup] == "true",
@@ -573,7 +571,6 @@ func (s *SettingService) IsUserErrorViewAllowed(ctx context.Context) bool {
 // drift automatically (see setting_service_injection_test.go).
 type PublicSettingsInjectionPayload struct {
 	OpenAICodexTicketEnabled            bool                     `json:"openai_codex_ticket_enabled"`
-	ExcelBPSEnabled                     bool                     `json:"excel_bps_enabled"`
 	RegistrationEnabled                 bool                     `json:"registration_enabled"`
 	EmailVerifyEnabled                  bool                     `json:"email_verify_enabled"`
 	RegistrationEmailSuffixWhitelist    []string                 `json:"registration_email_suffix_whitelist"`
@@ -670,7 +667,6 @@ func (s *SettingService) GetPublicSettingsForInjection(ctx context.Context) (any
 
 	return &PublicSettingsInjectionPayload{
 		OpenAICodexTicketEnabled:            settings.OpenAICodexTicketEnabled,
-		ExcelBPSEnabled:                     settings.ExcelBPSEnabled,
 		RegistrationEnabled:                 settings.RegistrationEnabled,
 		EmailVerifyEnabled:                  settings.EmailVerifyEnabled,
 		RegistrationEmailSuffixWhitelist:    settings.RegistrationEmailSuffixWhitelist,

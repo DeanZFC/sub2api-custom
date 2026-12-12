@@ -64,7 +64,7 @@ func (p PetProfile) validate(c Config) error {
 		}
 	}
 	if utf8.RuneCountInString(p.Appearance) > 400 || utf8.RuneCountInString(p.Personality) > 80 || utf8.RuneCountInString(p.Food) > 20 {
-		return errors.New("外观最多 400 字、最多 80 字的性格和最多 20 字的喜爱食物")
+		return errors.New("生图提示词最多 400 字，性格最多 80 字，喜爱的食物最多 20 字")
 	}
 	return nil
 }
@@ -134,16 +134,19 @@ func (s *Service) reservePetPreview(ctx context.Context, app string, sandbox boo
 	if err = petScope(c, app, sandbox, group); err != nil {
 		return c, err
 	}
-	custom := strings.TrimSpace(req.Profile.Appearance) != "" || len(req.ReferenceImage) > 0
+	hasPrompt := strings.TrimSpace(req.Profile.Appearance) != ""
+	if !hasPrompt && (req.ReplacePortrait || len(req.ReferenceImage) > 0) {
+		return c, errors.New("请输入生图提示词")
+	}
 	if req.ReplacePortrait {
-		if !custom || utf8.RuneCountInString(req.Profile.Appearance) > 400 {
-			return c, errors.New("请上传参考图或填写最多 400 字的外观描述")
+		if utf8.RuneCountInString(req.Profile.Appearance) > 400 {
+			return c, errors.New("生图提示词最多 400 字")
 		}
 	} else if err = req.Profile.validate(c); err != nil {
 		return c, err
 	}
 	base, key := imageConnection(c)
-	if custom && (!c.ImageEnabled || c.groupPolicy(group).DisableImages || base == "" || key == "" || c.ImageModel == "") {
+	if hasPrompt && (!c.ImageEnabled || c.groupPolicy(group).DisableImages || base == "" || key == "" || c.ImageModel == "") {
 		return c, errors.New("请先启用并保存本群可用的生图连接和模型")
 	}
 	result, err := tx.ExecContext(ctx, claimPetLeaseSQL, app, sandbox, group, token)
@@ -166,7 +169,7 @@ func (s *Service) reservePetPreview(ctx context.Context, app string, sandbox boo
 	if adopted != req.ReplacePortrait || version != req.PreviewID {
 		return c, errors.New("本群领养状态已变更，请刷新")
 	}
-	if !custom {
+	if !hasPrompt {
 		return c, tx.Commit()
 	}
 	if err = reserveCounter(ctx, tx, app, "all", "image", c.TotalDailyImageLimit); err != nil {
@@ -196,17 +199,12 @@ func (s *Service) PreviewPet(ctx context.Context, app string, sandbox bool, grou
 	p := req.Profile
 	c.ImageSize = "1024x1024"
 	c.ImageOutputFormat = ""
-	const framing = "单个角色正面朝向镜头，采用自然姿态，全身完整居中。正方形浅色背景，无文字或边框。"
 	portrait := tuanziPortrait
 	switch {
 	case source != "":
-		prompt := "分析参考图中主角的面部、发型、身体比例、配色、服饰和画风，以该主角为基础重新绘制群宠立绘。" + framing
-		if p.Appearance != "" {
-			prompt += "\n按以下描述调整：" + p.Appearance
-		}
-		portrait, err = s.editImage(ctx, c, prompt, source)
+		portrait, err = s.editImage(ctx, c, p.Appearance, source)
 	case strings.TrimSpace(p.Appearance) != "":
-		portrait, err = s.generateImage(ctx, c, "按描述绘制角色，保留描述中的身体比例、服饰和画风。"+framing+"\n初始形象："+p.Appearance)
+		portrait, err = s.generateImage(ctx, c, p.Appearance)
 	}
 	if err != nil {
 		return nil, err

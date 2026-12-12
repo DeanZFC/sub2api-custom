@@ -26,7 +26,7 @@ export default {
   fixedBindingLimit: '绑定上限：1（固定）',
   manualBindingOnly: '仅调整手动导入代理的绑定上限',
   mode: { ovh_ipv6: '自动分配 OVH IPv6', random: '随机选择代理', least_used: '选择绑定最少的手动代理' },
-  allocateOnSave: '保存时为原生 OpenAI OAuth 母账号分配独占 IPv6；不支持 Excel/BPS、Agent Identity、影子账号或已退役 VM。分配失败会报错。',
+  allocateOnSave: '保存时为原生 OpenAI OAuth 母账号分配独占 IPv6；不支持 Agent Identity、影子账号或已退役 VM。分配失败会报错。',
   oauthTiming: '自动分配在保存账号时执行。授权和验证如需固定出口，请先在 IP 池添加一个待绑定 IPv6，再选择该地址。',
   reserved: '待绑定',
   addSingle: '添加 OVH IPv6',

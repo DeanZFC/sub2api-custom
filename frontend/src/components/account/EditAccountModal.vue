@@ -11,10 +11,6 @@
       @submit.prevent="handleSubmit"
       class="space-y-5"
     >
-      <ExcelBPSSettings v-if="account?.platform === 'openai' && account.type === 'oauth' && !isSparkShadow" v-model="excelBPSConfig" :groups="groups" :allow-composite="!authStore.isSimpleMode" :plan-type="String(account.credentials?.plan_type || '')" />
-
-      <ExcelAuthorizationPanel v-if="account.platform === 'openai' && account.type === 'oauth' && !isSparkShadow" :account="account" :active="show" />
-      <ExcelBPSCredentialStatus v-if="account.platform === 'openai' && account.type === 'oauth'" :state="account.excel_bps_credential_state" />
       <div>
         <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
           <label class="input-label mb-0">{{ t('common.name') }}</label>
@@ -3534,14 +3530,9 @@
 </template>
 
 <script setup lang="ts">
-import ExcelBPSSettings from './ExcelBPSSettings.vue'
-import ExcelAuthorizationPanel from './ExcelAuthorizationPanel.vue'
-import ExcelBPSCredentialStatus from './ExcelBPSCredentialStatus.vue'
-import { validBPSRecoveryInterval, hasValidExcelBPS403Target, readExcelBPSConfig, writeExcelBPSConfig } from '@/utils/excelBps'
 import { ref, reactive, computed, watch, nextTick, onBeforeUnmount, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
-import { useAuthStore } from '@/stores/auth'
 
 import { adminAPI } from '@/api/admin'
 import { SCHEDULING_THRESHOLD_PLATFORMS } from '@/api/admin/settings'
@@ -3578,7 +3569,6 @@ import {
 } from '@/components/account/openaiImageSizeTiers'
 import Toggle from '@/components/common/Toggle.vue'
 import Icon from '@/components/icons/Icon.vue'
-import { OPENAI_EXCEL_OAUTH_CLIENT_ID } from '@/composables/useOpenAIOAuth'
 import AccountProxyModeSelect from '@/components/common/AccountProxyModeSelect.vue'
 import { accountProxyPayload, isManagedIPv6Proxy } from '@/utils/accountProxySelection'
 import type { AccountProxyMode } from '@/types'
@@ -3686,8 +3676,6 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const appStore = useAppStore()
-const authStore = useAuthStore()
-const excelBPSConfig = ref(readExcelBPSConfig())
 const browserTimeZone = getBrowserTimeZone()
 
 const selectableGroups = computed(() => {
@@ -4700,7 +4688,7 @@ const mixedChannelWarningMessageText = computed(() => {
 })
 
 const proxyMode = ref<AccountProxyMode>('')
-const allowManagedIPv6 = computed(() => props.account?.platform === 'openai' && props.account.type === 'oauth' && !props.account.parent_account_id && props.account.credentials?.client_id !== OPENAI_EXCEL_OAUTH_CLIENT_ID && String(props.account.credentials?.auth_mode || '').trim().toLowerCase() !== 'agentidentity' && !excelBPSConfig.value.enabled && !excelBPSConfig.value.recoveryPending && !props.account.extra?.openai_vm_bound && !props.account.extra?.openai_vm_retired)
+const allowManagedIPv6 = computed(() => props.account?.platform === 'openai' && props.account.type === 'oauth' && !props.account.parent_account_id && String(props.account.credentials?.auth_mode || '').trim().toLowerCase() !== 'agentidentity' && !props.account.extra?.openai_vm_bound && !props.account.extra?.openai_vm_retired)
 watch(allowManagedIPv6, allowed => { if (!allowed && proxyMode.value === 'ovh_ipv6') proxyMode.value = '' })
 const legacyIPv6Bound = computed(() => props.account?.extra?.openai_ipv6_bound === true)
 const currentManagedIPv6 = computed(() => props.proxies.find(proxy => proxy.id === props.account?.proxy_id)?.managed_ipv6)
@@ -4825,7 +4813,6 @@ const applyOpenAIModelMappingCredentials = (credentials: Record<string, unknown>
 }
 
 const syncFormFromAccount = (newAccount: Account | null) => {
-  excelBPSConfig.value = readExcelBPSConfig(newAccount?.extra)
   if (!newAccount) {
     return
   }
@@ -5916,15 +5903,6 @@ const submitUpdateAccount = async (accountID: number, updatePayload: Record<stri
 }
 
 const handleSubmit = async () => {
-  if ((excelBPSConfig.value.enabled || excelBPSConfig.value.recoveryPending) && excelBPSConfig.value.autoDisableOn403 && excelBPSConfig.value.autoRecoverOn403 && !validBPSRecoveryInterval(excelBPSConfig.value.recoveryIntervalMinutes)) {
-    appStore.showError(t('admin.accounts.openai.excelBPS403RecoveryIntervalInvalid'))
-    return
-  }
-  if (props.account?.platform === 'openai' && props.account.type === 'oauth' && !isSparkShadow.value
-    && !hasValidExcelBPS403Target(excelBPSConfig.value, props.groups, !authStore.isSimpleMode)) {
-    appStore.showError(t('admin.accounts.openai.excelBPS403SelectTarget'))
-    return
-  }
   if (!props.account) return
   const accountID = props.account.id
 
@@ -6536,11 +6514,6 @@ const handleSubmit = async () => {
     if (props.account.platform === 'openai' && (props.account.type === 'oauth' || props.account.type === 'setup-token' || props.account.type === 'apikey')) {
       const currentExtra = (props.account.extra as Record<string, unknown>) || {}
       const newExtra: Record<string, unknown> = { ...currentExtra }
-      if (props.account.type === 'oauth' && !isSparkShadow.value) {
-        const policy = writeExcelBPSConfig(excelBPSConfig.value, newExtra)
-        for (const key of Object.keys(newExtra)) delete newExtra[key]
-        Object.assign(newExtra, policy)
-      }
       const hadCodexCLIOnlyEnabled = currentExtra.codex_cli_only === true
       const hadCodexRequestCompression = currentExtra.codex_request_compression === true
       if (props.account.type === 'oauth' || props.account.type === 'setup-token') {

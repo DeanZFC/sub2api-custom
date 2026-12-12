@@ -229,7 +229,7 @@ func (a *Account) EffectiveLoadFactor() int {
 }
 
 func (a *Account) IsSchedulable() bool {
-	if !a.IsActive() || !a.Schedulable || a.PerformancePaused || a.IsRetiredVMRoute() {
+	if !a.IsActive() || !a.Schedulable || a.PerformancePaused || a.IsRetiredVMRoute() || a.hasRetiredOAuthClient() {
 		return false
 	}
 	now := time.Now()
@@ -264,7 +264,7 @@ func (a *Account) IsSchedulable() bool {
 // 手动 Schedulable 开关:spark 影子拥有独立 spark 配额窗口,母账号 global 429(走 RateLimitResetAt)
 // 不应连坐 spark(否则重新耦合影子架构本应解耦的两条 429 道)。nil receiver 返回 false。
 func (a *Account) IsCredentialUsableForShadow() bool {
-	if a == nil || !a.IsActive() || a.IsRetiredVMRoute() {
+	if a == nil || !a.IsActive() || a.IsRetiredVMRoute() || a.hasRetiredOAuthClient() {
 		return false
 	}
 	now := time.Now()
@@ -1067,10 +1067,6 @@ func (a *Account) IsModelSupported(requestedModel string) bool {
 }
 
 func (a *Account) isModelMappingSupported(requestedModel string) bool {
-	// Apply the credential boundary before passthrough's model allowlist bypass.
-	if a.IsExcelOAuth() && !a.IsExcelBPSEnabledForModel(requestedModel) {
-		return false
-	}
 	if blocked, _ := a.Extra["astra_model_disabled"].(bool); blocked {
 		if empty, _ := a.Extra["astra_model_empty_mapping"].(bool); empty {
 			return false
@@ -2421,9 +2417,6 @@ func (a *Account) IsOpenAIPassthroughModelFilterEnabled() bool {
 // 1. 按账号类型读取分类型字段
 // 2. 分类型字段缺失时，回退兼容字段
 func (a *Account) IsOpenAIResponsesWebSocketV2Enabled() bool {
-	if a.isExcelBPSAllModelsEnabled() {
-		return false
-	}
 	if a == nil || !a.IsOpenAI() || a.Extra == nil {
 		return false
 	}
@@ -2492,9 +2485,6 @@ func normalizeOpenAIWSIngressDefaultMode(mode string) string {
 // 3. 兼容 enabled 旧字段（bool）
 // 4. defaultMode（非法时回退 ctx_pool）
 func (a *Account) ResolveOpenAIResponsesWebSocketV2Mode(defaultMode string) string {
-	if a.isExcelBPSAllModelsEnabled() {
-		return "off"
-	}
 	resolvedDefault := normalizeOpenAIWSIngressDefaultMode(defaultMode)
 	if a == nil || !a.IsOpenAI() {
 		return OpenAIWSIngressModeOff

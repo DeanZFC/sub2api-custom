@@ -22,7 +22,7 @@ import (
 
 const openAIWSCustomFailureMessage = "服务暂时不可用，请联系管理员处理。"
 
-const openAIWSInternalFailureExample = "stream disconnected before completion: Excel BPS did not deliver validated output within the allowed interval"
+const openAIWSInternalFailureExample = "stream disconnected before completion: internal transport did not deliver validated output within the allowed interval"
 
 func TestForwardWSV2WrapsInternalUpstreamErrors(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -83,7 +83,7 @@ func TestForwardWSV2WrapsInternalUpstreamErrors(t *testing.T) {
 					}
 					require.Contains(t, rec.Body.String(), wantMessage)
 					require.NotContains(t, rec.Body.String(), sample.message)
-					require.NotContains(t, rec.Body.String(), "Excel BPS")
+					require.NotContains(t, rec.Body.String(), "internal transport")
 					require.NotContains(t, rec.Body.String(), "private backend")
 					if stream {
 						require.Contains(t, rec.Body.String(), `"delta":"hello"`)
@@ -175,7 +175,7 @@ func TestWSHTTPBridgeWrapsInternalErrorsAndPreservesActionableErrors(t *testing.
 					wantMessage = configured
 				}
 				require.Equal(t, wantMessage, gjson.GetBytes(last, messagePath).String())
-				require.NotContains(t, string(last), "Excel BPS")
+				require.NotContains(t, string(last), "internal transport")
 				require.NotContains(t, string(last), "private backend")
 				opsErr, ok := GetOpsStreamError(c)
 				require.True(t, ok)
@@ -192,7 +192,7 @@ func TestPassthroughLifecycle_WrapsInternalUpstreamFailure(t *testing.T) {
 			controlCtx, cancelControl := context.WithCancelCause(WithUpstreamErrorMessage(context.Background(), configured))
 			defer cancelControl(context.Canceled)
 			upstream := newStagedPassthroughConn()
-			upstream.Send(`{"type":"response.failed","response":{"id":"resp_internal_failure","error":{"code":"server_error","message":"stream disconnected before completion: Excel BPS did not deliver validated output within the allowed interval","details":"private backend stack trace"},"usage":{"input_tokens":9,"output_tokens":2}}}`)
+			upstream.Send(`{"type":"response.failed","response":{"id":"resp_internal_failure","error":{"code":"server_error","message":"stream disconnected before completion: internal transport did not deliver validated output within the allowed interval","details":"private backend stack trace"},"usage":{"input_tokens":9,"output_tokens":2}}}`)
 			svc := newPassthroughLifecycleService(passthroughLifecycleConfig(), upstream)
 			turns := make(chan *OpenAIForwardResult, 1)
 			contexts := make(chan *gin.Context, 1)
@@ -212,7 +212,7 @@ func TestPassthroughLifecycle_WrapsInternalUpstreamFailure(t *testing.T) {
 				wantMessage = OpenAIUpstreamFailureClientMessage
 			}
 			require.Equal(t, wantMessage, gjson.GetBytes(failed, "response.error.message").String())
-			require.NotContains(t, string(failed), "Excel BPS")
+			require.NotContains(t, string(failed), "internal transport")
 			require.NotContains(t, string(failed), "private backend")
 			select {
 			case result := <-turns:

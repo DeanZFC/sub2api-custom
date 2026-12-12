@@ -96,11 +96,25 @@ func retryableIntelligenceArtwork(result *ScheduledTestResult, version string) b
 
 type intelligenceRequest func(context.Context, string, string, int) *ScheduledTestResult
 
+func intelligenceEffortRejected(r *ScheduledTestResult) bool {
+	if r == nil || r.Status != "failed" || r.ExecutionInfo == nil || len(r.ExecutionInfo.Attempts) == 0 {
+		return false
+	}
+	attempts := r.ExecutionInfo.Attempts
+	switch attempts[len(attempts)-1].HTTPStatus {
+	case 400, 422:
+		msg := strings.ToLower(r.ErrorMessage)
+		return strings.Contains(msg, "reasoning.effort") || strings.Contains(msg, "reasoning_effort") || strings.Contains(msg, "reasoning effort")
+	}
+	return false
+}
+
 func (s *ScheduledTestRunnerService) runIntelligence(ctx context.Context, plan *ScheduledTestPlan, pending *ScheduledTestResult, pelican string, execute intelligenceRequest) *ScheduledTestResult {
 	started := time.Now()
 	policy := plan.Protection.Intelligence
 	e := policy.emptyEvidence()
 	info := newScheduledTestExecutionInfo()
+	var effortError string
 	// Each transport attempt uses the same account-test budget and accounting
 	// as a scheduled test. Only the designated candy outcome contributes to 429.
 	request := func(c context.Context, prompt, kind string, tokens int) *ScheduledTestResult {
@@ -108,6 +122,10 @@ func (s *ScheduledTestRunnerService) runIntelligence(ctx context.Context, plan *
 			return nil
 		}
 		r := execute(c, prompt, kind, tokens)
+		if plan.ReasoningEffort != "" && intelligenceEffortRejected(r) {
+			effortError = fmt.Sprintf("上游拒绝推理强度 %q，请更换档位或使用模型默认档位", plan.ReasoningEffort)
+			r.ErrorMessage = effortError
+		}
 		if r != nil && r.ExecutionInfo != nil {
 			info = mergeScheduledTestExecution(info, r.ExecutionInfo)
 		}
@@ -126,6 +144,11 @@ func (s *ScheduledTestRunnerService) runIntelligence(ctx context.Context, plan *
 		e.Artwork = "missing"
 		art := request(ctx, prompt, "html", budget)
 		e.ArtworkRetryAt = nil
+		if effortError != "" {
+			e.Artwork = "skipped"
+			out.ErrorMessage = effortError
+			return
+		}
 		if ctx.Err() == nil && art != nil && !QualityResultDeferred(art) {
 			e.ArtworkAttempts++
 		}
@@ -163,7 +186,10 @@ func (s *ScheduledTestRunnerService) runIntelligence(ctx context.Context, plan *
 			artwork(strings.ReplaceAll(pelican, "摩托车", "自行车"), budget)
 		}
 	}
-	if e.AutoVerdict == "unknown" && out.ErrorMessage == "" {
+	if effortError != "" {
+		e.AutoVerdict = "unknown"
+		out.Status, out.ErrorMessage = "failed", effortError
+	} else if e.AutoVerdict == "unknown" && out.ErrorMessage == "" {
 		out.Status, out.ErrorMessage = "failed", "本轮证据不足"
 	}
 	if ctx.Err() != nil {
@@ -265,7 +291,7 @@ func (s *ScheduledTestRunnerService) runOrderedQuestions(ctx context.Context, pl
 		e.NextQuestion = i
 		if q.Kind == "html" {
 			artwork(q.Prompt, q.MaxOutputTokens)
-			if e.Artwork == "missing" {
+			if e.Artwork != "default" {
 				check.Status, check.Detail = "unknown", out.ErrorMessage
 				e.AutoVerdict = "unknown"
 				return

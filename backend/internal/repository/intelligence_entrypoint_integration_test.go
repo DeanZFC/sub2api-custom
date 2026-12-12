@@ -110,9 +110,9 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 	exec(`UPDATE groups SET model_pricing='[{"models":["gpt-6.2-astra"],"input_price":0.00001,"output_price":0.00002}]' WHERE id=$1`, g1)
 	plans := repository.NewScheduledTestPlanRepository(db)
 	results := repository.NewScheduledTestResultRepository(db)
-	svc := service.ProvideScheduledTestService(plans, results, repository.NewScheduledTestDefinitionRepository(db))
 	cfg := &config.Config{}
 	accounts := repository.NewAccountRepository(client, db, nil)
+	svc := service.ProvideScheduledTestService(plans, results, repository.NewScheduledTestDefinitionRepository(db), accounts)
 	correct := intelligenceTestReply{http.StatusOK, "21"}
 	wrong := intelligenceTestReply{http.StatusOK, "19"}
 	art := intelligenceTestReply{http.StatusOK, `<html><body><svg><circle r="10"/></svg></body></html>`}

@@ -28,7 +28,7 @@ func TestBulkUpdateModelSyncSavesMappingAndMetadataAtomically(t *testing.T) {
 			mock.ExpectBegin()
 			// Top-level JSONB merge replaces the entire nested model_mapping while
 			// preserving other credential keys, including concurrent token updates.
-			extraExpression := reconcileExcelAuthorizationSQL("COALESCE(extra, '{}'::jsonb) || $2::jsonb", "COALESCE(credentials, '{}'::jsonb) || $1::jsonb")
+			extraExpression := "COALESCE(extra, '{}'::jsonb) || $2::jsonb"
 			mock.ExpectExec(regexp.QuoteMeta("UPDATE accounts SET credentials = COALESCE(credentials, '{}'::jsonb) || $1::jsonb, extra = "+extraExpression+", updated_at = NOW() WHERE id = ANY($3) AND deleted_at IS NULL")).
 				WithArgs([]byte(`{"model_mapping":{"new-model":"new-model"}}`),
 					[]byte(`{"upstream_model_metadata":{"models":{"new-model":{"id":"new-model"}}}}`), "{91}").

@@ -704,9 +704,6 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	if err := requestmodel.ValidateWebSocketRequestFields(firstClientMessage); err != nil {
 		return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, err.Error(), err)
 	}
-	if err := s.rejectExcelBPSWebSocket(ctx, account, openAIWSPassthroughRequestModelForFrame(firstClientMessage), openAIWSPassthroughPolicyModelForFrame(account, firstClientMessage)); err != nil {
-		return err
-	}
 	if err := validateOpenAIWSBearerToken(account, token); err != nil {
 		return err
 	}
@@ -768,9 +765,6 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 
 	if capturedSessionModel != "" && capturedSessionModel != strings.TrimSpace(gjson.GetBytes(firstClientMessage, "model").String()) {
 		firstClientMessage = s.ReplaceModelInBody(firstClientMessage, capturedSessionModel)
-	}
-	if err := s.rejectExcelBPSWebSocket(ctx, account, initialRequestModel, capturedSessionModel); err != nil {
-		return err
 	}
 	if next, policyErr := enforceOpenAIWSGPT63PersistentCeiling(firstClientMessage, firstNonEmpty(capturedSessionModel, initialRequestModel), hooks); policyErr != nil {
 		return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, policyErr.Error(), policyErr)
@@ -1164,10 +1158,6 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			}
 
 			if isResponseCreate || eventType == "session.update" {
-				if err := s.rejectExcelBPSWebSocket(ctx, account, requestModelForThisFrame, model); err != nil {
-					return payload, nil, err
-				}
-
 				if err := s.checkCodexTicketWS(ctx, account, model, wsBinding); err != nil {
 					return payload, nil, err
 				}

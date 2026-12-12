@@ -151,6 +151,9 @@ func TestOVHIPv6LifecycleFamilyDrainAndWorker(t *testing.T) {
 	account, first := ovhAllocateAccount(t, r)
 	shadow, err := ovhCreateAccount(t, r.client, first+100000, &account.ID)
 	require.NoError(t, err)
+	// A legacy switch in an old snapshot must not invalidate the native binding.
+	_, err = db.Exec(`UPDATE accounts SET extra=extra||'{"openai_excel_bps":true}'::jsonb WHERE id=$1`, account.ID)
+	require.NoError(t, err)
 	require.NoError(t, r.CheckOVHIPv6Route(ctx, ovhSnapshot(t, r, account.ID)))
 	require.NoError(t, r.CheckOVHIPv6Route(ctx, ovhSnapshot(t, r, shadow.ID)))
 	replacement, err := r.AllocateOVHIPv6(ctx, "replacement")

@@ -49,7 +49,7 @@ func TestRetiredVMRouteRejectsStaleAccountBeforeAnyTransport(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			// Deliberately omit all outgoing clients: each boundary must stop
-			// before it can dispatch through HTTP, plugins, BPS or model probes.
+			// before it can dispatch through HTTP, plugins or model probes.
 			gateway := &OpenAIGatewayService{accountRepo: tt.repo}
 			response, err := gateway.doOpenAIUpstream(request, "", account)
 			require.Error(t, err)

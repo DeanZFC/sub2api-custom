@@ -28,7 +28,7 @@ func (r *errorMessageSettingsRepo) GetValue(_ context.Context, key string) (stri
 }
 
 func TestConfiguredUpstreamErrorHTTPAndSSE(t *testing.T) {
-	const raw = "Excel BPS private worker failed"
+	const raw = "internal transport private worker failed"
 	const message = "服务暂时不可用，请稍后再试。"
 	for _, tc := range []struct {
 		name, path, contentType, body, wantPath string
@@ -130,8 +130,8 @@ func TestConfiguredUpstreamErrorPreservesLocalAndSuccess(t *testing.T) {
 		{"local internal", `{"error":{"type":"api_error","message":"Invalid gateway configuration"}}`, 500, false, false},
 		{"local quota after retry", `{"error":{"type":"billing_error","message":"Insufficient balance"}}`, 403, false, true},
 		{"local stream quota", "event: response.failed\ndata: " + `{"type":"response.failed","response":{"error":{"code":"billing_error","message":"Insufficient balance"}}}` + "\n\n", 200, true, true},
-		{"assistant json", `{"choices":[{"message":{"content":"error: Excel BPS is a phrase"}}],"usage":{"total_tokens":7}}`, 200, false, false},
-		{"assistant stream", ": ping\n\ndata: " + `{"choices":[{"delta":{"content":"error: Excel BPS"}}]}` + "\n\ndata: [DONE]\n\n", 200, true, false},
+		{"assistant json", `{"choices":[{"message":{"content":"error: internal transport is a phrase"}}],"usage":{"total_tokens":7}}`, 200, false, false},
+		{"assistant stream", ": ping\n\ndata: " + `{"choices":[{"delta":{"content":"error: internal transport"}}]}` + "\n\ndata: [DONE]\n\n", 200, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := gin.New()

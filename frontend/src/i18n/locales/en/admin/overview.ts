@@ -1324,7 +1324,7 @@ export default {
         ultrafast: 'Ultrafast',
         supportedUltrafast: 'Ultra Fast (supported models only)',
         ultrafastWithFastFallback: 'Ultra Fast (Fast fallback for other models)',
-        hint: 'Requests from this group to OpenAI-compatible upstreams use the selected tier. Does not apply to Excel BPS channels. The global Fast/Flex policy and upstream model and account support still apply. New requests update immediately after saving; existing WebSocket sessions must reconnect.',
+        hint: 'Requests from this group to OpenAI-compatible upstreams use the selected tier. The global Fast/Flex policy and upstream model and account support still apply. New requests update immediately after saving; existing WebSocket sessions must reconnect.',
         forceUltrafast: 'Force Ultra Fast (ultrafast)',
         ultrafastHint: 'The original Ultrafast selection forces service_tier=ultrafast on all models. Supported-model options apply model and account entitlements: Pro 200 includes GPT-6.2 Sol; Pro 500 includes Sol and Astra. Other subscriptions use the tiers advertised by their account. If unavailable, the Fast fallback option uses priority; otherwise the client tier is kept. GPT-6.2 Sol and Astra default to 3× Standard through February 28, 2027 (Pacific time), then 6×. GPT-6 Astra and GPT-6.1 Sol default to 6×. A channel Ultra Fast multiplier can override these defaults.',
         free: 'Free Fast',

@@ -28,7 +28,6 @@ type CustomEndpoint struct {
 
 // SystemSettings represents the admin settings API response payload.
 type SystemSettings struct {
-	ExcelBPSEnabled                         bool                            `json:"excel_bps_enabled"`
 	OpenAICodexTicketHarvestScope           service.CodexTicketHarvestScope `json:"openai_codex_ticket_harvest_scope"`
 	OpenAICodexTicketStrictResponse         bool                            `json:"openai_codex_ticket_strict_response,omitempty"`
 	OpenAICodexTicketFailClosed             bool                            `json:"openai_codex_ticket_fail_closed"`
@@ -39,18 +38,6 @@ type SystemSettings struct {
 	OpenAICodexTicketStaticProxyURL         string                          `json:"openai_codex_ticket_static_proxy_url,omitempty"`
 	OpenAICodexTicketHarvestProxyConfigured bool                            `json:"openai_codex_ticket_harvest_proxy_configured"`
 	OpenAICodexTicketModels                 []string                        `json:"openai_codex_ticket_models"`
-	ExcelBPSImageMode                       string                          `json:"excel_bps_image_mode"`
-	ExcelBPSImageRelayEnabled               bool                            `json:"excel_bps_image_relay_enabled"`
-	ExcelBPSImageBaseURL                    string                          `json:"excel_bps_image_base_url"`
-	ExcelBPSImageBodyLimitMiB               int                             `json:"excel_bps_image_body_limit_mib"`
-	ExcelBPSImageBudgetMiB                  int                             `json:"excel_bps_image_budget_mib"`
-	ExcelBPSImageMaxRequests                int                             `json:"excel_bps_image_max_requests"`
-	ExcelBPSImageMaxImageMiB                int                             `json:"excel_bps_image_max_image_mib"`
-	ExcelBPSImageMaxImages                  int                             `json:"excel_bps_image_max_images"`
-	ExcelBPSImageMaxTotalMiB                int                             `json:"excel_bps_image_max_total_mib"`
-	ExcelBPSImageStorageMiB                 int                             `json:"excel_bps_image_storage_mib"`
-	ExcelBPSImageStorageEntries             int                             `json:"excel_bps_image_storage_entries"`
-	ExcelBPSImageTTLMinutes                 int                             `json:"excel_bps_image_ttl_minutes"`
 
 	RegistrationEnabled                 bool                     `json:"registration_enabled"`
 	EmailVerifyEnabled                  bool                     `json:"email_verify_enabled"`
@@ -394,7 +381,6 @@ type DefaultSubscriptionSetting struct {
 
 type PublicSettings struct {
 	OpenAICodexTicketEnabled            bool                     `json:"openai_codex_ticket_enabled"`
-	ExcelBPSEnabled                     bool                     `json:"excel_bps_enabled"`
 	RegistrationEnabled                 bool                     `json:"registration_enabled"`
 	EmailVerifyEnabled                  bool                     `json:"email_verify_enabled"`
 	ForceEmailOnThirdPartySignup        bool                     `json:"force_email_on_third_party_signup"`

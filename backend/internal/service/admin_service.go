@@ -723,7 +723,6 @@ var ErrRPMStatusUnavailable = infraerrors.New(http.StatusNotImplemented, "RPM_ST
 // adminServiceImpl implements AdminService
 type adminServiceImpl struct {
 	managedIPv6Concurrency *ConcurrencyService
-	excelOAuthReauth       *OpenAIOAuthReauthService
 	mihomoProxyMu          sync.Mutex
 	cfg                    *config.Config
 	userRepo               UserRepository

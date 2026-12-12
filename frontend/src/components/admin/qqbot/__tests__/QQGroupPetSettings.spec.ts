@@ -5,7 +5,7 @@ import QQGroupPetSettings from '../QQGroupPetSettings.vue'
 import zh from '@/i18n/locales/zh'
 import type { QQBotConfig, QQGroupPet } from '@/api/qqbot'
 
-const api = vi.hoisted(() => ({ groupPet: vi.fn(), previewPet: vi.fn(), adoptPet: vi.fn(), forgetPetCue: vi.fn(), usePetPreset: vi.fn(), confirmPetPortrait: vi.fn() }))
+const api = vi.hoisted(() => ({ groupPet: vi.fn(), previewPet: vi.fn(), adoptPet: vi.fn(), forgetPetCue: vi.fn(), confirmPetPortrait: vi.fn() }))
 vi.mock('@/api/qqbot', () => ({ qqbotAPI: api }))
 const config = { app_id: 'app', sandbox: false, allowed_groups: ['a', 'b'] } as QQBotConfig
 const draft: QQGroupPet = {
@@ -24,6 +24,8 @@ describe('group pet adoption', () => {
     await w.get('select').setValue('a'); await flushPromises()
     await w.get('fieldset input').setValue('团子')
     expect(w.find('fieldset select').exists()).toBe(false)
+    expect(w.find('textarea').exists()).toBe(false)
+    await w.get('input[value=custom]').setValue()
     await w.get('textarea').setValue('短发')
     await w.get('button.btn-secondary').trigger('click'); await flushPromises()
     expect(api.previewPet).toHaveBeenCalledWith('app', false, 'a', expect.objectContaining({name: '团子', appearance: '短发'}), '', { replacePortrait: false })
@@ -36,26 +38,25 @@ describe('group pet adoption', () => {
     expect(w.text()).toContain('忘记「开工啦」')
     w.unmount()
   })
-  it('previews the built-in portrait without a description and applies it to an adopted group', async () => {
+  it('previews the built-in portrait during adoption and removes the preset shortcut after adoption', async () => {
     api.groupPet.mockResolvedValue(null)
     api.previewPet.mockResolvedValue({...draft, profile: {...draft.profile, appearance: ''}})
     api.adoptPet.mockResolvedValue({...draft, adopted: true})
-    api.usePetPreset.mockResolvedValue({...draft, adopted: true, image: 'preset'})
     const w = setup()
     await w.get('select').setValue('a'); await flushPromises()
     await w.get('fieldset input').setValue('团子')
     await w.get('button.btn-secondary').trigger('click'); await flushPromises()
     expect(api.previewPet).toHaveBeenLastCalledWith('app', false, 'a', expect.objectContaining({appearance: ''}), '', { replacePortrait: false })
     await w.get('button.btn-primary').trigger('click'); await flushPromises()
-    await w.get('button.btn-secondary').trigger('click'); await flushPromises()
-    expect(api.usePetPreset).toHaveBeenCalledWith('app', false, 'a', 'preview-a')
-    expect(w.get('img').attributes('src')).toBe('data:image/jpeg;base64,preset')
+    expect(w.get('img').attributes('src')).toBe('data:image/jpeg;base64,base')
+    expect(w.findAll('button').map(button => button.text())).toEqual(['修改基础形象'])
     w.unmount()
   })
   it.each(['reference', 'description'])('previews a replacement from %s and applies the selected draft', async mode => {
     const active = { ...draft, adopted: true }
+    const prompt = '  保留真实肤质。\n自然光。  '
     api.groupPet.mockResolvedValue(active)
-    api.previewPet.mockResolvedValue({ ...active, portrait_preview: { id: 'new-draft', image: 'candidate', appearance: mode === 'reference' ? '' : '黑发，蓝色外套' } })
+    api.previewPet.mockResolvedValue({ ...active, portrait_preview: { id: 'new-draft', image: 'candidate', appearance: prompt } })
     api.confirmPetPortrait.mockResolvedValue({ ...active, preview_id: 'new-version', image: 'candidate' })
     const w = setup()
     const button = (label: string) => w.findAll('button').find(b => b.text() === label)!
@@ -70,18 +71,20 @@ describe('group pet adoption', () => {
       const upload = w.get('input[type=file]')
       Object.defineProperty(upload.element, 'files', { value: [file] })
       await upload.trigger('change')
-    } else {
-      await w.get('textarea').setValue('黑发，蓝色外套')
     }
+    await w.get('textarea').setValue(' \n ')
+    expect(generate.element.disabled).toBe(true)
+    await w.get('textarea').setValue(prompt)
+    expect(generate.element.disabled).toBe(false)
     await button('生成形象预览（消耗生图额度）').trigger('click')
     await flushPromises()
     expect(api.previewPet).toHaveBeenLastCalledWith('app', false, 'a', expect.objectContaining({
-      appearance: mode === 'reference' ? '' : '黑发，蓝色外套',
+      appearance: prompt,
     }), active.preview_id, { replacePortrait: true, reference: file })
     expect(w.findAll('img').map(img => img.attributes('src'))).toEqual(['data:image/jpeg;base64,base', 'data:image/jpeg;base64,candidate'])
     await w.get('textarea').setValue('不同描述')
     expect(button('确认替换基础形象').element.disabled).toBe(true)
-    await w.get('textarea').setValue(mode === 'reference' ? '' : '黑发，蓝色外套')
+    await w.get('textarea').setValue(prompt)
     await button('确认替换基础形象').trigger('click')
     await flushPromises()
     expect(api.confirmPetPortrait).toHaveBeenLastCalledWith('app', false, 'a', active.preview_id, 'new-draft')

@@ -45,8 +45,6 @@
       @submit.prevent="handleSubmit"
       class="space-y-5"
     >
-      <ExcelBPSSettings v-if="form.platform === 'openai' && accountCategory === 'oauth-based' && form.type === 'oauth'" v-model="excelBPSConfig" :groups="groups" :allow-composite="!authStore.isSimpleMode" />
-
       <div>
         <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
           <label class="input-label mb-0">{{ t('admin.accounts.accountName') }}</label>
@@ -428,13 +426,13 @@
       <!-- Account Type Selection (OpenAI) -->
       <div v-if="form.platform === 'openai'">
         <label class="input-label">{{ t('admin.accounts.accountType') }}</label>
-        <div class="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-3" data-tour="account-form-type">
+        <div class="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-3" data-tour="account-form-type">
           <button
             type="button"
-            @click="selectOpenAIOAuth(false)"
+            @click="selectOpenAIOAuth()"
             :class="[
               'flex items-center gap-3 rounded-lg border-2 p-3 text-left transition-all',
-              accountCategory === 'oauth-based' && !openaiBPSOAuth
+              accountCategory === 'oauth-based'
                 ? 'border-green-500 bg-green-50 dark:bg-green-900/20'
                 : 'border-gray-200 hover:border-green-300 dark:border-dark-600 dark:hover:border-green-700'
             ]"
@@ -442,7 +440,7 @@
             <div
               :class="[
                 'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg',
-                accountCategory === 'oauth-based' && !openaiBPSOAuth
+                accountCategory === 'oauth-based'
                   ? 'bg-green-500 text-white'
                   : 'bg-gray-100 text-gray-500 dark:bg-dark-600 dark:text-gray-400'
               ]"
@@ -457,18 +455,7 @@
 
           <button
             type="button"
-            data-testid="select-excel-oauth"
-            :disabled="appStore.cachedPublicSettings?.excel_bps_enabled === false"
-            @click="selectOpenAIOAuth(true)"
-            :class="['rounded-lg border-2 p-3 text-left transition-all disabled:opacity-50', isOpenAIBPSOAuth ? 'border-green-500 bg-green-50 dark:bg-green-900/20' : 'border-gray-200 dark:border-dark-600']"
-          >
-            <span class="block text-sm font-medium">{{ t('admin.accounts.oauth.openai.excelTitle') }}</span>
-            <span class="text-xs text-gray-500">{{ t('admin.accounts.oauth.openai.excelTypeDesc') }}</span>
-          </button>
-
-          <button
-            type="button"
-            @click="accountCategory = 'apikey'; openaiBPSOAuth = false"
+            @click="accountCategory = 'apikey'"
             :class="[
               'flex items-center gap-3 rounded-lg border-2 p-3 text-left transition-all',
               accountCategory === 'apikey'
@@ -4029,18 +4016,17 @@
         :allow-multiple="form.platform === 'anthropic'"
         :show-cookie-option="form.platform === 'anthropic'"
         :show-refresh-token-option="form.platform === 'openai' || form.platform === 'antigravity' || form.platform === 'grok'"
-        :show-mobile-refresh-token-option="form.platform === 'openai' && !isOpenAIBPSOAuth"
+        :show-mobile-refresh-token-option="form.platform === 'openai'"
         :show-session-token-option="false"
         :show-access-token-option="false"
-        :show-codex-session-import-option="form.platform === 'openai' && !isOpenAIBPSOAuth"
-        :show-agent-identity-option="form.platform === 'openai' && !isOpenAIBPSOAuth"
-        :show-codex-pat-option="form.platform === 'openai' && !isOpenAIBPSOAuth"
+        :show-codex-session-import-option="form.platform === 'openai'"
+        :show-agent-identity-option="form.platform === 'openai'"
+        :show-codex-pat-option="form.platform === 'openai'"
         :show-sso-option="form.platform === 'grok'"
         :show-email-password-option="false"
         :show-manual-option="true"
         :initial-input-method="'manual'"
         :platform="form.platform"
-        :excel-oauth="isOpenAIBPSOAuth"
         :show-project-id="geminiOAuthType === 'code_assist'"
         @generate-url="handleGenerateUrl"
         @cookie-auth="handleCookieAuth"
@@ -4368,12 +4354,9 @@
 </template>
 
 <script setup lang="ts">
-import ExcelBPSSettings from './ExcelBPSSettings.vue'
-import { validBPSRecoveryInterval, hasValidExcelBPS403Target, readExcelBPSConfig, writeExcelBPSConfig } from '@/utils/excelBps'
 import { ref, reactive, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
-import { useAuthStore } from '@/stores/auth'
 
 import {
   claudeModels,
@@ -4392,7 +4375,7 @@ import {
   type AddMethod,
   type AuthInputMethod
 } from '@/composables/useAccountOAuth'
-import { useOpenAIOAuth, OPENAI_EXCEL_OAUTH_CLIENT_ID } from '@/composables/useOpenAIOAuth'
+import { useOpenAIOAuth } from '@/composables/useOpenAIOAuth'
 import { useGeminiOAuth } from '@/composables/useGeminiOAuth'
 import { useAntigravityOAuth } from '@/composables/useAntigravityOAuth'
 import { useGrokOAuth } from '@/composables/useGrokOAuth'
@@ -4600,14 +4583,8 @@ const emit = defineEmits<{
 }>()
 
 const appStore = useAppStore()
-const authStore = useAuthStore()
-const excelBPSConfig = ref(readExcelBPSConfig())
-const openaiBPSOAuth = ref(false)
-const isOpenAIBPSOAuth = computed(() => form.platform === 'openai' && accountCategory.value === 'oauth-based' && openaiBPSOAuth.value)
-const selectOpenAIOAuth = (excel: boolean) => {
+const selectOpenAIOAuth = () => {
   accountCategory.value = 'oauth-based'
-  openaiBPSOAuth.value = excel
-  if (excel) excelBPSConfig.value.enabled = true
   openaiOAuth.resetState()
   oauthFlowRef.value?.reset()
 }
@@ -5406,7 +5383,7 @@ const form = reactive({
 
 // OAuth 验证只能使用一个出口；多代理模式使用池中第一个代理认证，
 // 账号保存后实际请求仍按整个代理池调度。
-const allowManagedIPv6 = computed(() => form.platform === 'openai' && form.type === 'oauth' && accountCategory.value === 'oauth-based' && !isOpenAIBPSOAuth.value && !excelBPSConfig.value.enabled && !excelBPSConfig.value.recoveryPending && oauthFlowRef.value?.inputMethod !== 'agent_identity')
+const allowManagedIPv6 = computed(() => form.platform === 'openai' && form.type === 'oauth' && accountCategory.value === 'oauth-based' && oauthFlowRef.value?.inputMethod !== 'agent_identity')
 watch(allowManagedIPv6, allowed => { if (!allowed && proxyMode.value === 'ovh_ipv6') proxyMode.value = '' })
 const authProxyID = computed(() =>
   proxyMode.value ? null : form.proxy_ids[0] ?? null
@@ -5514,7 +5491,6 @@ watch(
 watch(
   () => form.platform,
   (newPlatform) => {
-    openaiBPSOAuth.value = false
     // Reset base URL based on platform
     if (isMultiProtocolApiKeyPlatform(newPlatform)) {
       apiKeyBaseUrl.value = defaultCNBaseUrl(newPlatform, currentOpenCodeOrCNMode(), apiProtocol.value)
@@ -6007,8 +5983,6 @@ const submitCreateAccount = async (payload: CreateAccountRequest) => {
 
 // Methods
 const resetForm = () => {
-  openaiBPSOAuth.value = false
-  excelBPSConfig.value = readExcelBPSConfig()
   step.value = 1
   form.name = ''
   form.notes = ''
@@ -6234,8 +6208,7 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
   }
   applyOpenAIImageSizeTiersToExtra(extra, openAIImageSizeTiers.value)
 
-  const result = form.type === 'oauth' ? writeExcelBPSConfig(excelBPSConfig.value, extra) : extra
-  return Object.keys(result).length > 0 ? result : undefined
+  return Object.keys(extra).length > 0 ? extra : undefined
 }
 
 const buildOpenAICodexImportExtra = (): Record<string, unknown> | undefined => {
@@ -6366,19 +6339,6 @@ const handleVertexServiceAccountDrop = async (event: DragEvent) => {
 }
 
 const handleSubmit = async () => {
-  if ((excelBPSConfig.value.enabled || excelBPSConfig.value.recoveryPending) && excelBPSConfig.value.autoDisableOn403 && excelBPSConfig.value.autoRecoverOn403 && !validBPSRecoveryInterval(excelBPSConfig.value.recoveryIntervalMinutes)) {
-    appStore.showError(t('admin.accounts.openai.excelBPS403RecoveryIntervalInvalid'))
-    return
-  }
-  if (isOpenAIBPSOAuth.value && (!excelBPSConfig.value.enabled || (!excelBPSConfig.value.allModels && !excelBPSConfig.value.models.some(model => model.trim())))) {
-    appStore.showError(t('admin.accounts.oauth.openai.excelModelsRequired'))
-    return
-  }
-  if (form.platform === 'openai' && form.type === 'oauth'
-    && !hasValidExcelBPS403Target(excelBPSConfig.value, props.groups, !authStore.isSimpleMode)) {
-    appStore.showError(t('admin.accounts.openai.excelBPS403SelectTarget'))
-    return
-  }
   // For OAuth-based type, handle OAuth flow (goes to step 2)
   if (isOAuthFlow.value) {
     if (!isGrokSSOInputMethod.value && !form.name.trim()) {
@@ -6698,7 +6658,7 @@ const goBackToBasicInfo = () => {
 
 const handleGenerateUrl = async () => {
   if (form.platform === 'openai') {
-    await openaiOAuth.generateAuthUrl(authProxyID.value, undefined, isOpenAIBPSOAuth.value ? 'excel' : 'codex')
+    await openaiOAuth.generateAuthUrl(authProxyID.value)
   } else if (form.platform === 'gemini') {
     await geminiOAuth.generateAuthUrl(
       authProxyID.value,
@@ -7114,9 +7074,6 @@ const handleOpenAIExchange = async (authCode: string) => {
       authProxyID.value
     )
     if (!tokenInfo) return
-    if (isOpenAIBPSOAuth.value && tokenInfo.client_id !== OPENAI_EXCEL_OAUTH_CLIENT_ID) {
-      throw new Error(t('admin.accounts.oauth.openai.excelSessionMismatch'))
-    }
 
     const credentials = oauthClient.buildCredentials(tokenInfo)
     const oauthExtra = oauthClient.buildExtraInfo(tokenInfo) as Record<string, unknown> | undefined
@@ -7475,7 +7432,7 @@ const handleOpenAIBatchRT = async (refreshTokenInput: string, clientId?: string)
 }
 
 // 手动输入 RT（Codex CLI client_id，默认）
-const handleOpenAIValidateRT = (rt: string) => handleOpenAIBatchRT(rt, isOpenAIBPSOAuth.value ? OPENAI_EXCEL_OAUTH_CLIENT_ID : undefined)
+const handleOpenAIValidateRT = (rt: string) => handleOpenAIBatchRT(rt)
 
 // 手动输入 Mobile RT
 const handleOpenAIValidateMobileRT = (rt: string) => handleOpenAIBatchRT(rt, OPENAI_MOBILE_RT_CLIENT_ID)

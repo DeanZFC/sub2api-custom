@@ -24,7 +24,6 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	ctx, smartWSAttempt := beginGroupSmartWSAttempt(ctx, c)
 	defer func() { smartWSError = finishGroupSmartWSAttempt(smartWSAttempt, smartWSError) }()
 	if c != nil {
-		c.Writer.Header().Del("X-Codex2API-Basispoints-Bypass")
 		c.Writer.Header().Del("X-Codex2API-Upstream")
 	}
 	// Internal callers can bypass HTTP ingress validation. Reject ambiguous model
@@ -40,10 +39,6 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			})
 		}
 		return nil, err
-	}
-	bpsGloballyEnabled := (account.IsExcelBPSEnabled() || account.IsExcelOAuth()) && s.excelBPSGloballyEnabled(ctx)
-	if c != nil && c.GetBool(bpsAccountProbeRequiredContextKey) && (!bpsGloballyEnabled || !account.IsExcelBPSEnabledForModel(gjson.GetBytes(body, "model").String()) || gjson.GetBytes(body, `tools.#(type=="image_generation")`).Exists()) {
-		return nil, errors.New("bps probe path is unavailable")
 	}
 	if err := rejectRetiredVMAccount(ctx, s.accountRepo, account); err != nil {
 		return nil, err
@@ -115,14 +110,6 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			},
 		})
 		return nil, errors.New("codex_cli_only restriction: only codex official clients are allowed")
-	}
-
-	bpsRouteEnabled := bpsGloballyEnabled && account.IsExcelBPSEnabledForModel(gjson.GetBytes(body, "model").String())
-	if account.IsExcelOAuth() && !bpsRouteEnabled {
-		return nil, writeExcelOAuthRouteError(c)
-	}
-	if bpsRouteEnabled {
-		return s.forwardExcelBPS(ctx, c, account, body, startTime)
 	}
 
 	normalizedBody, normalized, err := normalizeOpenAICodexCompactReasoningEffortForAccount(c, account, body)

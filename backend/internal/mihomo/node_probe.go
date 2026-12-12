@@ -68,7 +68,7 @@ func (c NodeCheck) clone() *NodeCheck {
 }
 
 // ProbeNode runs check through a private kernel that routes only the named
-// node, whether or not the managed kernel is running. Production groups, BPS
+// node, whether or not the managed kernel is running. Production groups
 // listeners and harvest lanes are untouched, so disabled, failed and
 // region-excluded nodes can be checked without re-entering rotation. The
 // proxy URL carries a one-time credential and stops working when check returns.

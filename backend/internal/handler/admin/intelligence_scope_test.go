@@ -23,6 +23,9 @@ func TestIntelligenceScopeCountsTextTargetsAcrossGroups(t *testing.T) {
 		account(3, map[string]any{"model_mapping": map[string]any{"text-a": "gpt-image-2", "text-b": "text-b"}}),
 		account(4, nil),
 	}
+	admin.accountSchedulerScoreFilterAccounts[2].SetUpstreamModelMetadataSnapshot(service.UpstreamModelMetadataSnapshot{
+		Models: map[string]service.UpstreamModelMetadata{"text-b": {SupportedReasoningLevels: []string{"medium", "high"}}},
+	})
 	router := gin.New()
 	router.POST("/scope", NewGroupHandler(admin, nil, nil).IntelligenceScope)
 	req := httptest.NewRequest(http.MethodPost, "/scope", strings.NewReader(`{"group_ids":[1,2],"model_ids":["text-a","text-b"]}`))
@@ -30,5 +33,5 @@ func TestIntelligenceScopeCountsTextTargetsAcrossGroups(t *testing.T) {
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code)
-	require.JSONEq(t, `{"targets":3,"account_ids":[3,4],"group_counts":{"1":2,"2":2}}`, rec.Body.String())
+	require.JSONEq(t, `{"targets":3,"account_ids":[3,4],"group_counts":{"1":2,"2":2},"reasoning_efforts":["medium","high"]}`, rec.Body.String())
 }

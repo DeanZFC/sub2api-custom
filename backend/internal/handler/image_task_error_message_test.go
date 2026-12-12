@@ -67,7 +67,7 @@ func TestAsyncImageTaskStoresRawErrorAndWrapsPollingResponse(t *testing.T) {
 
 func TestAsyncImageTaskRecordsOriginalUpstreamError(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	const original = "Excel BPS did not deliver validated output within the allowed interval"
+	const original = "internal transport did not deliver validated output within the allowed interval"
 	for _, tc := range []struct {
 		name          string
 		wireStatus    int

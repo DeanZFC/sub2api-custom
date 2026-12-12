@@ -3,7 +3,6 @@ package repository
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 
@@ -57,12 +56,6 @@ func (r *settingRepository) SetAstraRoutingWithAccounts(ctx context.Context, key
 		return readErr
 	}
 	_ = rows.Close()
-	bpsEnabled := true
-	if raw, readErr := r.GetValue(ctx, service.SettingKeyExcelBPSEnabled); readErr == nil {
-		bpsEnabled = raw != "false"
-	} else if !errors.Is(readErr, service.ErrSettingNotFound) {
-		return readErr
-	}
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
 	for _, id := range ids {
@@ -74,7 +67,7 @@ func (r *settingRepository) SetAstraRoutingWithAccounts(ctx context.Context, key
 			return fmt.Errorf("astra_account_unavailable: %d", id)
 		}
 		candidate := &service.Account{ID: row.ID, Platform: row.Platform, Type: row.Type, Credentials: row.Credentials, Extra: row.Extra, ParentAccountID: row.ParentAccountID}
-		if !service.IsOpenAICodexTicketHarvestAccount(candidate, bpsEnabled) {
+		if !service.IsOpenAICodexTicketHarvestAccount(candidate) {
 			return fmt.Errorf("astra_account_unavailable: %d", id)
 		}
 		// Reject malformed model mappings rather than replacing an administrator's

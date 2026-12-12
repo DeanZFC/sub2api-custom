@@ -63,11 +63,11 @@ func TestProxyResponsesWebSocketFromClient_RewritesCapacityShedCodeForClient(t *
 		{
 			name: "internal_errors_are_wrapped_for_client",
 			upstreamEvents: [][]byte{
-				[]byte(`{"type":"error","error":{"type":"server_error","code":"stream_error","message":"stream disconnected before completion: Excel BPS did not deliver validated output within the allowed interval","details":"private backend stack trace"}}`),
-				[]byte(`{"type":"response.failed","response":{"id":"resp_internal","error":{"code":"stream_error","message":"stream disconnected before completion: Excel BPS did not deliver validated output within the allowed interval","details":"private backend stack trace"}}}`),
+				[]byte(`{"type":"error","error":{"type":"server_error","code":"stream_error","message":"stream disconnected before completion: internal transport did not deliver validated output within the allowed interval","details":"private backend stack trace"}}`),
+				[]byte(`{"type":"response.failed","response":{"id":"resp_internal","error":{"code":"stream_error","message":"stream disconnected before completion: internal transport did not deliver validated output within the allowed interval","details":"private backend stack trace"}}}`),
 			},
 			wantContains: []string{OpenAIUpstreamFailureClientMessage},
-			wantAbsent:   []string{"Excel BPS", "private backend"},
+			wantAbsent:   []string{"internal transport", "private backend"},
 		},
 		{
 			name: "non_capacity_error_code_is_passed_through",

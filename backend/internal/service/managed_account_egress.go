@@ -37,6 +37,8 @@ func (a *Account) IsRetiredVMRoute() bool {
 	return false
 }
 
+var errRetiredOAuthClient = infraerrors.Conflict("OPENAI_OAUTH_CLIENT_RETIRED", "This OAuth client has been retired. Reauthorize the account with a supported client.")
+
 var errRetiredVMRoute = infraerrors.Conflict("OPENAI_VM_RETIRED", "This account retains a retired VM binding; restore its original route using the previous version before enabling it")
 
 type retiredVMAccountChecker interface {
@@ -51,10 +53,13 @@ type ovhIPv6RouteChecker interface {
 }
 
 // Check the authoritative binding as well as markers so stale snapshots cannot
-// turn a retired VM account into native HTTP, WS, a plugin, BPS or direct egress.
+// turn a retired VM account into native HTTP, WS, a plugin or direct egress.
 func rejectRetiredVMAccount(ctx context.Context, repo AccountRepository, a *Account) error {
 	if a == nil {
 		return nil
+	}
+	if a.hasRetiredOAuthClient() {
+		return errRetiredOAuthClient
 	}
 	if a.IsRetiredVMRoute() {
 		return errRetiredVMRoute
@@ -75,6 +80,9 @@ func validateManagedAccountProxy(a *Account, p *Proxy) error {
 	if a == nil {
 		return nil
 	}
+	if a.hasRetiredOAuthClient() {
+		return errRetiredOAuthClient
+	}
 	if a.IsRetiredVMRoute() {
 		return errRetiredVMRoute
 	}
@@ -84,6 +92,9 @@ func validateManagedAccountProxy(a *Account, p *Proxy) error {
 func resolveOpenAIAccountProxyURL(ctx context.Context, repo ProxyRepository, a *Account) (string, error) {
 	if a == nil {
 		return "", nil
+	}
+	if a.hasRetiredOAuthClient() {
+		return "", errRetiredOAuthClient
 	}
 	if a.IsRetiredVMRoute() {
 		return "", errRetiredVMRoute

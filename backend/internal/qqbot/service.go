@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/lib/pq"
+	"golang.org/x/sync/singleflight"
 )
 
 type Service struct {
@@ -42,6 +43,7 @@ type Service struct {
 	groupBotMu            sync.Mutex
 	groupBots             map[string]groupBotIdentity
 	groupInfo             groupInfoCache
+	materialUploads       singleflight.Group
 	spamSourceDiagnostics spamSourceReceptionDiagnostics
 	imageDownload         func(context.Context, string) ([]byte, error)
 	cancel                context.CancelFunc

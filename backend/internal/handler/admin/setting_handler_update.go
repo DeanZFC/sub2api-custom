@@ -22,7 +22,6 @@ import (
 
 // UpdateSettingsRequest 更新设置请求
 type UpdateSettingsRequest struct {
-	ExcelBPSEnabled                      *bool                            `json:"excel_bps_enabled"`
 	OpenAICodexTicketHarvestScope        *service.CodexTicketHarvestScope `json:"openai_codex_ticket_harvest_scope"`
 	OpenAICodexTicketStrictResponse      *bool                            `json:"openai_codex_ticket_strict_response"`
 	OpenAICodexTicketFailClosed          *bool                            `json:"openai_codex_ticket_fail_closed"`
@@ -32,18 +31,6 @@ type UpdateSettingsRequest struct {
 	OpenAICodexTicketHarvestProxyURL     string                           `json:"openai_codex_ticket_harvest_proxy_url"`
 	OpenAICodexTicketUseSavedStaticProxy bool                             `json:"openai_codex_ticket_use_saved_static_proxy"`
 	OpenAICodexTicketModels              *[]string                        `json:"openai_codex_ticket_models"`
-	ExcelBPSImageMode                    *string                          `json:"excel_bps_image_mode"`
-	ExcelBPSImageRelayEnabled            *bool                            `json:"excel_bps_image_relay_enabled"`
-	ExcelBPSImageBaseURL                 *string                          `json:"excel_bps_image_base_url"`
-	ExcelBPSImageBodyLimitMiB            *int                             `json:"excel_bps_image_body_limit_mib"`
-	ExcelBPSImageBudgetMiB               *int                             `json:"excel_bps_image_budget_mib"`
-	ExcelBPSImageMaxRequests             *int                             `json:"excel_bps_image_max_requests"`
-	ExcelBPSImageMaxImageMiB             *int                             `json:"excel_bps_image_max_image_mib"`
-	ExcelBPSImageMaxImages               *int                             `json:"excel_bps_image_max_images"`
-	ExcelBPSImageMaxTotalMiB             *int                             `json:"excel_bps_image_max_total_mib"`
-	ExcelBPSImageStorageMiB              *int                             `json:"excel_bps_image_storage_mib"`
-	ExcelBPSImageStorageEntries          *int                             `json:"excel_bps_image_storage_entries"`
-	ExcelBPSImageTTLMinutes              *int                             `json:"excel_bps_image_ttl_minutes"`
 
 	// 注册设置
 	RegistrationEnabled                 bool                         `json:"registration_enabled"`
@@ -533,50 +520,6 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		return
 	}
 
-	if req.ExcelBPSImageBodyLimitMiB != nil && (*req.ExcelBPSImageBodyLimitMiB < 1 || *req.ExcelBPSImageBodyLimitMiB > 128) {
-		response.BadRequest(c, "Invalid BPS image BodyLimitMiB")
-		return
-	}
-
-	if req.ExcelBPSImageBudgetMiB != nil && (*req.ExcelBPSImageBudgetMiB < 512 || *req.ExcelBPSImageBudgetMiB > 2048) {
-		response.BadRequest(c, "Invalid BPS image BudgetMiB")
-		return
-	}
-
-	if req.ExcelBPSImageMaxRequests != nil && (*req.ExcelBPSImageMaxRequests < 1 || *req.ExcelBPSImageMaxRequests > 512) {
-		response.BadRequest(c, "Invalid BPS image MaxRequests")
-		return
-	}
-
-	if req.ExcelBPSImageMaxImageMiB != nil && (*req.ExcelBPSImageMaxImageMiB < 1 || *req.ExcelBPSImageMaxImageMiB > 128) {
-		response.BadRequest(c, "Invalid BPS image MaxImageMiB")
-		return
-	}
-
-	if req.ExcelBPSImageMaxImages != nil && (*req.ExcelBPSImageMaxImages < 1 || *req.ExcelBPSImageMaxImages > 4096) {
-		response.BadRequest(c, "Invalid BPS image MaxImages")
-		return
-	}
-
-	if req.ExcelBPSImageMaxTotalMiB != nil && (*req.ExcelBPSImageMaxTotalMiB < 1 || *req.ExcelBPSImageMaxTotalMiB > 128) {
-		response.BadRequest(c, "Invalid BPS image MaxTotalMiB")
-		return
-	}
-
-	if req.ExcelBPSImageStorageMiB != nil && (*req.ExcelBPSImageStorageMiB < 1 || *req.ExcelBPSImageStorageMiB > 16384) {
-		response.BadRequest(c, "Invalid BPS image StorageMiB")
-		return
-	}
-
-	if req.ExcelBPSImageStorageEntries != nil && (*req.ExcelBPSImageStorageEntries < 1 || *req.ExcelBPSImageStorageEntries > 65536) {
-		response.BadRequest(c, "Invalid BPS image StorageEntries")
-		return
-	}
-
-	if req.ExcelBPSImageTTLMinutes != nil && (*req.ExcelBPSImageTTLMinutes < 1 || *req.ExcelBPSImageTTLMinutes > 1440) {
-		response.BadRequest(c, "Invalid BPS image TTLMinutes")
-		return
-	}
 	auditReq := settingsAuditRequest(req)
 	omitted := omittedSettingKeys(sentFields)
 	// Commit this switch last: later payment/refresh failures must not activate
@@ -1611,84 +1554,6 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	}
 
 	settings := &service.SystemSettings{
-		ExcelBPSEnabled: func() bool {
-			if req.ExcelBPSEnabled != nil {
-				return *req.ExcelBPSEnabled
-			}
-			return previousSettings.ExcelBPSEnabled
-		}(),
-		ExcelBPSImageMode: func() string {
-			if req.ExcelBPSImageMode != nil {
-				return *req.ExcelBPSImageMode
-			}
-			return previousSettings.ExcelBPSImageMode
-		}(),
-		ExcelBPSImageRelayEnabled: func() bool {
-			if req.ExcelBPSImageRelayEnabled != nil {
-				return *req.ExcelBPSImageRelayEnabled
-			}
-			return previousSettings.ExcelBPSImageRelayEnabled
-		}(),
-		ExcelBPSImageBaseURL: func() string {
-			if req.ExcelBPSImageBaseURL != nil {
-				return *req.ExcelBPSImageBaseURL
-			}
-			return previousSettings.ExcelBPSImageBaseURL
-		}(),
-		ExcelBPSImageBodyLimitMiB: func() int {
-			if req.ExcelBPSImageBodyLimitMiB != nil {
-				return *req.ExcelBPSImageBodyLimitMiB
-			}
-			return previousSettings.ExcelBPSImageBodyLimitMiB
-		}(),
-		ExcelBPSImageBudgetMiB: func() int {
-			if req.ExcelBPSImageBudgetMiB != nil {
-				return *req.ExcelBPSImageBudgetMiB
-			}
-			return previousSettings.ExcelBPSImageBudgetMiB
-		}(),
-		ExcelBPSImageMaxImageMiB: func() int {
-			if req.ExcelBPSImageMaxImageMiB != nil {
-				return *req.ExcelBPSImageMaxImageMiB
-			}
-			return previousSettings.ExcelBPSImageMaxImageMiB
-		}(),
-		ExcelBPSImageMaxImages: func() int {
-			if req.ExcelBPSImageMaxImages != nil {
-				return *req.ExcelBPSImageMaxImages
-			}
-			return previousSettings.ExcelBPSImageMaxImages
-		}(),
-		ExcelBPSImageMaxTotalMiB: func() int {
-			if req.ExcelBPSImageMaxTotalMiB != nil {
-				return *req.ExcelBPSImageMaxTotalMiB
-			}
-			return previousSettings.ExcelBPSImageMaxTotalMiB
-		}(),
-		ExcelBPSImageStorageMiB: func() int {
-			if req.ExcelBPSImageStorageMiB != nil {
-				return *req.ExcelBPSImageStorageMiB
-			}
-			return previousSettings.ExcelBPSImageStorageMiB
-		}(),
-		ExcelBPSImageStorageEntries: func() int {
-			if req.ExcelBPSImageStorageEntries != nil {
-				return *req.ExcelBPSImageStorageEntries
-			}
-			return previousSettings.ExcelBPSImageStorageEntries
-		}(),
-		ExcelBPSImageTTLMinutes: func() int {
-			if req.ExcelBPSImageTTLMinutes != nil {
-				return *req.ExcelBPSImageTTLMinutes
-			}
-			return previousSettings.ExcelBPSImageTTLMinutes
-		}(),
-		ExcelBPSImageMaxRequests: func() int {
-			if req.ExcelBPSImageMaxRequests != nil {
-				return *req.ExcelBPSImageMaxRequests
-			}
-			return previousSettings.ExcelBPSImageMaxRequests
-		}(),
 		OpenAICodexTicketCandyObservation: func() bool {
 			if req.OpenAICodexTicketCandyObservation != nil {
 				return *req.OpenAICodexTicketCandyObservation
@@ -2438,18 +2303,6 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		OpenAICodexTicketFailClosed:             updatedSettings.OpenAICodexTicketFailClosed,
 		OpenAICodexTicketHarvestProxyConfigured: strings.TrimSpace(updatedSettings.OpenAICodexTicketHarvestProxyURL) != "",
 		OpenAICodexTicketModels:                 updatedSettings.OpenAICodexTicketModels,
-		ExcelBPSImageMode:                       updatedSettings.ExcelBPSImageMode,
-		ExcelBPSImageRelayEnabled:               updatedSettings.ExcelBPSImageRelayEnabled,
-		ExcelBPSImageMaxImageMiB:                updatedSettings.ExcelBPSImageMaxImageMiB,
-		ExcelBPSImageMaxImages:                  updatedSettings.ExcelBPSImageMaxImages,
-		ExcelBPSImageMaxTotalMiB:                updatedSettings.ExcelBPSImageMaxTotalMiB,
-		ExcelBPSImageStorageMiB:                 updatedSettings.ExcelBPSImageStorageMiB,
-		ExcelBPSImageStorageEntries:             updatedSettings.ExcelBPSImageStorageEntries,
-		ExcelBPSImageTTLMinutes:                 updatedSettings.ExcelBPSImageTTLMinutes,
-		ExcelBPSImageBaseURL:                    updatedSettings.ExcelBPSImageBaseURL,
-		ExcelBPSImageBodyLimitMiB:               updatedSettings.ExcelBPSImageBodyLimitMiB,
-		ExcelBPSImageBudgetMiB:                  updatedSettings.ExcelBPSImageBudgetMiB,
-		ExcelBPSImageMaxRequests:                updatedSettings.ExcelBPSImageMaxRequests,
 
 		RegistrationEnabled:                                    updatedSettings.RegistrationEnabled,
 		EmailVerifyEnabled:                                     updatedSettings.EmailVerifyEnabled,

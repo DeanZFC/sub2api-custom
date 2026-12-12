@@ -129,7 +129,8 @@ func validateScheduledTestPlan(plan *ScheduledTestPlan) error {
 		return err
 	}
 	plan.ReasoningEffort = strings.ToLower(strings.TrimSpace(plan.ReasoningEffort))
-	if plan.ReasoningEffort != "" {
+	// Intelligence policies validate against the actual account/model pairs below.
+	if plan.ReasoningEffort != "" && plan.Protection.Intelligence == nil {
 		for _, model := range plan.ModelIDs {
 			if !scheduledTestReasoningEffortAllowed(model, plan.ReasoningEffort) {
 				return fmt.Errorf("reasoning_effort %q is not supported by model %q", plan.ReasoningEffort, model)
@@ -213,6 +214,7 @@ func scheduledTestReasoningEffortAllowed(modelID, effort string) bool {
 
 // ScheduledTestService provides CRUD operations for scheduled test plans and results.
 type ScheduledTestService struct {
+	accountRepo    AccountRepository
 	planRepo       ScheduledTestPlanRepository
 	resultRepo     ScheduledTestResultRepository
 	definitionRepo ScheduledTestDefinitionRepository
@@ -356,15 +358,24 @@ func (s *ScheduledTestService) DeleteDefinition(ctx context.Context, id int64) e
 	return s.definitionRepo.Delete(ctx, id)
 }
 
-// CreatePlan validates the schedule, computes next_run_at, and persists the plan.
-func (s *ScheduledTestService) CreatePlan(ctx context.Context, plan *ScheduledTestPlan) (*ScheduledTestPlan, error) {
+func (s *ScheduledTestService) validatePlan(ctx context.Context, plan *ScheduledTestPlan) error {
 	if err := s.prepareIntelligencePolicy(ctx, plan); err != nil {
-		return nil, err
+		return err
 	}
 	if err := validateScheduledTestPlan(plan); err != nil {
-		return nil, err
+		return err
 	}
-	if err := s.validateDefinitionForPlan(ctx, plan); err != nil {
+	if plan.Protection.Intelligence != nil && plan.ReasoningEffort != "" {
+		if err := s.validateIntelligenceEffort(ctx, plan); err != nil {
+			return err
+		}
+	}
+	return s.validateDefinitionForPlan(ctx, plan)
+}
+
+// CreatePlan validates the schedule, computes next_run_at, and persists the plan.
+func (s *ScheduledTestService) CreatePlan(ctx context.Context, plan *ScheduledTestPlan) (*ScheduledTestPlan, error) {
+	if err := s.validatePlan(ctx, plan); err != nil {
 		return nil, err
 	}
 	nextRun, err := computeScheduledTestNextRun(plan, time.Now())
@@ -392,13 +403,7 @@ func (s *ScheduledTestService) ListPlansByAccount(ctx context.Context, accountID
 
 // UpdatePlan validates the schedule and updates the plan.
 func (s *ScheduledTestService) UpdatePlan(ctx context.Context, plan *ScheduledTestPlan) (*ScheduledTestPlan, error) {
-	if err := s.prepareIntelligencePolicy(ctx, plan); err != nil {
-		return nil, err
-	}
-	if err := validateScheduledTestPlan(plan); err != nil {
-		return nil, err
-	}
-	if err := s.validateDefinitionForPlan(ctx, plan); err != nil {
+	if err := s.validatePlan(ctx, plan); err != nil {
 		return nil, err
 	}
 	nextRun, err := computeScheduledTestNextRun(plan, time.Now())

@@ -23,14 +23,14 @@ func TestStripRetiredAccountExtraPreservesActiveFeatures(t *testing.T) {
 	}
 	legacy := StripRetiredAccountExtra(retained)
 	for _, key := range []string{
-		"upstream_billing_rate_limit",
+		"upstream_billing_rate_limit", "openai_excel_bps", "openai_excel_bps_credential_state",
 		"codex_ticket_enabled", "codex_ticket_fail_closed", "codex_ticket_harvest_proxy_ids",
 	} {
 		legacy[key] = "obsolete"
 	}
 	clean := StripRetiredAccountExtra(legacy)
 	require.Equal(t, retained, clean)
-	require.Len(t, legacy, len(retained)+4)
+	require.Len(t, legacy, len(retained)+6)
 	require.Equal(t, clean, StripRetiredAccountExtra(clean))
 	require.Nil(t, StripRetiredAccountExtra(nil))
 }
@@ -74,4 +74,21 @@ func TestRetiredRateCeilingDoesNotAffectSchedulingOrProbePreference(t *testing.T
 	require.NoError(t, err)
 	require.Equal(t, false, updated.Extra[UpstreamBillingProbeEnabledExtraKey])
 	require.NotContains(t, updated.Extra, "upstream_billing_rate_limit")
+}
+
+func TestRetiredOAuthClientCannotFallThroughToNativeRouting(t *testing.T) {
+	a := &Account{ID: 7, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true,
+		Credentials: map[string]any{"client_id": retiredOpenAIClientID}}
+	require.False(t, a.IsSchedulable())
+	require.False(t, a.IsCredentialUsableForShadow())
+	require.False(t, (&OpenAITokenRefresher{}).CanRefresh(a))
+	require.False(t, IsOpenAICodexTicketHarvestAccount(a))
+	require.ErrorIs(t, rejectRetiredVMAccount(t.Context(), nil, a), errRetiredOAuthClient)
+	_, err := resolveCredentialAccount(t.Context(), newStubCredRepo(a), &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, ParentAccountID: &a.ID})
+	require.ErrorIs(t, err, errRetiredOAuthClient)
+	a.Credentials = nil
+	a.Extra = map[string]any{"openai_excel_bps": true, "openai_excel_bps_authorization_pending": true}
+	require.True(t, a.IsSchedulable())
+	require.True(t, IsOpenAICodexTicketHarvestAccount(a))
+	require.True(t, (&OpenAITokenRefresher{}).CanRefresh(a))
 }

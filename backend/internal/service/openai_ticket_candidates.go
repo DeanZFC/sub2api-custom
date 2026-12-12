@@ -75,37 +75,3 @@ func openAITicketCompactMode(requireCompact bool, override []bool) bool {
 func (s *OpenAIGatewayService) openAICodexTicketBlocksRequest(account *Account, requestedModel string, requireCompact bool) bool {
 	return s.openAICodexTicketBlocksAccount(account, s.openAICodexTicketOutboundModel(account, requestedModel, requireCompact))
 }
-
-// A per-model Excel/BPS route takes precedence over an older native sticky
-// affinity, while the existing policy, capability and transport gates still
-// determine whether that alternate account can actually serve this request.
-func (s *OpenAIGatewayService) shouldYieldStickyToExcelBPS(ctx context.Context, current *Account, groupID *int64, platform, model string, compact bool, excluded map[int64]struct{}, endpoint OpenAIEndpointCapability, image OpenAIImagesCapability, transport OpenAIUpstreamTransport) bool {
-	if s == nil || current == nil || platform != PlatformOpenAI || model == "" || current.IsExcelBPSEnabledForModel(model) {
-		return false
-	}
-	accounts, err := s.listSchedulableAccountsForRequest(ctx, groupID, platform, model, compact, excluded)
-	if err != nil {
-		return false
-	}
-	for i := range accounts {
-		candidate := &accounts[i]
-		if candidate.ID == current.ID || !candidate.IsExcelBPSEnabledForModel(model) {
-			continue
-		}
-		if _, skip := excluded[candidate.ID]; skip {
-			continue
-		}
-		if !isOpenAICompatibleAccountEligibleForRequest(ctx, candidate, platform, model, compact, endpoint) ||
-			!accountSupportsOpenAICapabilitiesForRequest(candidate, model, endpoint, image) ||
-			!s.isOpenAIAccountTransportCompatible(candidate, transport, model) ||
-			!parentHealthyForShadow(candidate, s.parentAccountLookup(ctx)) ||
-			s.isOpenAIAccountRequestRuntimeBlocked(candidate, model) {
-			continue
-		}
-		if groupID != nil && s.needsUpstreamChannelRestrictionCheck(ctx, groupID) && s.isUpstreamModelRestrictedByChannel(ctx, *groupID, candidate, model, compact) {
-			continue
-		}
-		return true
-	}
-	return false
-}

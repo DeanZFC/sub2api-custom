@@ -87,9 +87,6 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	if err := requestmodel.ValidateWebSocketRequestFields(firstClientMessage); err != nil {
 		return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, err.Error(), err)
 	}
-	if err := s.rejectExcelBPSWebSocket(ctx, account, openAIWSPassthroughRequestModelForFrame(firstClientMessage), openAIWSPassthroughPolicyModelForFrame(account, firstClientMessage)); err != nil {
-		return err
-	}
 	// A handler may reuse the same gin context across account failover attempts.
 	// Never let an OAuth attempt's response aliases leak into the next account.
 	setCodexToolNameReverse(c, nil)
@@ -324,9 +321,6 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				)
 			}
 		}
-		if err := s.rejectExcelBPSWebSocket(ctx, account, originalModel, ""); err != nil {
-			return openAIWSClientPayload{}, err
-		}
 		promptCacheKey := strings.TrimSpace(values[2].String())
 		previousResponseID := strings.TrimSpace(values[3].String())
 		previousResponseIDKind := ClassifyOpenAIPreviousResponseIDKind(previousResponseID)
@@ -438,9 +432,6 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "invalid websocket request payload", setErr)
 			}
 			normalized = next
-		}
-		if err := s.rejectExcelBPSWebSocket(ctx, account, requestModel, upstreamModel); err != nil {
-			return openAIWSClientPayload{}, err
 		}
 		if next, policyErr := enforceOpenAIWSGPT63PersistentCeiling(normalized, upstreamModel, hooks); policyErr != nil {
 			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, policyErr.Error(), policyErr)
@@ -1159,9 +1150,6 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		responseModelObserver := &upstreamResponseModelObserver{}
 		if lease == nil {
 			return nil, errors.New("upstream websocket lease is nil")
-		}
-		if err := s.rejectExcelBPSWebSocket(ctx, account, originalModel, gjson.GetBytes(payload, "model").String()); err != nil {
-			return nil, err
 		}
 		if err := s.checkCodexTicketWS(ctx, account, gjson.GetBytes(payload, "model").String(), wsBinding); err != nil {
 			return nil, err

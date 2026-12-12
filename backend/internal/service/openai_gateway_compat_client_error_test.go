@@ -16,7 +16,7 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-const compatInternalFailureFixture = "stream disconnected before completion: Excel BPS did not deliver validated output within the allowed interval"
+const compatInternalFailureFixture = "stream disconnected before completion: internal transport did not deliver validated output within the allowed interval"
 
 func TestOpenAICompatClientErrorWrapsInternalFailureAndRetainsDiagnostics(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -49,7 +49,7 @@ func TestOpenAICompatClientErrorWrapsInternalFailureAndRetainsDiagnostics(t *tes
 				}
 				require.ErrorContains(t, err, compatInternalFailureFixture)
 				require.Contains(t, rec.Body.String(), OpenAIUpstreamFailureClientMessage)
-				require.NotContains(t, rec.Body.String(), "Excel BPS")
+				require.NotContains(t, rec.Body.String(), "internal transport")
 				require.Equal(t, compatInternalFailureFixture, c.GetString(OpsUpstreamErrorMessageKey))
 				if stream {
 					require.Contains(t, rec.Body.String(), "partial")
@@ -90,7 +90,7 @@ func TestRawChatClientErrorWrapsInternalFailureAndRetainsUsage(t *testing.T) {
 			require.Equal(t, 2, result.Usage.OutputTokens)
 			require.Equal(t, compatInternalFailureFixture, c.GetString(OpsUpstreamErrorMessageKey))
 			require.Contains(t, rec.Body.String(), OpenAIUpstreamFailureClientMessage)
-			require.NotContains(t, rec.Body.String(), "Excel BPS")
+			require.NotContains(t, rec.Body.String(), "internal transport")
 			require.NotContains(t, rec.Body.String(), "private provider diagnostic")
 			clientError := rec.Body.String()
 			if stream {
@@ -114,7 +114,7 @@ func TestRawChatClientErrorPreservesActionableErrorsAndOrdinaryContent(t *testin
 	requestError := []byte(`{"error":{"type":"invalid_request_error","code":"invalid_parameter","param":"temperature","message":"temperature must be between 0 and 2"}}`)
 	require.True(t, isRawChatCompletionsErrorPayload(requestError))
 	require.Equal(t, string(requestError), string(rawChatCompletionsClientErrorBody(requestError)))
-	content := []byte(`{"choices":[{"index":0,"delta":{"content":"Excel BPS is mentioned in this answer"}}]}`)
+	content := []byte(`{"choices":[{"index":0,"delta":{"content":"internal transport is mentioned in this answer"}}]}`)
 	require.False(t, isRawChatCompletionsErrorPayload(content))
 	require.False(t, isRawChatCompletionsErrorPayload([]byte(`{"error":null,"choices":[]}`)))
 }

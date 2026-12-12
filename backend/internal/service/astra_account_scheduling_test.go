@@ -184,17 +184,3 @@ func TestTicketPoolSchedulingDoesNotReenterSettingsLock(t *testing.T) {
 	}
 	require.Len(t, repo.ready, 1)
 }
-
-func TestTicketPoolSchedulingIgnoresBPSOnlyModels(t *testing.T) {
-	for _, enabled := range []bool{false, true} {
-		t.Run(map[bool]string{false: "bps_disabled", true: "bps_enabled"}[enabled], func(t *testing.T) {
-			gateway, _, _ := unifiedAstraFixture(t)
-			settings := config.AstraRoutingSettings{TicketPoolScheduling: true, SchedulingMode: "account"}
-			settingRepo := &excelBPSImageSettingsRepo{values: map[string]string{SettingKeyExcelBPSEnabled: map[bool]string{false: "false", true: "true"}[enabled]}}
-			gateway.settingService = NewSettingService(settingRepo, gateway.cfg)
-			account := ticketTestAccount(1)
-			account.Extra = map[string]any{"openai_excel_bps": true, "openai_excel_bps_models": []any{"gpt-6-astra"}}
-			require.Equal(t, !enabled, gateway.ticketPoolSchedulingIncludes(t.Context(), account, settings))
-		})
-	}
-}

@@ -122,12 +122,3 @@ func TestCodexWSHeadersUseHarvestIdentity(t *testing.T) {
 	require.Empty(t, headers.Get("x-codex-installation-id"))
 	require.Empty(t, headers.Get(openAIWSTurnMetadataHeader))
 }
-
-func TestExcelBPSWebSocketRejectedByMappedModel(t *testing.T) {
-	account := ticketTestAccount(104)
-	account.Extra = map[string]any{"openai_excel_bps": true, "openai_excel_bps_models": []string{"gpt-6-astra"}}
-	account.Credentials["model_mapping"] = map[string]any{"alias": "gpt-6-astra"}
-	require.Error(t, openAIWSRejectExcelBPS(account, "alias", ""))
-	require.Error(t, openAIWSRejectExcelBPS(account, "", "gpt-6-astra"))
-	require.NoError(t, openAIWSRejectExcelBPS(account, "gpt-5.6-sol", "gpt-5.6-sol"))
-}

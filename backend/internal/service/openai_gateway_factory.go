@@ -39,6 +39,5 @@ func ProvideOpenAIGatewayService(d OpenAIGatewayDependencies) *OpenAIGatewayServ
 	s.proxyRepo = d.Proxies
 	s.codexHarvest = d.Harvest
 	s.StartOpenAICodexTicketHarvester()
-	s.StartBPSWarmPool()
 	return s
 }
