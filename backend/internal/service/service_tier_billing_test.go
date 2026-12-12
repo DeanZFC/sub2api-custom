@@ -24,6 +24,7 @@ func TestResolveOpenAIServiceTierBilling_AllAccountsUseOutboundTier(t *testing.T
 	accounts := []*Account{
 		nil,
 		{Platform: PlatformOpenAI, Type: AccountTypeAPIKey},
+		{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{"base_url": "https://relay.example/v1"}, Extra: map[string]any{OpenAIIgnoreDefaultServiceTierDowngradeExtraKey: true}},
 		{Platform: PlatformOpenAI, Type: AccountTypeOAuth},
 		{Platform: PlatformOpenAI, Type: AccountTypeSetupToken},
 		{Platform: PlatformGrok, Type: AccountTypeOAuth},
@@ -33,6 +34,9 @@ func TestResolveOpenAIServiceTierBilling_AllAccountsUseOutboundTier(t *testing.T
 		name := "nil"
 		if account != nil {
 			name = account.Platform + "/" + account.Type
+			if account.IsOpenAIIgnoreDefaultServiceTierDowngradeEnabled() {
+				name += "/relay-opt-in"
+			}
 		}
 		for _, requested := range []string{"", "default", "flex", "priority", "fast", "ultrafast"} {
 			for _, observed := range []string{"", "default", "standard", "flex", "priority", "ultrafast"} {
