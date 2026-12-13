@@ -169,12 +169,22 @@ export default {
 
   // Navigation
   nav: {
+    collapseSidebar: 'Collapse sidebar',
+    expandSidebar: 'Expand sidebar',
+    adminWorkspace: 'Admin workspace',
+    personalWorkspace: 'Personal workspace',
     workspaceSection: 'Workspace',
     billingSection: 'Billing',
     operationsSection: 'Operations',
     businessSection: 'Users & billing',
     settingsSection: 'Settings',
     adminShortcut: 'Admin',
+    dashboardShortcut: 'Home',
+    keysShortcut: 'Keys',
+    monitorShortcut: 'Status',
+    rechargeShortcut: 'Top up',
+    subscribeShortcut: 'Plans',
+    purchaseShortcut: 'Billing',
     userShortcut: 'Personal',
     dashboard: 'Dashboard',
     announcements: 'Announcements',

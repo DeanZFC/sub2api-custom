@@ -1,7 +1,95 @@
 <template>
-  <!-- A backdrop filter here would anchor the fixed mobile navigation to the header. -->
-  <header class="sticky top-0 z-40 shrink-0 bg-white shadow-[0_1px_0_rgba(0,0,0,0.06)] dark:bg-dark-900 lg:bg-white/95 lg:backdrop-blur-xl dark:lg:bg-dark-900/95">
+  <DefineHeaderTools>
+    <div class="header-tools">
+      <!-- Docs Link -->
+      <a
+        v-if="docUrl"
+        :href="docUrl"
+        :title="t('nav.docs')"
+        :aria-label="t('nav.docs')"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="hidden items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-white md:flex"
+      >
+        <Icon name="book" size="sm" />
+        <span class="hidden min-[1360px]:inline">{{ t('nav.docs') }}</span>
+      </a>
+
+      <!-- Model Plaza -->
+      <router-link
+        v-if="!isAdminWorkspace && user && modelPlazaEnabled"
+        :to="{ path: '/model-plaza', query: { embedded: '1' } }"
+        :title="t('nav.modelPlaza')"
+        :aria-label="t('nav.modelPlaza')"
+        class="hidden items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-white md:flex"
+      >
+        <Icon name="grid" size="sm" />
+        <span class="hidden min-[1360px]:inline">{{ t('nav.modelPlaza') }}</span>
+      </router-link>
+
+      <!-- Language Switcher -->
+      <LocaleSwitcher />
+
+      <!-- Subscription Progress (for users with active subscriptions; not mounted at all when the feature is off) -->
+      <SubscriptionProgressMini v-if="!isAdminWorkspace && user && subscriptionFeatureEnabled" class="header-subscriptions" />
+
+      <!-- Balance Display -->
+      <div
+        v-if="!isAdminWorkspace && user"
+        tabindex="0"
+        :aria-label="balanceAvailableText + ' ' + formatHeaderMoney(availableBalance) + (frozenBalance > 0 ? ' · ' + balanceFrozenLabel : '')"
+        role="group"
+        class="group relative hidden items-center gap-2 rounded-xl bg-primary-50 px-3 py-1.5 dark:bg-primary-900/20 md:flex"
+      >
+        <svg
+          class="h-4 w-4 text-primary-600 dark:text-primary-400"
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          stroke-width="1.5"
+        >
+          <path
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            d="M2.25 18.75a60.07 60.07 0 0115.797 2.101c.727.198 1.453-.342 1.453-1.096V18.75M3.75 4.5v.75A.75.75 0 013 6h-.75m0 0v-.375c0-.621.504-1.125 1.125-1.125H20.25M2.25 6v9m18-10.5v.75c0 .414.336.75.75.75h.75m-1.5-1.5h.375c.621 0 1.125.504 1.125 1.125v9.75c0 .621-.504 1.125-1.125 1.125h-.375m1.5-1.5H21a.75.75 0 00-.75.75v.75m0 0H3.75m0 0h-.375a1.125 1.125 0 01-1.125-1.125V15m1.5 1.5v-.75A.75.75 0 003 15h-.75M15 10.5a3 3 0 11-6 0 3 3 0 016 0zm3 0h.008v.008H18V10.5zm-12 0h.008v.008H6V10.5z"
+          />
+        </svg>
+        <span class="max-w-32 truncate text-sm font-semibold tabular-nums text-primary-700 dark:text-primary-300">
+          {{ formatHeaderMoney(availableBalance) }}
+        </span>
+        <span
+          v-if="frozenBalance > 0"
+          class="hidden max-w-44 truncate rounded-full bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-700 2xl:inline dark:bg-amber-900/40 dark:text-amber-200"
+        >
+          {{ balanceFrozenLabel }}
+        </span>
+        <span v-if="frozenBalance > 0" class="h-2 w-2 rounded-full bg-amber-500 2xl:hidden" aria-hidden="true" />
+        <div
+          class="pointer-events-none absolute right-0 top-full z-20 mt-2 hidden w-56 rounded-lg border border-gray-200 bg-white p-3 text-xs shadow-lg group-focus:block group-hover:block dark:border-dark-700 dark:bg-dark-800"
+        >
+          <div class="flex items-center justify-between">
+            <span class="text-gray-500 dark:text-dark-400">{{ balanceAvailableText }}</span>
+            <span class="font-medium text-gray-900 dark:text-white">{{ formatHeaderMoney(availableBalance) }}</span>
+          </div>
+          <div class="mt-2 flex items-center justify-between">
+            <span class="text-gray-500 dark:text-dark-400">{{ balanceFrozenText }}</span>
+            <span class="font-medium text-amber-700 dark:text-amber-200">{{ formatHeaderMoney(frozenBalance) }}</span>
+          </div>
+          <div class="mt-2 border-t border-gray-100 pt-2 dark:border-dark-700">
+            <div class="flex items-center justify-between">
+              <span class="text-gray-500 dark:text-dark-400">{{ balanceTotalText }}</span>
+              <span class="font-semibold text-gray-900 dark:text-white">{{ formatHeaderMoney(totalBalance) }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </DefineHeaderTools>
+
+  <!-- Keep fixed sidebar and bottom navigation relative to the viewport. -->
+  <header class="sticky top-0 z-40 shrink-0 bg-white shadow-[0_1px_0_rgba(0,0,0,0.06)] dark:bg-dark-900">
     <AppSidebar>
+      <HeaderTools v-if="desktop" />
       <router-link
         v-if="authStore.isAdmin"
         :to="isAdminWorkspace ? '/dashboard' : '/admin/dashboard'"
@@ -13,8 +101,8 @@
         @click="closeDropdown"
       >
         <Icon :name="isAdminWorkspace ? 'user' : 'shield'" size="sm" />
-        <span class="hidden sm:inline">{{ workspaceSwitchLabel }}</span>
-        <span class="sm:hidden">{{ t(isAdminWorkspace ? 'nav.userShortcut' : 'nav.adminShortcut') }}</span>
+        <span class="hidden sm:max-lg:inline xl:inline">{{ workspaceSwitchLabel }}</span>
+        <span class="sm:max-lg:hidden xl:hidden">{{ t(isAdminWorkspace ? 'nav.userShortcut' : 'nav.adminShortcut') }}</span>
       </router-link>
       <button type="button" data-act="theme" class="theme-button" :aria-label="themeAction" :title="themeAction" @click="toggleTheme">
         <Icon :name="isDark ? 'sun' : 'moon'" />
@@ -174,97 +262,21 @@
   </header>
 
   <div class="console-frame console-heading">
-    <div class="min-w-0 self-start">
-      <h1 class="truncate text-xl font-semibold tracking-tight text-gray-900 dark:text-white sm:text-2xl lg:text-[28px]" :title="pageTitle">
+    <div class="min-w-0" :class="{ 'self-start': pageDescription }">
+      <h1 class="truncate text-xl font-semibold tracking-tight text-gray-900 dark:text-white sm:text-2xl lg:text-[26px]" :title="pageTitle">
         {{ pageTitle }}
       </h1>
       <p v-if="pageDescription" class="mt-1 break-words text-xs text-gray-500 dark:text-dark-400 sm:text-sm">
         {{ pageDescription }}
       </p>
     </div>
-    <div class="flex shrink-0 items-center gap-1.5">
-      <!-- Docs Link -->
-      <a
-        v-if="docUrl"
-        :href="docUrl"
-        target="_blank"
-        rel="noopener noreferrer"
-        class="hidden items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-white md:flex"
-      >
-        <Icon name="book" size="sm" />
-        <span class="hidden sm:inline">{{ t('nav.docs') }}</span>
-      </a>
-
-      <!-- Model Plaza -->
-      <router-link
-        v-if="!isAdminWorkspace && user && modelPlazaEnabled"
-        :to="{ path: '/model-plaza', query: { embedded: '1' } }"
-        :title="t('nav.modelPlaza')"
-        :aria-label="t('nav.modelPlaza')"
-        class="hidden items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-white md:flex"
-      >
-        <Icon name="grid" size="sm" />
-        <span class="hidden sm:inline">{{ t('nav.modelPlaza') }}</span>
-      </router-link>
-
-      <!-- Language Switcher -->
-      <LocaleSwitcher />
-
-      <!-- Subscription Progress (for users with active subscriptions; not mounted at all when the feature is off) -->
-      <SubscriptionProgressMini v-if="!isAdminWorkspace && user && subscriptionFeatureEnabled" class="header-subscriptions" />
-
-      <!-- Balance Display -->
-      <div
-        v-if="!isAdminWorkspace && user"
-        class="group relative hidden items-center gap-2 rounded-xl bg-primary-50 px-3 py-1.5 dark:bg-primary-900/20 md:flex"
-      >
-        <svg
-          class="h-4 w-4 text-primary-600 dark:text-primary-400"
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-          stroke-width="1.5"
-        >
-          <path
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            d="M2.25 18.75a60.07 60.07 0 0115.797 2.101c.727.198 1.453-.342 1.453-1.096V18.75M3.75 4.5v.75A.75.75 0 013 6h-.75m0 0v-.375c0-.621.504-1.125 1.125-1.125H20.25M2.25 6v9m18-10.5v.75c0 .414.336.75.75.75h.75m-1.5-1.5h.375c.621 0 1.125.504 1.125 1.125v9.75c0 .621-.504 1.125-1.125 1.125h-.375m1.5-1.5H21a.75.75 0 00-.75.75v.75m0 0H3.75m0 0h-.375a1.125 1.125 0 01-1.125-1.125V15m1.5 1.5v-.75A.75.75 0 003 15h-.75M15 10.5a3 3 0 11-6 0 3 3 0 016 0zm3 0h.008v.008H18V10.5zm-12 0h.008v.008H6V10.5z"
-          />
-        </svg>
-        <span class="text-sm font-semibold text-primary-700 dark:text-primary-300">
-          {{ formatHeaderMoney(availableBalance) }}
-        </span>
-        <span
-          v-if="frozenBalance > 0"
-          class="rounded-full bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-700 dark:bg-amber-900/40 dark:text-amber-200"
-        >
-          {{ balanceFrozenLabel }}
-        </span>
-        <div
-          class="pointer-events-none absolute right-0 top-full z-20 mt-2 hidden w-56 rounded-lg border border-gray-200 bg-white p-3 text-xs shadow-lg group-hover:block dark:border-dark-700 dark:bg-dark-800"
-        >
-          <div class="flex items-center justify-between">
-            <span class="text-gray-500 dark:text-dark-400">{{ balanceAvailableText }}</span>
-            <span class="font-medium text-gray-900 dark:text-white">{{ formatHeaderMoney(availableBalance) }}</span>
-          </div>
-          <div class="mt-2 flex items-center justify-between">
-            <span class="text-gray-500 dark:text-dark-400">{{ balanceFrozenText }}</span>
-            <span class="font-medium text-amber-700 dark:text-amber-200">{{ formatHeaderMoney(frozenBalance) }}</span>
-          </div>
-          <div class="mt-2 border-t border-gray-100 pt-2 dark:border-dark-700">
-            <div class="flex items-center justify-between">
-              <span class="text-gray-500 dark:text-dark-400">{{ balanceTotalText }}</span>
-              <span class="font-semibold text-gray-900 dark:text-white">{{ formatHeaderMoney(totalBalance) }}</span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+    <HeaderTools v-if="!desktop" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { createReusableTemplate, useMediaQuery } from '@vueuse/core'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAppStore, useAuthStore, useOnboardingStore } from '@/stores'
@@ -280,6 +292,8 @@ import { FeatureFlags, isFeatureFlagEnabled } from '@/utils/featureFlags'
 import { resolveRouteMetaKeys } from '@/router/title'
 import { resolveSiteBillingMode } from '@/utils/siteBillingMode'
 
+const [DefineHeaderTools, HeaderTools] = createReusableTemplate()
+const desktop = useMediaQuery('(min-width: 1024px)')
 const router = useRouter()
 const route = useRoute()
 const { t } = useI18n()
@@ -417,13 +431,15 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .console-heading {
-  /* Keep the title on the same baseline with a missing or wrapping description. */
-  @apply flex shrink-0 items-center justify-between gap-2 py-4 sm:py-3 md:py-5 lg:py-6;
+  @apply flex shrink-0 items-center justify-between gap-2 py-4 sm:py-3 md:py-5;
   min-height: var(--console-heading-height);
 }
+.header-tools {
+  @apply flex shrink-0 items-center gap-1.5 lg:mr-1 lg:border-r lg:border-gray-200 lg:pr-3 dark:lg:border-dark-700;
+}
 .theme-button,
-.console-bell :deep(button) {
-  @apply flex h-9 w-9 items-center justify-center rounded-full text-gray-800 transition-colors hover:bg-gray-200 dark:text-dark-200 dark:hover:bg-dark-700 sm:bg-gray-100 dark:sm:bg-dark-800;
+.console-bell :deep(> button) {
+  @apply flex h-9 w-9 items-center justify-center rounded-full text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-dark-200 dark:hover:bg-dark-800;
 }
 .header-subscriptions :deep(.absolute) {
   max-width: calc(100vw - 2rem);

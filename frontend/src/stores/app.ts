@@ -5,6 +5,7 @@
 
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
+import { useLocalStorage } from '@vueuse/core'
 import type { Toast, ToastType, PublicSettings } from '@/types'
 import { i18n } from '@/i18n'
 import {
@@ -17,9 +18,10 @@ import { getPublicSettings as fetchPublicSettingsAPI } from '@/api/auth'
 export const useAppStore = defineStore('app', () => {
   // ==================== State ====================
 
-  const sidebarCollapsed = ref<boolean>(false)
+  const sidebarCollapsed = useLocalStorage('sub2api:sidebar-collapsed', false, { writeDefaults: false })
   const mobileOpen = ref<boolean>(false)
   const sidebarScrollTop = ref<number>(0)
+  const mobileMenuScrollTop = ref(0)
   const loading = ref<boolean>(false)
   const toasts = ref<Toast[]>([])
 
@@ -234,6 +236,8 @@ export const useAppStore = defineStore('app', () => {
    */
   function reset(): void {
     sidebarCollapsed.value = false
+    sidebarScrollTop.value = 0
+    mobileMenuScrollTop.value = 0
     loading.value = false
     loadingCount.value = 0
     toasts.value = []
@@ -458,6 +462,7 @@ export const useAppStore = defineStore('app', () => {
     sidebarCollapsed,
     mobileOpen,
     sidebarScrollTop,
+    mobileMenuScrollTop,
     loading,
     toasts,
 

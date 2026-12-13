@@ -6,7 +6,7 @@ Vue 3 layout components for the Sub2API frontend, built with Composition API, Ty
 
 ### 1. AppLayout.vue
 
-Main application layout with a sticky navigation bar and a route heading.
+The console uses a 56px sticky toolbar, a route heading and responsive navigation.
 
 **Usage:**
 
@@ -32,14 +32,15 @@ import { AppLayout } from '@/components/layout'
 
 ### 2. AppSidebar.vue
 
-Renders the brand, horizontal navigation and a slot for header actions.
+Renders the brand, navigation and a slot for header actions.
 The current route and the signed-in role determine which workspace is active.
 For shared custom routes, `useAdminWorkspace` checks the visibility of the menu item.
 
-- Admins see Dashboard, Users, Groups and Accounts in the management workspace.
-- Personal navigation includes Dashboard, API Keys, Usage and Channel Status.
-- Feature flags and simple mode filter links before the component selects primary entries.
-- More groups the remaining links. Opening a page closes the menu.
+- On desktop, the sidebar is 220px wide or 64px wide when collapsed. Its list scrolls independently.
+- The toolbar button toggles the sidebar. Pinia saves the preference locally across reloads.
+- In compact mode, hover or focus an icon for its label. Activate a group to open its submenu and press Escape to return focus to the group.
+- Feature flags and simple mode filter the same menu tree for both screen sizes.
+- Sessions without navigation links use the entire width.
 
 ### 3. AppHeader.vue
 
@@ -142,6 +143,9 @@ module.exports = {
 
 ## Mobile Responsiveness
 
-Below 1024px the primary navigation moves to its own row. Small screens use
-stacked icons and labels, a compact workspace link and a two-column More menu.
+Below 1024px the primary links move to the floating bottom bar. Admins get
+Dashboard, Users, Groups and Accounts. Personal links include Dashboard,
+API Keys, Usage, Channel Status and the purchase page when enabled.
+More groups the remaining links and closes on navigation or Escape.
+The bottom offset accounts for the device safe area.
 Personal balance, documentation and model links are in the avatar menu on narrow screens.

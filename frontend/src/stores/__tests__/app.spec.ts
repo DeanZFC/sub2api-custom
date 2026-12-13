@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { nextTick } from 'vue'
 import { setActivePinia, createPinia } from 'pinia'
 import { useAppStore } from '@/stores/app'
 import { getPublicSettings } from '@/api/auth'
@@ -276,6 +277,14 @@ describe('useAppStore', () => {
 
       store.setSidebarCollapsed(false)
       expect(store.sidebarCollapsed).toBe(false)
+    })
+
+    it('remembers the sidebar width preference across page reloads', async () => {
+      const store = useAppStore()
+      store.toggleSidebar()
+      await nextTick()
+      setActivePinia(createPinia())
+      expect(useAppStore().sidebarCollapsed).toBe(true)
     })
 
     it('sidebarScrollTop 默认为 0 且可读写', () => {

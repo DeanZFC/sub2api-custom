@@ -31,6 +31,9 @@ const app = reactive({
   siteName: 'Sub2API',
   docUrl: '',
   sidebarScrollTop: 0,
+  mobileMenuScrollTop: 0,
+  sidebarCollapsed: false,
+  toggleSidebar() { this.sidebarCollapsed = !this.sidebarCollapsed },
   backendModeEnabled: false,
   cachedPublicSettings: {} as Partial<PublicSettings>
 })
@@ -52,10 +55,29 @@ beforeEach(() => {
   auth.isSimpleMode = false
   app.cachedPublicSettings = {}
   app.sidebarScrollTop = 0
+  app.mobileMenuScrollTop = 0
+  app.sidebarCollapsed = false
+  app.backendModeEnabled = false
   adminSettings.customMenuItems = []
 })
 
-async function mountSidebar(path: string) {
+afterEach(() => vi.restoreAllMocks())
+
+async function mountSidebar(path: string, desktop = false) {
+  const media = window.matchMedia('(min-width: 1024px)')
+  const viewport = Object.assign(new EventTarget(), {
+    matches: desktop,
+    media: media.media,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn()
+  })
+  vi.spyOn(window, 'matchMedia').mockReturnValue(viewport)
+  async function setDesktop(matches: boolean) {
+    viewport.matches = matches
+    viewport.dispatchEvent(Object.assign(new Event('change'), { matches }))
+    await nextTick()
+  }
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -66,13 +88,114 @@ async function mountSidebar(path: string) {
   await router.push(path)
   const wrapper = mount(AppHeader, { attachTo: document.body, global: { plugins: [router] } })
   await nextTick()
-  const nav = wrapper.get('nav#console-navigation')
+  const nav = wrapper.find('nav#console-navigation')
   const links = () => nav.findAll('a').map(link => link.attributes('href'))
   const more = () => nav.get('[data-testid="nav-more"]')
-  return { wrapper, router, nav, links, more }
+  return { wrapper, router, nav, links, more, setDesktop }
 }
 
-describe('Console navigation', () => {
+describe('Desktop sidebar', () => {
+  it('shows all enabled personal destinations once, grouped without a More button', async () => {
+    const { wrapper, nav, links } = await mountSidebar('/purchase', true)
+    expect(nav.find('[data-testid="nav-more"]').exists()).toBe(false)
+    expect(nav.findAll('h2').map(title => title.text())).toEqual([
+      'nav.workspaceSection', 'nav.billingSection', 'nav.settingsSection'
+    ])
+    expect(links()).toEqual([
+      '/dashboard', '/keys', '/usage', '/monitor', '/purchase', '/subscriptions', '/orders', '/redeem', '/profile'
+    ])
+    expect(nav.get('.current').attributes('href')).toBe('/purchase')
+    expect(wrapper.findAll('[data-tour="sidebar-my-keys"]')).toHaveLength(1)
+    app.cachedPublicSettings.payment_enabled = false
+    await nextTick()
+    expect(links()).not.toContain('/purchase')
+    expect(links()).not.toContain('/orders')
+  })
+
+  it('keeps the active child visible and keyboard accessible in either sidebar state', async () => {
+    auth.isAdmin = true
+    const { wrapper, nav, links, router } = await mountSidebar('/admin/channels/pricing', true)
+    const group = () => nav.get<HTMLButtonElement>('button[aria-label="nav.channelManagement"]')
+    const toggle = wrapper.get('.sidebar-toggle')
+    expect(nav.findAll('#sidebar-group-manage')).toHaveLength(1)
+    expect(nav.findAll('#sidebar-channel-manage')).toHaveLength(1)
+    expect(links().slice(0, 4)).toEqual(['/admin/dashboard', '/admin/users', '/admin/groups', '/admin/accounts'])
+    expect(links()).not.toContain('/keys')
+    expect(group().attributes('aria-expanded')).toBe('true')
+    expect(nav.get('.current').attributes('href')).toBe('/admin/channels/pricing')
+    await group().trigger('click')
+    expect(group().classes()).toContain('current')
+    expect(links()).not.toContain('/admin/channels/pricing')
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(toggle.attributes('aria-label')).toBe('nav.expandSidebar')
+    group().element.focus()
+    await nextTick()
+    expect(wrapper.get('.sidebar-tooltip').text()).toBe('nav.channelManagement')
+    await group().trigger('click')
+    expect(wrapper.find('.sidebar-tooltip').exists()).toBe(false)
+    const child = nav.get<HTMLAnchorElement>('.nav-flyout a[href="/admin/tests"]')
+    child.element.focus()
+    await child.trigger('keydown', { key: 'Escape' })
+    expect(nav.find('.nav-flyout').exists()).toBe(false)
+    expect(document.activeElement).toBe(group().element)
+    await group().trigger('click')
+    document.body.click()
+    await nextTick()
+    expect(nav.find('.nav-flyout').exists()).toBe(false)
+    await group().trigger('click')
+    await nav.get('a[href="/admin/tests"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/tests')
+    expect(nav.find('.nav-flyout').exists()).toBe(false)
+    expect(group().classes()).toContain('current')
+    await toggle.trigger('click')
+    expect(nav.get('.current').attributes('href')).toBe('/admin/tests')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+  })
+
+  it('restores the desktop scroll independently of the phone menu', async () => {
+    auth.isAdmin = true
+    app.mobileMenuScrollTop = 175
+    const { wrapper, nav } = await mountSidebar('/admin/dashboard', true)
+    nav.get('.sidebar-list').element.scrollTop = 218
+    wrapper.unmount()
+    expect(app.sidebarScrollTop).toBe(218)
+    const next = await mountSidebar('/admin/accounts', true)
+    expect(next.nav.get('.sidebar-list').element.scrollTop).toBe(218)
+    expect(app.mobileMenuScrollTop).toBe(175)
+  })
+
+  it('switches breakpoints without duplicating tools, guide targets or open panels', async () => {
+    app.sidebarCollapsed = true
+    const { wrapper, more, nav, setDesktop } = await mountSidebar('/keys')
+    await more().trigger('click')
+    expect(wrapper.findAll('.console-heading .header-tools')).toHaveLength(1)
+    await setDesktop(true)
+    expect(wrapper.findAll('.console-actions .header-tools')).toHaveLength(1)
+    expect(wrapper.findAll('[data-tour="sidebar-my-keys"]')).toHaveLength(1)
+    expect(nav.find('[data-testid="nav-more-menu"]').exists()).toBe(false)
+    expect(wrapper.find('.is-compact').exists()).toBe(true)
+    await setDesktop(false)
+    expect(more().attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('.is-compact').exists()).toBe(false)
+    expect(wrapper.findAll('[data-tour="sidebar-my-keys"]')).toHaveLength(1)
+    expect(wrapper.findAll('.header-tools')).toHaveLength(1)
+    expect(app.sidebarCollapsed).toBe(true)
+  })
+
+  it('omits the sidebar and collapse toggle when no navigation is available', async () => {
+    app.backendModeEnabled = true
+    app.sidebarCollapsed = true
+    const { wrapper } = await mountSidebar('/dashboard', true)
+    expect(wrapper.find('nav').exists()).toBe(false)
+    expect(wrapper.find('.sidebar-toggle').exists()).toBe(false)
+    expect(wrapper.find('.is-docked, .is-compact').exists()).toBe(false)
+    expect(wrapper.get('.sidebar-brand').text()).toBe('Sub2API')
+  })
+})
+
+describe('Mobile console navigation', () => {
   it('provides a direct round trip for administrators and no switch for regular users', async () => {
     const { wrapper, router } = await mountSidebar('/dashboard')
     const selector = '[data-testid="workspace-switch"]'
@@ -96,7 +219,7 @@ describe('Console navigation', () => {
 
   it('navigates to a personal page from More and closes it after navigation', async () => {
     const { nav, links, more, router } = await mountSidebar('/dashboard')
-    expect(links()).toEqual(['/dashboard', '/keys', '/usage', '/monitor'])
+    expect(links()).toEqual(['/dashboard', '/keys', '/usage', '/monitor', '/purchase'])
     expect(links()).not.toContain('/profile')
     expect(more().attributes('aria-expanded')).toBe('false')
 
@@ -113,11 +236,11 @@ describe('Console navigation', () => {
   it('highlights only one destination while More opens, closes and navigates', async () => {
     const { nav, more, router } = await mountSidebar('/dashboard')
     const selected = () => nav.findAll('.console-link.selected').map(item => item.text())
-    expect(selected()).toEqual(['nav.dashboard'])
+    expect(selected()).toEqual(['nav.dashboardShortcut'])
     await more().trigger('click')
     expect(selected()).toEqual(['common.more'])
     await more().trigger('click')
-    expect(selected()).toEqual(['nav.dashboard'])
+    expect(selected()).toEqual(['nav.dashboardShortcut'])
     await more().trigger('click')
     await nav.get('a[href="/profile"]').trigger('click')
     await flushPromises()
@@ -146,7 +269,7 @@ describe('Console navigation', () => {
   it('leaves the other pinned links unchanged when monitoring is disabled', async () => {
     app.cachedPublicSettings.channel_monitor_enabled = false
     const { links, more } = await mountSidebar('/dashboard')
-    expect(links()).toEqual(['/dashboard', '/keys', '/usage'])
+    expect(links()).toEqual(['/dashboard', '/keys', '/usage', '/purchase'])
     await more().trigger('click')
     expect(links()).not.toContain('/monitor')
     expect(links()).toContain('/subscriptions')
@@ -192,7 +315,8 @@ describe('Console navigation', () => {
     await more().trigger('click')
     nav.get('[data-testid="nav-more-menu"]').element.scrollTop = 148
     wrapper.unmount()
-    expect(app.sidebarScrollTop).toBe(148)
+    expect(app.mobileMenuScrollTop).toBe(148)
+    expect(app.sidebarScrollTop).toBe(0)
     const next = await mountSidebar('/keys')
     await next.more().trigger('click')
     expect(next.nav.get('[data-testid="nav-more-menu"]').element.scrollTop).toBe(148)
@@ -224,11 +348,13 @@ describe('Console navigation', () => {
     const { router, nav, links, more } = await mountSidebar('/dashboard')
     await more().trigger('click')
     expect(links()).not.toContain('/subscriptions')
-    expect(nav.get('a[href="/purchase"]').text()).toBe('nav.recharge')
+    expect(nav.get('a[href="/purchase"]').attributes('aria-label')).toBe('nav.recharge')
+    expect(nav.get('a[href="/purchase"]').text()).toBe('nav.rechargeShortcut')
     app.cachedPublicSettings = { subscription_enabled: true, payment_balance_disabled: true }
     await nextTick()
     expect(links()).toContain('/subscriptions')
-    expect(nav.get('a[href="/purchase"]').text()).toBe('nav.subscribe')
+    expect(nav.get('a[href="/purchase"]').attributes('aria-label')).toBe('nav.subscribe')
+    expect(nav.get('a[href="/purchase"]').text()).toBe('nav.subscribeShortcut')
 
     await router.push('/admin/dashboard')
     await more().trigger('click')

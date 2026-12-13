@@ -253,16 +253,10 @@ Replace HTML entity icons with your preferred icon library:
 
 ### Sidebar Customization
 
-Modify navigation items in `AppSidebar.vue`:
-
-```typescript
-// Add/remove/modify navigation items
-const userNavItems = [
-  { path: '/dashboard', label: 'Dashboard', icon: '&#128200;' },
-  { path: '/new-page', label: 'New Page', icon: '&#128196;' } // Add new item
-  // ...
-]
-```
+Add personal links in `buildSelfNavItems` and management links in `adminNavItems` in `AppSidebar.vue`.
+Include each route in the appropriate group in `sections`. Unassigned links appear under Settings.
+Use `primaryPaths` for mobile shortcuts and provide a localized `shortLabel` if the full label is too wide.
+Keep feature flags on the menu item so both layouts apply the same visibility rules.
 
 ### Header Customization
 
@@ -282,41 +276,11 @@ Modify user dropdown in `AppHeader.vue`:
 
 ---
 
-## Mobile Responsive Behavior
+## Responsive behavior
 
-### Sidebar
-
-- **Desktop (md+)**: Always visible, can be collapsed to icon-only view
-- **Mobile**: Hidden by default, shown via menu toggle in header
-
-### Header
-
-- **Desktop**: Shows full user info and balance
-- **Mobile**: Shows compact view with hamburger menu
-
-To improve mobile experience, you can add overlay and transitions:
-
-```vue
-<!-- AppSidebar.vue enhancement for mobile -->
-<aside
-  class="fixed left-0 top-0 z-40 h-screen transition-transform duration-300"
-  :class="[
-    sidebarCollapsed ? 'w-16' : 'w-64',
-    // Hide on mobile when collapsed
-    'md:translate-x-0',
-    sidebarCollapsed ? '-translate-x-full md:translate-x-0' : 'translate-x-0'
-  ]"
->
-  <!-- ... -->
-</aside>
-
-<!-- Add overlay for mobile -->
-<div
-  v-if="!sidebarCollapsed"
-  @click="toggleSidebar"
-  class="fixed inset-0 z-30 bg-black bg-opacity-50 md:hidden"
-></div>
-```
+- At 1024px and above, `AppLayout` reserves the sidebar width only when navigation links are visible. Use the toolbar button to toggle between icons and full labels.
+- Below 1024px, primary links appear in the bottom bar. The More button opens the other sections above the bar.
+- Use `--console-bottom-offset` for sticky page controls that must clear the mobile bar. Use `--console-bar-height` for sticky controls below the header.
 
 ---
 
@@ -479,6 +443,6 @@ const sidebarCollapsed = computed(() => appStore.sidebarCollapsed)
 
 ### Mobile menu not working
 
-- Verify `toggleSidebar()` is called correctly
-- Check responsive breakpoints (md:)
+- Verify the viewport is below 1024px and inspect the More button
+- Check whether the current workspace has any unpinned links
 - Test on actual mobile device or browser dev tools

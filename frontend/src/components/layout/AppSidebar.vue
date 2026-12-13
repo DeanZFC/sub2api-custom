@@ -1,100 +1,135 @@
 <template>
   <div class="console-frame console-bar">
-    <div class="sidebar-brand">
-      <router-link :to="homePath" class="flex min-w-0 items-center gap-2" :aria-label="siteName">
-        <img v-if="settingsLoaded" :src="siteLogo || '/logo.svg'" alt="" class="h-8 w-8 shrink-0 object-contain" />
-        <span class="truncate text-xl font-bold tracking-tight sm:text-2xl">{{ siteName }}</span>
-      </router-link>
-      <VersionBadge v-if="isAdminWorkspace || !authStore.isAdmin" :version="siteVersion" />
-      <span v-else-if="siteVersion" class="truncate text-xs text-gray-500 dark:text-dark-400">v{{ siteVersion }}</span>
-    </div>
+    <div class="sidebar-panel" :class="{ 'is-docked': desktop && items.length, 'is-compact': compact }">
+      <div class="sidebar-brand">
+        <router-link :to="homePath" class="flex min-w-0 items-center gap-2" :aria-label="siteName" :title="siteName">
+          <img v-if="settingsLoaded" :src="siteLogo || '/logo.svg'" alt="" class="h-8 w-8 shrink-0 object-contain" />
+          <span class="truncate text-xl font-bold tracking-tight">{{ siteName }}</span>
+        </router-link>
+        <VersionBadge v-if="isAdminWorkspace || !authStore.isAdmin" :version="siteVersion" />
+        <span v-else-if="siteVersion" class="truncate text-xs text-gray-500 dark:text-dark-400">v{{ siteVersion }}</span>
+      </div>
 
-    <div v-if="moreOpen && overflowItems.length" class="fixed inset-0 z-10 touch-none bg-black/10 lg:hidden" aria-hidden="true" @click="closeMore" />
-    <nav v-if="items.length" id="console-navigation" class="console-navigation" :aria-label="siteName">
-      <router-link
-        v-for="item in primaryItems"
-        :key="item.path"
-        :id="tourIds[item.path]"
-        :data-tour="item.path === '/keys' ? 'sidebar-my-keys' : undefined"
-        :to="item.path"
-        class="console-link"
-        :class="{ selected: !moreOpen && isActive(item.path) }"
-        :title="item.label"
-        @click="closeMore"
-      >
-        <component :is="item.icon" class="h-[18px] w-[18px] shrink-0" />
-        <span>{{ item.label }}</span>
-      </router-link>
+      <div v-if="moreOpen && overflowItems.length" class="fixed inset-0 z-10 touch-none bg-black/10" aria-hidden="true" @click="closeMore" />
+      <nav v-if="items.length" id="console-navigation" class="console-navigation" :aria-label="siteName">
+        <router-link
+          v-for="item in primaryItems"
+          :key="item.path"
+          :id="tourIds[item.path]"
+          :data-tour="item.path === '/keys' ? 'sidebar-my-keys' : undefined"
+          :to="item.path"
+          class="console-link"
+          :class="{ selected: !moreOpen && isActive(item.path) }"
+          :title="item.label"
+          :aria-label="item.label"
+          @click="closeMore"
+        >
+          <component :is="item.icon" class="h-5 w-5 shrink-0" aria-hidden="true" />
+          <span>{{ item.shortLabel || item.label }}</span>
+        </router-link>
 
-      <div v-if="overflowItems.length" ref="moreMenuRef" class="nav-more">
-        <button
-          ref="moreButton"
-          type="button"
-          data-testid="nav-more"
-          class="console-link w-full"
-          :class="{ selected: moreOpen || overflowActive }"
-          :aria-expanded="moreOpen"
-          aria-controls="console-more"
-          @click="toggleMore"
-        >
-          <Icon name="more" class="rounded-full border border-current lg:hidden" size="sm" />
-          <span>{{ t('common.more') }}</span>
-          <Icon name="chevronDown" size="xs" class="hidden transition-transform lg:block" :class="{ 'rotate-180': moreOpen }" />
-        </button>
-        <div
-          v-if="moreOpen"
-          id="console-more"
-          ref="sidebarNavRef"
-          data-testid="nav-more-menu"
-          class="nav-more-menu"
-        >
-          <div v-for="section in sections" :key="section.label" class="nav-section min-w-0">
-            <h2 class="mb-1 px-2.5 text-xs font-semibold text-gray-500 dark:text-dark-400">{{ section.label }}</h2>
-            <template v-for="item in section.items" :key="item.path">
-              <template v-if="item.expandOnly && item.children?.length">
-                <button
-                  type="button"
-                  class="top-nav-more-item w-full"
-                  :class="{ current: isGroupActive(item) }"
-                  :aria-expanded="isGroupExpanded(item)"
-                  @click="toggleGroup(item)"
-                >
-                  <component :is="item.icon" class="h-4 w-4 shrink-0" />
-                  <span>{{ item.label }}</span>
-                  <Icon name="chevronDown" size="xs" class="ml-auto shrink-0" :class="{ 'rotate-180': isGroupExpanded(item) }" />
-                </button>
-                <div v-if="isGroupExpanded(item)" class="nav-submenu ml-3 border-l pl-1">
-                  <router-link
-                    v-for="child in item.children"
-                    :key="child.path"
-                    :to="child.path"
-                    class="top-nav-more-item"
-                    :class="{ current: isChildActive(child) }"
-                    @click="closeMore"
-                  >
-                    <component :is="child.icon" class="h-4 w-4 shrink-0" />
-                    <span>{{ child.label }}</span>
-                  </router-link>
-                </div>
-              </template>
-              <router-link
-                v-else
-                :id="tourIds[item.path]"
-                :to="item.path"
-                class="top-nav-more-item"
-                :class="{ current: isActive(item.path) }"
-                @click="closeMore"
+        <div v-if="sections.length" ref="moreMenuRef" class="nav-more">
+          <button
+            v-if="!desktop"
+            ref="moreButton"
+            type="button"
+            data-testid="nav-more"
+            class="console-link w-full"
+            :class="{ selected: moreOpen || overflowActive }"
+            :aria-expanded="moreOpen"
+            aria-controls="console-more"
+            @click="toggleMore"
+          >
+            <Icon name="more" class="rounded-full border border-current" aria-hidden="true" />
+            <span>{{ t('common.more') }}</span>
+          </button>
+          <div
+            v-if="desktop || moreOpen"
+            ref="sidebarNavRef"
+            :id="desktop ? 'sidebar-list' : 'console-more'"
+            :data-testid="desktop ? 'sidebar-list' : 'nav-more-menu'"
+            :class="desktop ? 'sidebar-list' : 'nav-more-menu'"
+            @scroll="handleScroll"
+          >
+            <div v-for="section in sections" :key="section.label" class="nav-section">
+              <h2>{{ section.label }}</h2>
+              <div
+                v-for="item in section.items"
+                :key="item.path"
+                class="nav-entry"
+                @mouseenter="showLabel($event, item)"
+                @mouseleave="tooltip = ''"
+                @focusin="showLabel($event, item)"
+                @focusout="tooltip = ''"
               >
-                <span v-if="item.iconSvg" class="sidebar-svg-icon h-4 w-4 shrink-0" v-html="sanitizeSvg(item.iconSvg)"></span>
-                <component v-else :is="item.icon || ChannelIcon" class="h-4 w-4 shrink-0" />
-                <span>{{ item.label }}</span>
-              </router-link>
-            </template>
+                <template v-if="item.expandOnly && item.children?.length">
+                  <button
+                    type="button"
+                    class="nav-item"
+                    :class="{ current: isGroupActive(item) && (compact || !isGroupExpanded(item)), 'has-current': isGroupActive(item) }"
+                    :aria-label="item.label"
+                    :aria-expanded="isGroupExpanded(item)"
+                    @click="toggleGroup(item, $event)"
+                  >
+                    <component :is="item.icon" class="nav-icon" aria-hidden="true" />
+                    <span class="nav-label">{{ item.label }}</span>
+                    <Icon :name="compact ? 'chevronRight' : 'chevronDown'" size="xs" class="nav-chevron" :class="{ 'rotate-180': !compact && isGroupExpanded(item) }" aria-hidden="true" />
+                  </button>
+                  <div v-if="isGroupExpanded(item)" class="nav-submenu" :class="{ 'nav-flyout': compact }" :style="compact ? floatingStyle : undefined">
+                    <h3 v-if="compact">{{ item.label }}</h3>
+                    <router-link
+                      v-for="child in item.children"
+                      :key="child.path"
+                      :to="child.path"
+                      class="nav-item"
+                      :class="{ current: isChildActive(child) }"
+                      @click="closeMenus"
+                    >
+                      <component v-if="!desktop || compact" :is="child.icon" class="nav-icon" aria-hidden="true" />
+                      <span>{{ child.label }}</span>
+                    </router-link>
+                  </div>
+                </template>
+                <router-link
+                  v-else
+                  :id="tourIds[item.path]"
+                  :data-tour="item.path === '/keys' ? 'sidebar-my-keys' : undefined"
+                  :to="item.path"
+                  class="nav-item"
+                  :class="{ current: isActive(item.path) }"
+                  :aria-label="item.label"
+                  @click="closeMenus"
+                >
+                  <span v-if="item.iconSvg" class="sidebar-svg-icon nav-icon" aria-hidden="true" v-html="sanitizeSvg(item.iconSvg)"></span>
+                  <component v-else :is="item.icon || ChannelIcon" class="nav-icon" aria-hidden="true" />
+                  <span class="nav-label">{{ item.label }}</span>
+                </router-link>
+              </div>
+            </div>
           </div>
         </div>
-      </div>
-    </nav>
+      </nav>
+      <div v-if="tooltip" class="sidebar-tooltip" :style="floatingStyle" aria-hidden="true">{{ tooltip }}</div>
+    </div>
 
+    <div v-if="desktop && items.length" class="sidebar-controls">
+      <button
+        type="button"
+        class="sidebar-toggle"
+        :title="toggleLabel"
+        :aria-label="toggleLabel"
+        :aria-expanded="!compact"
+        aria-controls="console-navigation"
+        @click="appStore.toggleSidebar()"
+      >
+        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+          <rect x="2.75" y="4" width="18.5" height="16" rx="3" />
+          <path d="M9 4v16" />
+          <path :d="compact ? 'm14 10 2 2-2 2' : 'm16 10-2 2 2 2'" />
+        </svg>
+      </button>
+      <span class="workspace-name">{{ t(isAdminWorkspace ? 'nav.adminWorkspace' : 'nav.personalWorkspace') }}</span>
+    </div>
     <div class="console-actions">
       <slot />
     </div>
@@ -103,12 +138,14 @@
 
 <script setup lang="ts">
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useMediaQuery } from '@vueuse/core'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useIntelligenceGroupsStore } from '@/stores/intelligenceGroups'
 import { useAdminSettingsStore, useAppStore, useAuthStore } from '@/stores'
 import VersionBadge from '@/components/common/VersionBadge.vue'
 import Icon from '@/components/icons/Icon.vue'
+import { getTooltipPosition } from '@/utils/floatingPanel'
 import { sanitizeSvg } from '@/utils/sanitize'
 import { sanitizeUrl } from '@/utils/url'
 import { FeatureFlags, makeSidebarFlag } from '@/utils/featureFlags'
@@ -120,6 +157,7 @@ interface NavItem {
   path: string
   activePaths?: string[]
   label: string
+  shortLabel?: string
   icon: unknown
   iconSvg?: string
   hideInSimpleMode?: boolean
@@ -402,6 +440,13 @@ const ServerIcon = {
     )
 }
 
+const ActivityIcon = { render: () => h(Icon, { name: 'trendingUp' }) }
+const WarningIcon = { render: () => h(Icon, { name: 'exclamationTriangle' }) }
+const LogIcon = { render: () => h(Icon, { name: 'document' }) }
+const ChatIcon = { render: () => h(Icon, { name: 'chatBubble' }) }
+const InviteIcon = { render: () => h(Icon, { name: 'userPlus' }) }
+const FlowIcon = { render: () => h(Icon, { name: 'swap' }) }
+
 const PluginIcon = {
   render: () => h(Icon, { name: 'cube' })
 }
@@ -554,14 +599,14 @@ const flagAvailableChannels = makeSidebarFlag(FeatureFlags.availableChannels)
 const flagSubscription = makeSidebarFlag(FeatureFlags.subscription)
 
 // 购买入口文案随站点计费模式切换：仅充值 → 「充值」，仅订阅 → 「订阅」，否则「充值/订阅」。
-const purchaseNavLabel = computed(() => {
+const purchaseNav = computed(() => {
   switch (resolveSiteBillingMode(appStore.cachedPublicSettings)) {
     case 'recharge_only':
-      return t('nav.recharge')
+      return { label: t('nav.recharge'), shortLabel: t('nav.rechargeShortcut') }
     case 'subscription_only':
-      return t('nav.subscribe')
+      return { label: t('nav.subscribe'), shortLabel: t('nav.subscribeShortcut') }
     default:
-      return t('nav.buySubscription')
+      return { label: t('nav.buySubscription'), shortLabel: t('nav.purchaseShortcut') }
   }
 })
 const flagAffiliate = makeSidebarFlag(FeatureFlags.affiliate)
@@ -575,14 +620,14 @@ const flagBatchImageAccess = () => canUseBatchImage.value
 
 function buildSelfNavItems(): NavItem[] {
   const items: NavItem[] = [
-    { path: '/dashboard', label: t('nav.dashboard'), icon: DashboardIcon },
-    { path: '/keys', label: t('nav.apiKeys'), icon: KeyIcon },
+    { path: '/dashboard', label: t('nav.dashboard'), shortLabel: t('nav.dashboardShortcut'), icon: DashboardIcon },
+    { path: '/keys', label: t('nav.apiKeys'), shortLabel: t('nav.keysShortcut'), icon: KeyIcon },
     { path: '/batch-image', label: t('nav.batchImage'), icon: BatchImageIcon, hideInSimpleMode: true, featureFlag: flagBatchImageAccess },
     { path: '/usage', label: t('nav.usage'), icon: ChartIcon, hideInSimpleMode: true },
     { path: '/available-channels', label: t('nav.availableChannels'), icon: ChannelIcon, hideInSimpleMode: true, featureFlag: flagAvailableChannels },
-    { path: '/monitor', label: t('nav.channelStatus'), icon: SignalIcon, featureFlag: flagUserChannelStatus },
+    { path: '/monitor', label: t('nav.channelStatus'), shortLabel: t('nav.monitorShortcut'), icon: SignalIcon, featureFlag: flagUserChannelStatus },
     { path: '/subscriptions', label: t('nav.mySubscriptions'), icon: CreditCardIcon, hideInSimpleMode: true, featureFlag: flagSubscription },
-    { path: '/purchase', label: purchaseNavLabel.value, icon: RechargeSubscriptionIcon, hideInSimpleMode: true, featureFlag: flagPayment },
+    { path: '/purchase', ...purchaseNav.value, icon: RechargeSubscriptionIcon, hideInSimpleMode: true, featureFlag: flagPayment },
     { path: '/orders', label: t('nav.myOrders'), icon: OrderListIcon, hideInSimpleMode: true, featureFlag: flagPayment },
     { path: '/redeem', label: t('nav.redeem'), icon: GiftIcon, hideInSimpleMode: true },
     { path: '/affiliate', label: t('nav.affiliate'), icon: UsersIcon, hideInSimpleMode: true, featureFlag: flagAffiliate },
@@ -623,8 +668,8 @@ const customMenuItemsForAdmin = computed(() => {
 // Admin navigation items
 const adminNavItems = computed((): NavItem[] => {
   const baseItems: NavItem[] = [
-    { path: '/admin/dashboard', label: t('nav.dashboard'), icon: DashboardIcon },
-    { path: '/admin/ops', label: t('nav.ops'), icon: ChartIcon, featureFlag: flagOpsMonitoring },
+    { path: '/admin/dashboard', label: t('nav.dashboard'), shortLabel: t('nav.dashboardShortcut'), icon: DashboardIcon },
+    { path: '/admin/ops', label: t('nav.ops'), icon: ActivityIcon, featureFlag: flagOpsMonitoring },
     { path: '/admin/users', label: t('nav.users'), icon: UsersIcon, hideInSimpleMode: true },
     { path: '/admin/user-tags', label: t('admin.userTags.title'), icon: PriceTagIcon, hideInSimpleMode: true },
     { path: '/admin/groups', label: t('nav.groups'), icon: FolderIcon },
@@ -643,10 +688,10 @@ const adminNavItems = computed((): NavItem[] => {
     // 「仅充值」站点连管理端的「订阅管理」入口也一并收起（路由本身不拦截）。
     { path: '/admin/subscriptions', label: t('nav.subscriptions'), icon: CreditCardIcon, hideInSimpleMode: true, featureFlag: flagSubscription },
     { path: '/admin/accounts', label: t('nav.accounts'), icon: GlobeIcon },
-    { path: '/admin/harvest-flow', label: t('admin.harvestFlow.title'), icon: TicketIcon, featureFlag: flagCodexTicket },
+    { path: '/admin/harvest-flow', label: t('admin.harvestFlow.title'), icon: FlowIcon, featureFlag: flagCodexTicket },
     { path: '/admin/plugins', label: t('nav.plugins'), icon: PluginIcon, featureFlag: flagPluginManagement },
     {
-      path: '/admin/qqbot', label: t('qqbot.title'), icon: BellIcon, expandOnly: true,
+      path: '/admin/qqbot', label: t('qqbot.title'), icon: ChatIcon, expandOnly: true,
       children: [
         { path: '/admin/qqbot/overview', label: t('qqbot.workspace.overview'), icon: BellIcon },
         { path: '/admin/qqbot/config', activePaths: ['/admin/qqbot/setup'], label: t('qqbot.basicConfig'), icon: BellIcon },
@@ -673,7 +718,7 @@ const adminNavItems = computed((): NavItem[] => {
     {
       path: '/admin/affiliates',
       label: t('nav.affiliateManagement'),
-      icon: UsersIcon,
+      icon: InviteIcon,
       hideInSimpleMode: true,
       expandOnly: true,
       featureFlag: flagAffiliate,
@@ -699,8 +744,8 @@ const adminNavItems = computed((): NavItem[] => {
       ],
     },
     { path: '/admin/usage', label: t('nav.usage'), icon: ChartIcon },
-    { path: '/admin/call-errors', label: t('nav.callErrors'), icon: TestIcon },
-    { path: '/admin/audit-logs', label: t('nav.auditLogs'), icon: ShieldIcon, hideInSimpleMode: true }
+    { path: '/admin/call-errors', label: t('nav.callErrors'), icon: WarningIcon },
+    { path: '/admin/audit-logs', label: t('nav.auditLogs'), icon: LogIcon, hideInSimpleMode: true }
   ]
 
   baseItems.push({ path: '/admin/settings', label: t('nav.settings'), icon: CogIcon })
@@ -722,46 +767,64 @@ const items = computed(() => {
   return userNavItems.value
 })
 
+// A single navigation tree keeps the onboarding targets unique across breakpoints.
+const desktop = useMediaQuery('(min-width: 1024px)')
+const compact = computed(() => desktop.value && items.value.length > 0 && appStore.sidebarCollapsed)
+const toggleLabel = computed(() => t(compact.value ? 'nav.expandSidebar' : 'nav.collapseSidebar'))
+
 // Pin only visible items. A disabled feature must not promote an unrelated link.
 const primaryPaths = computed(() => isAdminWorkspace.value
   ? ['/admin/dashboard', '/admin/users', '/admin/groups', '/admin/accounts']
-  : ['/dashboard', '/keys', '/usage', '/monitor'])
-const primaryItems = computed(() => items.value.filter(item => primaryPaths.value.includes(item.path)))
-const overflowItems = computed(() => items.value.filter(item => !primaryPaths.value.includes(item.path)))
+  : ['/dashboard', '/keys', '/usage', '/monitor', '/purchase'])
+const primaryItems = computed(() => desktop.value ? [] : items.value.filter(item => primaryPaths.value.includes(item.path)))
+const overflowItems = computed(() => items.value.filter(item => !primaryItems.value.includes(item)))
 const overflowActive = computed(() => overflowItems.value.some(
   item => item.children ? isGroupActive(item) : isActive(item.path)
 ))
 
-// Place new or custom links in the last section by default so none are lost.
+// On desktop the full menu is always visible. On mobile only unpinned links go in More.
 const sections = computed(() => {
-  const [workspace, billing] = isAdminWorkspace.value
+  const groups = isAdminWorkspace.value
     ? [
-        ['/admin/ops', '/admin/channels', '/admin/proxies', '/admin/usage', '/admin/call-errors', '/admin/security-audit', '/admin/audit-logs'],
-        ['/admin/user-tags', '/admin/subscriptions', '/admin/orders', '/admin/redeem', '/admin/promo-codes', '/admin/affiliates']
+        { label: t('nav.workspaceSection'), paths: primaryPaths.value },
+        { label: t('nav.operationsSection'), paths: ['/admin/ops', '/admin/channels', '/admin/proxies', '/admin/usage', '/admin/call-errors', '/admin/security-audit', '/admin/audit-logs'] },
+        { label: t('nav.businessSection'), paths: ['/admin/user-tags', '/admin/subscriptions', '/admin/orders', '/admin/redeem', '/admin/promo-codes', '/admin/affiliates'] }
       ]
     : [
-        ['/batch-image', '/available-channels'],
-        ['/subscriptions', '/purchase', '/orders', '/redeem', '/affiliate']
+        { label: t('nav.workspaceSection'), paths: ['/dashboard', '/keys', '/usage', '/monitor', '/available-channels', '/batch-image'] },
+        { label: t('nav.billingSection'), paths: ['/purchase', '/subscriptions', '/orders', '/redeem', '/affiliate'] }
       ]
-  const groups = [
-    { label: isAdminWorkspace.value ? t('nav.operationsSection') : t('nav.workspaceSection'), items: [] as NavItem[] },
-    { label: isAdminWorkspace.value ? t('nav.businessSection') : t('nav.billingSection'), items: [] as NavItem[] },
-    { label: t('nav.settingsSection'), items: [] as NavItem[] }
-  ]
-  for (const item of overflowItems.value) {
-    const index = workspace.includes(item.path) ? 0 : billing.includes(item.path) ? 1 : 2
-    groups[index].items.push(item)
-  }
-  return groups.filter(group => group.items.length > 0)
+  // Keep custom links in their configured order and give new routes a safe default.
+  const remaining = new Map(overflowItems.value.map(item => [item.path, item]))
+  const result = groups.map(({ label, paths }) => {
+    const entries: NavItem[] = []
+    for (const path of paths) {
+      const item = remaining.get(path)
+      if (item) entries.push(item)
+      remaining.delete(path)
+    }
+    return { label, items: entries }
+  })
+  result.push({ label: t('nav.settingsSection'), items: [...remaining.values()] })
+  return result.filter(group => group.items.length)
 })
 
 const moreOpen = ref(false)
-const moreButton = ref<HTMLButtonElement | null>(null)
+const moreButton = ref<HTMLElement | null>(null)
 const moreMenuRef = ref<HTMLElement | null>(null)
 const sidebarNavRef = ref<HTMLElement | null>(null)
+const flyoutButton = ref<HTMLElement | null>(null)
+const flyoutPath = ref('')
+const tooltip = ref('')
+const floatingStyle = ref({ top: '0px', left: '0px' })
+
+function handleScroll() {
+  if (desktop.value && sidebarNavRef.value) appStore.sidebarScrollTop = sidebarNavRef.value.scrollTop
+  closeFloating()
+}
 
 function closeMore() {
-  if (sidebarNavRef.value) appStore.sidebarScrollTop = sidebarNavRef.value.scrollTop
+  if (moreOpen.value && sidebarNavRef.value) appStore.mobileMenuScrollTop = sidebarNavRef.value.scrollTop
   moreOpen.value = false
 }
 
@@ -769,41 +832,100 @@ async function toggleMore() {
   if (moreOpen.value) return closeMore()
   moreOpen.value = true
   await nextTick()
-  if (sidebarNavRef.value) sidebarNavRef.value.scrollTop = appStore.sidebarScrollTop
+  if (sidebarNavRef.value) sidebarNavRef.value.scrollTop = appStore.mobileMenuScrollTop
 }
 
-function handleMoreKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape' && moreOpen.value) {
-    closeMore()
-    moreButton.value?.focus()
+function closeFloating() {
+  tooltip.value = ''
+  flyoutPath.value = ''
+  flyoutButton.value = null
+}
+
+function closeMenus() {
+  closeMore()
+  closeFloating()
+}
+
+async function placeFloating(button: HTMLElement, selector: string) {
+  await nextTick()
+  const panel = button.closest('.sidebar-panel')?.querySelector(selector)
+  if (!panel) return
+  const { left, top } = getTooltipPosition(
+    button.getBoundingClientRect(), panel.getBoundingClientRect(),
+    window.innerWidth, window.innerHeight, 'right', 20
+  )
+  floatingStyle.value = { top: `${top}px`, left: `${left}px` }
+}
+
+function showLabel(event: Event, item: NavItem) {
+  if (!compact.value || flyoutPath.value) return
+  const anchor = (event.currentTarget as HTMLElement).firstElementChild
+  if (!(anchor instanceof HTMLElement)) return
+  tooltip.value = item.label
+  void placeFloating(anchor, '.sidebar-tooltip')
+}
+
+function handleKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape') return
+  if (moreOpen.value) moreButton.value?.focus()
+  if (flyoutButton.value) flyoutButton.value.focus()
+  closeMenus()
+}
+
+function handleOutside(event: Event) {
+  const target = event.target as Node
+  if (moreOpen.value && !moreMenuRef.value?.contains(target)) closeMore()
+  if (flyoutButton.value && !flyoutButton.value.parentElement?.contains(target)) closeFloating()
+}
+
+// Pages remount AppLayout. Restore the sidebar without scrolling the document.
+function restoreSidebar() {
+  const list = sidebarNavRef.value
+  if (!desktop.value || !list) return
+  list.scrollTop = appStore.sidebarScrollTop
+  const current = list.querySelector('.current')
+  if (current) revealEntry(current)
+}
+
+function revealEntry(entry: Element) {
+  const list = sidebarNavRef.value
+  if (!list) return
+  const bounds = list.getBoundingClientRect()
+  const rect = entry.getBoundingClientRect()
+  if (rect.top < bounds.top) list.scrollTop -= bounds.top - rect.top + 12
+  else if (rect.bottom > bounds.bottom) {
+    list.scrollTop += Math.min(rect.bottom - bounds.bottom + 12, rect.top - bounds.top)
   }
 }
 
-function handleMoreOutside(event: Event) {
-  if (moreOpen.value && !moreMenuRef.value?.contains(event.target as Node)) closeMore()
-}
-
-watch([() => route.fullPath, isAdminWorkspace], () => {
-  closeMore()
+watch([() => route.fullPath, isAdminWorkspace, desktop], () => {
+  closeMenus()
   groupExpandOverrides.value.clear()
 })
+
+watch(compact, closeFloating)
+watch([desktop, compact, () => route.path, items], restoreSidebar, { flush: 'post' })
 
 watch(() => authStore.isAdmin, admin => {
   if (admin) void adminSettingsStore.fetch()
 }, { immediate: true })
 
 onMounted(() => {
-  document.addEventListener('keydown', handleMoreKeydown)
-  document.addEventListener('click', handleMoreOutside)
-  document.addEventListener('focusin', handleMoreOutside)
+  document.addEventListener('keydown', handleKeydown)
+  document.addEventListener('click', handleOutside)
+  document.addEventListener('focusin', handleOutside)
+  window.addEventListener('resize', closeFloating)
+  restoreSidebar()
   void refreshBatchImageAccess()
 })
 
 onBeforeUnmount(() => {
-  closeMore()
-  document.removeEventListener('keydown', handleMoreKeydown)
-  document.removeEventListener('click', handleMoreOutside)
-  document.removeEventListener('focusin', handleMoreOutside)
+  if (desktop.value && sidebarNavRef.value) appStore.sidebarScrollTop = sidebarNavRef.value.scrollTop
+  closeMenus()
+  document.removeEventListener('keydown', handleKeydown)
+  document.removeEventListener('click', handleOutside)
+  document.removeEventListener('focusin', handleOutside)
+  window.removeEventListener('resize', closeFloating)
 })
 
 function isActive(path: string): boolean {
@@ -815,27 +937,41 @@ function isChildActive(item: NavItem): boolean {
 }
 
 function isGroupActive(item: NavItem): boolean {
-  if (!item.children) return false
-  return item.children.some(isChildActive)
+  return !!item.children?.some(isChildActive)
 }
 
 function isGroupExpanded(item: NavItem): boolean {
-  const override = groupExpandOverrides.value.get(item.path)
-  if (override !== undefined) return override
-  return isGroupActive(item)
+  if (compact.value) return flyoutPath.value === item.path
+  return groupExpandOverrides.value.get(item.path) ?? isGroupActive(item)
 }
 
-function toggleGroup(item: NavItem) {
-  groupExpandOverrides.value.set(item.path, !isGroupExpanded(item))
+function toggleGroup(item: NavItem, event: MouseEvent) {
+  if (!compact.value) {
+    const expanding = !isGroupExpanded(item)
+    groupExpandOverrides.value.set(item.path, expanding)
+    if (desktop.value && expanding) {
+      const entry = (event.currentTarget as HTMLElement).parentElement
+      void nextTick(() => {
+        if (entry) revealEntry(entry)
+      })
+    }
+    return
+  }
+  if (isGroupExpanded(item)) return closeFloating()
+  tooltip.value = ''
+  flyoutPath.value = item.path
+  flyoutButton.value = event.currentTarget as HTMLElement
+  void placeFloating(flyoutButton.value, '.nav-flyout')
 }
-
 </script>
 
 <style scoped>
 .console-bar {
-  @apply relative grid items-center gap-x-3;
-  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+  @apply flex items-center justify-between gap-3;
   height: var(--console-bar-height);
+}
+.sidebar-panel {
+  @apply min-w-0;
 }
 .sidebar-brand {
   @apply flex min-w-0 items-center gap-3 text-gray-900 dark:text-white;
@@ -844,73 +980,155 @@ function toggleGroup(item: NavItem) {
   @apply min-w-0 whitespace-nowrap;
 }
 .sidebar-brand :deep(.version-badge > span),
-.sidebar-brand :deep(.version-badge > button) {
-  @apply max-w-full truncate;
+.sidebar-brand :deep(.version-badge > button),
+.sidebar-brand :deep(.version-badge > button > span:first-child) {
+  @apply block max-w-full truncate;
 }
-.sidebar-brand :deep(.version-badge > span) {
-  @apply block;
+.sidebar-brand :deep(.version-badge > button) {
+  @apply flex items-center;
 }
 .sidebar-brand :deep(.version-badge-panel) {
   max-height: calc(100dvh - 6rem);
   overflow-y: auto;
 }
 .console-actions {
-  @apply flex items-center justify-end gap-1 sm:gap-2;
-  grid-column: 3;
+  @apply ml-auto flex shrink-0 items-center justify-end gap-1 sm:gap-2;
 }
-.console-navigation {
-  @apply relative flex min-w-0 items-stretch rounded-full border border-gray-200 bg-gray-100 p-1 dark:border-dark-700 dark:bg-dark-800;
+.sidebar-controls {
+  @apply flex min-w-0 items-center gap-3;
 }
-.console-link {
-  @apply flex min-w-0 items-center justify-center gap-1.5 rounded-full px-3.5 py-2 text-sm font-medium text-gray-600 transition-colors dark:text-dark-300;
+.sidebar-toggle {
+  @apply -ml-2 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-dark-300 dark:hover:bg-dark-800 dark:hover:text-white;
 }
-.console-link:hover {
-  @apply text-gray-900 dark:text-white;
+.workspace-name {
+  @apply hidden truncate border-l border-gray-200 pl-4 text-sm font-medium leading-4 text-gray-600 dark:border-dark-700 dark:text-dark-300 xl:block;
 }
-.console-link.selected {
-  @apply bg-white font-semibold text-primary-600 shadow-sm dark:bg-dark-700 dark:text-primary-400;
-}
-.nav-more-menu {
-  @apply absolute right-0 top-full z-50 mt-2 grid grid-cols-3 items-start gap-2 overflow-y-auto overscroll-contain rounded-3xl border border-gray-200/80 bg-white p-3.5 shadow-xl dark:border-dark-700 dark:bg-dark-900;
-  width: min(32rem, 100vw - 2rem);
-  max-height: calc(100dvh - var(--console-bar-height) - 1rem);
-}
-.top-nav-more-item {
-  @apply flex items-center gap-2 rounded-xl px-2.5 py-2.5 text-left text-[13px] font-medium leading-5 text-gray-700 transition-colors hover:bg-gray-100 dark:text-dark-200 dark:hover:bg-dark-800;
+.nav-item {
+  @apply flex w-full items-center gap-2.5 rounded-[10px] px-3 text-left text-sm font-medium text-gray-700 transition-colors hover:bg-gray-100/70 hover:text-gray-900 dark:text-dark-200 dark:hover:bg-dark-800 dark:hover:text-white;
+  min-height: 2.375rem;
+  padding-block: 0.375rem;
   overflow-wrap: anywhere;
 }
-.top-nav-more-item.current {
-  @apply bg-primary-50 text-primary-600 dark:bg-primary-900/25 dark:text-primary-300;
+.nav-icon {
+  @apply h-[18px] w-[18px] shrink-0 text-gray-500 dark:text-dark-400;
 }
+.nav-chevron {
+  @apply ml-auto shrink-0 text-gray-400 motion-safe:transition-transform;
+}
+.nav-item.has-current {
+  @apply text-primary-700 dark:text-primary-300;
+}
+.nav-item.current {
+  @apply bg-primary-50 font-semibold text-primary-700 dark:bg-primary-500/15 dark:text-primary-300;
+}
+.nav-item:is(.current, .has-current) .nav-icon,
+.nav-item:hover .nav-icon,
 .sidebar-svg-icon {
-  color: currentColor;
+  color: inherit;
 }
 .sidebar-svg-icon :deep(svg) {
   display: block;
   width: 100%;
   height: 100%;
 }
-@media (min-width: 1024px) and (max-width: 1199px) {
-  .console-link {
-    @apply px-2 text-[13px];
+.nav-section {
+  min-width: 0;
+}
+.nav-section h2,
+.nav-flyout h3 {
+  @apply mb-1.5 px-3 text-xs font-medium leading-5 text-gray-500 dark:text-dark-400;
+}
+.is-docked {
+  @apply fixed inset-y-0 left-0 z-30 flex flex-col border-r border-gray-200/80 bg-white dark:border-dark-700/80 dark:bg-dark-900;
+  width: var(--console-sidebar-width);
+}
+.is-docked .sidebar-brand {
+  @apply shrink-0 border-b border-gray-200/80 px-5 dark:border-dark-700/80;
+  height: var(--console-bar-height);
+}
+.is-docked .console-navigation,
+.is-docked .nav-more {
+  @apply flex min-h-0 flex-1 flex-col;
+}
+.sidebar-list {
+  @apply min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-6 pt-4;
+  scrollbar-width: thin;
+}
+.sidebar-list .nav-section + .nav-section {
+  margin-top: 1.25rem;
+}
+.sidebar-list .nav-entry + .nav-entry,
+.sidebar-list .nav-submenu .nav-item + .nav-item {
+  margin-top: 2px;
+}
+.sidebar-list .nav-submenu:not(.nav-flyout) {
+  @apply ml-5 mt-0.5 border-l border-gray-200 pl-2.5 dark:border-dark-700;
+}
+.sidebar-list .nav-submenu .nav-item {
+  @apply min-h-[34px] px-2.5 text-[13px];
+}
+.is-compact .sidebar-brand {
+  @apply justify-start px-4;
+}
+.is-compact .sidebar-brand > a span,
+.is-compact .sidebar-brand > span,
+.is-compact h2,
+.is-compact .nav-label {
+  @apply sr-only;
+}
+.is-compact .sidebar-brand :deep(.version-badge) {
+  display: none;
+}
+.is-compact .sidebar-list {
+  @apply px-2 pt-3;
+}
+.is-compact .nav-section + .nav-section {
+  @apply mt-2.5 border-t border-gray-100 pt-2.5 dark:border-dark-800;
+}
+.is-compact .nav-entry > .nav-item {
+  @apply relative h-10 w-10 justify-center p-0;
+  margin-left: 4px;
+}
+.is-compact .nav-entry > .nav-item .nav-icon {
+  @apply h-5 w-5;
+}
+.is-compact .nav-chevron {
+  @apply absolute right-px h-2.5 w-2.5;
+}
+.sidebar-tooltip,
+.nav-flyout {
+  @apply fixed z-50;
+}
+.sidebar-tooltip {
+  @apply pointer-events-none max-w-xs break-words rounded-lg bg-gray-900 px-2.5 py-1.5 text-xs font-medium text-white shadow-lg dark:bg-dark-700;
+}
+.nav-flyout {
+  @apply w-56 overflow-y-auto overscroll-contain rounded-2xl border border-gray-200/80 bg-white p-2 shadow-lg dark:border-dark-700 dark:bg-dark-900;
+  max-height: calc(100dvh - 2.5rem);
+}
+.nav-flyout h3 {
+  @apply mb-1 px-2.5 pt-1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .is-docked {
+    transition: width 180ms ease;
+  }
+  /* Keep text at its final measure while the sidebar slides open. */
+  .is-docked:not(.is-compact) .nav-section {
+    min-width: calc(var(--console-sidebar-width) - 2rem);
+  }
+  .is-docked:not(.is-compact) .sidebar-list {
+    overflow-x: hidden;
   }
 }
 @media (max-width: 1023px) {
-  .console-bar {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: 1fr;
-  }
   .console-bar:has(.console-navigation)::before {
     @apply pointer-events-none fixed inset-x-0 bottom-0 bg-gradient-to-t from-gray-50 via-gray-50/80 to-transparent dark:from-dark-950 dark:via-dark-950/80;
     content: '';
     height: calc(var(--console-bottom-offset) + 0.5rem);
   }
-  .console-actions {
-    grid-column: 2;
-    grid-row: 1;
-  }
   .console-navigation {
-    @apply fixed z-20 mx-auto max-w-lg border-white/80 bg-white/95 p-1.5 backdrop-blur-xl dark:border-dark-600/80 dark:bg-dark-900/95;
+    @apply fixed z-20 mx-auto flex max-w-lg items-stretch rounded-full border border-white/80 bg-white/95 p-1.5 backdrop-blur-xl dark:border-dark-600/80 dark:bg-dark-900/95;
     inset-inline: var(--console-gutter);
     bottom: var(--console-nav-gap);
     height: var(--console-nav-height);
@@ -924,72 +1142,94 @@ function toggleGroup(item: NavItem) {
     display: flex;
   }
   .console-link {
-    @apply flex-col gap-0.5 px-0 py-1 text-[11px] leading-4;
-  }
-  .console-link > svg {
-    @apply h-5 w-5;
+    @apply flex flex-col items-center justify-center gap-0.5 rounded-full py-1 text-[11px] font-medium leading-4 text-gray-600 transition-colors dark:text-dark-300;
   }
   .console-link span {
     @apply max-w-full truncate;
   }
   .console-link.selected {
-    @apply bg-primary-50 text-primary-600 shadow-none dark:bg-primary-400/15 dark:text-primary-300;
+    @apply bg-primary-50 font-semibold text-primary-600 dark:bg-primary-400/15 dark:text-primary-300;
   }
   .nav-more-menu {
-    @apply -inset-x-px bottom-full top-auto mb-2.5 mt-0 w-auto;
+    @apply absolute -inset-x-px bottom-full mb-2.5 grid grid-cols-3 items-start gap-2 overflow-y-auto overscroll-contain rounded-3xl border border-gray-200/80 bg-white p-3.5 shadow-xl dark:border-dark-700 dark:bg-dark-800;
     max-height: calc(100dvh - var(--console-bar-height) - var(--console-bottom-offset) - 1.25rem);
   }
-  .top-nav-more-item {
-    @apply min-h-11;
+  .nav-item {
+    @apply min-h-11 gap-2 px-2.5 py-2.5 text-[13px] leading-5;
+  }
+  .nav-icon {
+    @apply h-4 w-4;
+  }
+  .nav-submenu {
+    @apply ml-3 border-l pl-1;
+  }
+}
+@media (max-width: 359px) {
+  .console-navigation {
+    inset-inline: 0.5rem;
+  }
+  .console-link {
+    font-size: 10px;
   }
 }
 @media (max-width: 639px) {
   .console-bar {
     @apply gap-x-1;
   }
+  .nav-more-menu {
+    @apply grid-cols-1 gap-2 p-3;
+  }
+  .nav-section + .nav-section {
+    @apply border-t border-gray-100 pt-3 dark:border-dark-700;
+  }
+  .nav-section, .nav-submenu {
+    @apply grid grid-cols-2 gap-x-1;
+  }
+  .nav-entry {
+    display: contents;
+  }
+  .nav-section > h2, .nav-submenu {
+    @apply col-span-full;
+  }
+  .nav-item {
+    @apply gap-1.5 px-2;
+  }
+}
+@media (max-width: 639px), (min-width: 1024px) {
   .sidebar-brand {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
-    column-gap: 0.4rem;
+    column-gap: 0.625rem;
     row-gap: 0;
+    align-content: center;
   }
   .sidebar-brand > a {
     display: contents;
+  }
+  .sidebar-brand > a:focus-visible img {
+    @apply rounded-lg outline outline-2 outline-offset-2 outline-primary-500;
   }
   .sidebar-brand img {
     grid-row: 1 / 3;
   }
   .sidebar-brand > a span {
-    @apply text-lg leading-5;
+    @apply col-start-2 text-lg leading-5;
   }
   .sidebar-brand > span,
   .sidebar-brand :deep(.version-badge) {
-    @apply static col-start-2 min-w-0 text-[10px] leading-3;
+    @apply static col-start-2 min-w-0 text-[11px] leading-[14px];
   }
   .sidebar-brand :deep(.version-badge > button),
   .sidebar-brand :deep(.version-badge > span) {
-    @apply block max-w-full truncate rounded bg-transparent p-0 text-left text-[10px] leading-3;
+    @apply max-w-full rounded bg-transparent p-0 text-left text-[11px] leading-[14px];
   }
   .sidebar-brand :deep(.version-badge-panel) {
+    top: calc(var(--console-bar-height) - 0.25rem);
     left: 0.75rem;
     width: min(20rem, 100vw - 1.5rem);
   }
-  .nav-more-menu {
-    @apply grid-cols-1 gap-2 p-3;
-  }
-  .nav-section,
-  .nav-submenu {
-    @apply grid grid-cols-2 gap-x-1;
-  }
-  .nav-section + .nav-section {
-    @apply border-t border-gray-100 pt-3 dark:border-dark-800;
-  }
-  .nav-section > h2,
-  .nav-submenu {
-    @apply col-span-full;
-  }
-  .top-nav-more-item {
-    @apply gap-1.5 px-2;
+  .is-compact .sidebar-brand {
+    display: flex;
   }
 }
 </style>

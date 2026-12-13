@@ -1,7 +1,10 @@
 <template>
   <div
     class="app-shell bg-gray-50 dark:bg-dark-950"
-    :class="contained ? 'app-layout-contained flex h-dvh flex-col overflow-hidden' : 'min-h-screen'"
+    :class="[
+      contained ? 'app-layout-contained flex h-dvh flex-col overflow-hidden' : 'min-h-screen',
+      { 'sidebar-collapsed': appStore.sidebarCollapsed }
+    ]"
   >
     <AppHeader />
     <main
@@ -16,6 +19,7 @@
 <script setup lang="ts">
 import '@/styles/onboarding.css'
 import { onMounted } from 'vue'
+import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { useAdminWorkspace } from '@/composables/useAdminWorkspace'
 import { useOnboardingTour } from '@/composables/useOnboardingTour'
@@ -25,6 +29,7 @@ import AppHeader from './AppHeader.vue'
 // Contained pages own their scrolling, while other pages scroll with the document.
 withDefaults(defineProps<{ contained?: boolean }>(), { contained: false })
 
+const appStore = useAppStore()
 const authStore = useAuthStore()
 const isAdminWorkspace = useAdminWorkspace()
 const { replayTour } = useOnboardingTour({
@@ -70,10 +75,20 @@ defineExpose({ replayTour })
 }
 @media (min-width: 1024px) {
   .app-shell {
-    --console-bar-height: 4.875rem;
+    --console-sidebar-width: 220px;
     --console-bottom-offset: 0px;
-    --console-heading-height: 6.5rem;
-    --console-gutter: 2rem;
+    --console-gutter: clamp(1.25rem, 2vw, 2rem);
+  }
+  .app-shell.sidebar-collapsed {
+    --console-sidebar-width: 64px;
+  }
+  .app-shell:has(.console-navigation) {
+    padding-inline-start: var(--console-sidebar-width);
+  }
+}
+@media (min-width: 1024px) and (prefers-reduced-motion: no-preference) {
+  .app-shell {
+    transition: padding-inline-start 180ms ease;
   }
 }
 :global(body:has(.app-layout-contained)) {
