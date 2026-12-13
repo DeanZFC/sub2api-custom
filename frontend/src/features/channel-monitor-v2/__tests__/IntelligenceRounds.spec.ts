@@ -117,6 +117,8 @@ describe('intelligence history', () => {
     await flushPromises()
     const dialog = wrapper.get('dialog')
     expect(dialog.attributes('open')).toBeDefined()
+    expect(dialog.get('header h3').text()).toBe(dialog.attributes('aria-label'))
+    expect(dialog.get('header button').attributes('aria-label')).toBe('关闭')
     const rows = dialog.findAll(rowSelector)
     expect(rows.map(row => row.get('time').attributes('datetime'))).toEqual([newer.started_at, round.started_at])
     for (const row of rows) expect(row.get('time').text()).toBeTruthy()

@@ -1,14 +1,11 @@
 <template>
   <div
     class="app-shell bg-gray-50 dark:bg-dark-950"
-    :class="[
-      contained ? 'app-layout-contained flex h-dvh flex-col overflow-hidden' : 'min-h-screen',
-      { 'personal-dashboard': route.path === '/dashboard' }
-    ]"
+    :class="contained ? 'app-layout-contained flex h-dvh flex-col overflow-hidden' : 'min-h-screen'"
   >
     <AppHeader />
     <main
-      class="mx-auto w-full min-w-0 px-4 pb-4 md:px-6 md:pb-6 lg:px-8 lg:pb-8"
+      class="console-frame console-main"
       :class="{ 'min-h-0 flex-1 overflow-hidden': contained }"
     >
       <slot />
@@ -19,7 +16,6 @@
 <script setup lang="ts">
 import '@/styles/onboarding.css'
 import { onMounted } from 'vue'
-import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useAdminWorkspace } from '@/composables/useAdminWorkspace'
 import { useOnboardingTour } from '@/composables/useOnboardingTour'
@@ -29,7 +25,6 @@ import AppHeader from './AppHeader.vue'
 // Contained pages own their scrolling, while other pages scroll with the document.
 withDefaults(defineProps<{ contained?: boolean }>(), { contained: false })
 
-const route = useRoute()
 const authStore = useAuthStore()
 const isAdminWorkspace = useAdminWorkspace()
 const { replayTour } = useOnboardingTour({
@@ -47,29 +42,38 @@ defineExpose({ replayTour })
 
 <style scoped>
 .app-shell {
-  --console-width: 100%;
-  --console-bar-height: 7.5rem;
+  --console-gutter: 1rem;
+  --console-bar-height: 3.5rem;
+  --console-nav-height: 3.875rem;
+  --console-nav-gap: max(0.75rem, env(safe-area-inset-bottom, 0px));
+  --console-bottom-offset: calc(var(--console-nav-height) + var(--console-nav-gap));
   --console-heading-height: 5rem;
-  --console-bottom: 1rem;
-  --console-content-height: calc(100dvh - var(--console-bar-height) - var(--console-heading-height) - var(--console-bottom));
+  --console-content-height: calc(100dvh - var(--console-bar-height) - var(--console-heading-height) - var(--console-gutter) - var(--console-bottom-offset));
 }
-.personal-dashboard {
-  --console-width: 78rem;
+/* Some backend-only sessions have no navigation links. */
+.app-shell:not(:has(.console-navigation)) {
+  --console-bottom-offset: 0px;
 }
-main {
-  max-width: var(--console-width);
+.console-main {
+  padding-bottom: calc(var(--console-gutter) + var(--console-bottom-offset));
+}
+@media (max-width: 1023px) {
+  .console-main :deep(:focus) {
+    scroll-margin-bottom: calc(var(--console-bottom-offset) + 0.5rem);
+  }
 }
 @media (min-width: 768px) {
   .app-shell {
-    --console-bottom: 1.5rem;
+    --console-gutter: 1.5rem;
     --console-heading-height: 6rem;
   }
 }
 @media (min-width: 1024px) {
   .app-shell {
     --console-bar-height: 4.875rem;
+    --console-bottom-offset: 0px;
     --console-heading-height: 6.5rem;
-    --console-bottom: 2rem;
+    --console-gutter: 2rem;
   }
 }
 :global(body:has(.app-layout-contained)) {

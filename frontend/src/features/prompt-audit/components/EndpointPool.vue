@@ -139,6 +139,7 @@
 </template>
 
 <script setup lang="ts">
+import { requestConfirmation } from '@/composables/useDialogRequest'
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -183,8 +184,8 @@ function saveEditor() {
 function toggleEndpoint(id: string) {
   emit('update:endpoints', props.endpoints.map((item) => item.id === id ? { ...item, enabled: !item.enabled } : cloneData(item)))
 }
-function removeEndpoint(endpoint: PromptAuditEndpointDraft) {
-  if (!window.confirm(t('admin.promptAudit.pool.deleteConfirm', { name: endpoint.name }))) return
+async function removeEndpoint(endpoint: PromptAuditEndpointDraft) {
+  if (!(await requestConfirmation(t('admin.promptAudit.pool.deleteConfirm', { name: endpoint.name }), { danger: true }))) return
   emit('update:endpoints', props.endpoints.filter((item) => item.id !== endpoint.id).map((item) => cloneData(item)))
 }
 function hasCredential(endpoint: PromptAuditEndpointDraft): boolean {

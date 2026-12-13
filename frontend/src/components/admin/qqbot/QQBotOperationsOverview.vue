@@ -52,7 +52,7 @@ import QQActivityPreview from './QQActivityPreview.vue'
 import QQBotActivityTemplates from './QQBotActivityTemplates.vue'
 import { rewardEnabled } from './growthReward'
 
-defineProps<{ beforeApply?: () => boolean }>()
+defineProps<{ beforeApply?: () => boolean | Promise<boolean> }>()
 const emit = defineEmits<{ applied: [] }>()
 const { t } = useI18n()
 

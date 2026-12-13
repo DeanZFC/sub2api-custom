@@ -1,5 +1,6 @@
 export default {
   common: {
+    imagePreview: '图片预览',
     newFeature: '新功能',
     dismissNewFeature: '关闭新功能提示',
     loading: '加载中...',

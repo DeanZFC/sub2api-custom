@@ -1,6 +1,7 @@
 import { computed, inject, onBeforeUnmount, ref, toValue, watch, type MaybeRefOrGetter } from 'vue'
 import { routerKey, type Router } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { requestConfirmation } from '@/composables/useDialogRequest'
 
 const registries = new WeakMap<Router, Set<() => boolean>>()
 
@@ -19,7 +20,7 @@ export function useQQDraft<T>(source: MaybeRefOrGetter<T>) {
     registries.set(router, registry)
     router.beforeEach((to, from) => {
       const preservesDrafts = to.path === from.path && to.path === '/admin/qqbot/activities'
-      return preservesDrafts || ![...registries.get(router)!].some(check => check()) || window.confirm(t('qqbot.workspace.leaveConfirm'))
+      return preservesDrafts || ![...registries.get(router)!].some(check => check()) || requestConfirmation(t('qqbot.workspace.leaveConfirm'), { danger: true })
     })
   }
   const check = () => dirty.value

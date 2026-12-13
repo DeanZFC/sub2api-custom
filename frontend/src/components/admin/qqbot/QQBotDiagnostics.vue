@@ -19,6 +19,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { requestConfirmation } from '@/composables/useDialogRequest'
 import { qqbotAPI, type QQSetupReadiness } from '@/api/qqbot'
 const emit = defineEmits<{ ready: [value: boolean]; busy: [value: boolean] }>()
 const { t } = useI18n()
@@ -29,7 +30,9 @@ function probeLabel(kind: string) { return t('qqbot.simple.probes.' + kind) }
 async function refresh() { const result = await qqbotAPI.setupChecks(); if (alive) { readiness.value = result; emit('ready', result.ready) } }
 async function load() { if (busy.value) return; busy.value = true; emit('busy', true); emit('ready', false); error.value = ''; try { await refresh() } catch (e) { if (alive) error.value = (e as Error).message } finally { if (alive) { busy.value = false; emit('busy', false) } } }
 async function run(kinds: string[]) {
-  if (busy.value || !kinds.length || !window.confirm(t('qqbot.simple.probeConfirm', { names: kinds.map(probeLabel).join('、') }))) return
+  if (busy.value || !kinds.length) return
+  const confirmed = await requestConfirmation(t('qqbot.simple.probeConfirm', { names: kinds.map(probeLabel).join('、') }))
+  if (!confirmed || !alive || busy.value) return
   busy.value = true; emit('busy', true); emit('ready', false); error.value = ''
   try { for (const kind of [...kinds]) { if (!alive) break; running.value = kind; const result = await qqbotAPI.setupProbe(kind); await refresh(); if (result.status !== 'ready') break } }
   catch (e) { if (alive) error.value = (e as Error).message }

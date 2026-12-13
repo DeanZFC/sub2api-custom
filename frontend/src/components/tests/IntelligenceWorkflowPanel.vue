@@ -57,6 +57,7 @@
 </template>
 
 <script setup lang="ts">
+import { requestConfirmation } from '@/composables/useDialogRequest'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getIntelligenceWorkflow, setIntelligenceWorkflow } from '@/api/admin/intelligence'
@@ -81,7 +82,7 @@ function install(config: IntelligenceWorkflow) {
 }
 async function load() {
   if (busy.value) return
-  if (dirty.value && !window.confirm(tr('discardQuestions'))) return
+  if (dirty.value && !(await requestConfirmation(tr('discardQuestions'), { danger: true }))) return
   busy.value = true
   error.value = ''
   saved.value = false

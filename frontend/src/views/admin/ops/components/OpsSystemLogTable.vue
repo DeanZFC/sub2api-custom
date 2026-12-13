@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { requestConfirmation } from '@/composables/useDialogRequest'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
@@ -282,7 +283,7 @@ const saveRuntimeConfig = async () => {
 }
 
 const resetRuntimeConfig = async () => {
-  const ok = window.confirm(t('admin.ops.systemLogs.resetRuntimeConfigConfirm'))
+  const ok = await requestConfirmation(t('admin.ops.systemLogs.resetRuntimeConfigConfirm'), { danger: true })
   if (!ok) return
 
   runtimeSaving.value = true
@@ -308,7 +309,7 @@ const resetRuntimeConfig = async () => {
 }
 
 const cleanupCurrentFilter = async () => {
-  const ok = window.confirm(t('admin.ops.systemLogs.cleanupConfirm'))
+  const ok = await requestConfirmation(t('admin.ops.systemLogs.cleanupConfirm'), { danger: true })
   if (!ok) return
   try {
     const payload = {

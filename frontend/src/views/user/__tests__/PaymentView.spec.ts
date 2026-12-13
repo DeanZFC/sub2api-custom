@@ -316,8 +316,9 @@ describe('PaymentView help text', () => {
       global: {
         stubs: {
           AppLayout: { template: '<div><slot /></div>' },
+          BaseDialog: false,
           Teleport: true,
-          Transition: false,
+          Transition: true,
         },
       },
     })
@@ -354,7 +355,10 @@ describe('PaymentView help text', () => {
     expect(help.find('br').exists()).toBe(false)
     await wrapper.get('img').trigger('click')
     expect(wrapper.findAll('img')).toHaveLength(2)
-    expect(wrapper.findAll('img')[1].attributes('src')).toBe('https://example.com/help.png')
+    expect(wrapper.get('[role="dialog"] img').attributes('src')).toBe('https://example.com/help.png')
+    await wrapper.get('.modal-close').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
   })
 
   it('keeps image-only help without an empty Markdown container', async () => {

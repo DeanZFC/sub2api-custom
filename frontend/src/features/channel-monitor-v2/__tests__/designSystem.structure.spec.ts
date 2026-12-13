@@ -13,12 +13,23 @@ function read(rel: string) {
 }
 
 describe('channel-monitor-v2 design system structure', () => {
-  it('user ChannelStatus V2 shell uses page-header, card, btn, tabs utilities', () => {
+  it('leaves the page heading to AppLayout for both monitor versions and the quality tab', () => {
+    const shell = read('views/user/ChannelStatusView.vue')
+    expect(shell).toContain('<AppLayout>')
+    expect(shell).toContain('<h2')
+    expect(shell).not.toContain('<h1')
+    for (const version of ['V1', 'V2']) {
+      expect(read(`views/user/ChannelStatus${version}View.vue`)).not.toContain('<h1')
+    }
+  })
+
+  it('uses a card header and keeps the desktop V2 toolbar below the console bar', () => {
     // Route wrapper may switch V1/V2; design chrome lives on the V2 implementation.
     const src = read('views/user/ChannelStatusV2View.vue')
-    expect(src).toContain('page-header')
-    expect(src).toContain('page-title')
-    expect(src).toContain('class="card')
+    expect(src).toContain('class="card-header')
+    expect(src).toMatch(/<h2\b[^>]*>[\s\S]*?channelMonitorV2\.title[\s\S]*?<\/h2>/)
+    expect(src).toContain('lg:sticky')
+    expect(src).toContain('lg:top-[var(--console-bar-height)]')
     expect(src).toContain('btn btn-secondary')
     expect(src).toContain('class="tab')
     expect(src).toContain('tab-active')
@@ -95,8 +106,12 @@ describe('channel-monitor-v2 design system structure', () => {
 
   it('admin ChannelMonitorView V2 tab chrome uses project tabs', () => {
     const src = read('views/admin/ChannelMonitorView.vue')
-    expect(src).toContain('page-header')
-    expect(src).toContain('page-title')
+    expect(src).toContain('<AppLayout>')
+    expect(src).not.toContain('<h1')
+    expect(src).not.toContain('admin.channelMonitor.title')
+    expect(src).toContain('<header class="card')
+    expect(src).toContain('channelMonitorV2.admin.descriptionV1')
+    expect(src).toContain('channelMonitorV2.admin.descriptionV2')
     expect(src).toContain('class="tabs')
     expect(src).toContain('tab-active')
     expect(src).toContain('MonitorSettingsPanel')

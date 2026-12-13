@@ -1,14 +1,14 @@
 <template>
   <AppLayout>
-    <div class="mx-auto max-w-5xl space-y-6">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div><h1 class="text-2xl font-semibold">{{ t(groupMode ? 'qqbot.workspace.groups' : 'qqbot.basicConfig') }}</h1><p class="mt-1 text-sm text-gray-500">{{ t('qqbot.description') }}</p></div>
-        <button class="btn btn-secondary" :disabled="busy || refreshingRuntime" @click="refreshStatus">{{ t('common.refresh') }}</button>
+    <div class="min-w-0 space-y-6">
+      <div class="flex flex-wrap items-center gap-3">
+        <p v-if="groupMode" class="text-sm text-gray-500 dark:text-gray-400">{{ t('qqbot.description') }}</p>
+        <RouterLink v-else to="/admin/qqbot/setup" class="btn btn-secondary">{{ t('qqbot.simple.setup') }}</RouterLink>
+        <button class="btn btn-secondary ml-auto" :disabled="busy || refreshingRuntime" @click="refreshStatus">{{ t('common.refresh') }}</button>
       </div>
       <p v-if="error" role="alert" class="rounded-lg bg-red-50 p-4 text-red-700 dark:bg-red-950">{{ error }}</p>
       <p v-if="notice" role="status" class="rounded-lg bg-green-50 p-4 text-green-700 dark:bg-green-950">{{ notice }}</p>
       <p v-if="!form" class="text-gray-500">{{ t('common.loading') }}</p>
-      <RouterLink v-if="!groupMode" to="/admin/qqbot/setup" class="btn btn-secondary">{{ t('qqbot.simple.setup') }}</RouterLink>
       <form v-if="form" ref="settingsForm" novalidate @submit.prevent="save"><fieldset :disabled="busy" class="min-w-0 space-y-6">
         <p v-if="activeTab !== 'pets'" class="rounded-xl bg-blue-50 p-3 text-sm text-blue-800 dark:bg-blue-950 dark:text-blue-200">{{ t('qqbot.workspace.scopedSaveHelp') }}</p>
         <div v-if="!groupMode" class="flex flex-wrap gap-2"><button v-for="category in categories" :key="category.key" type="button" class="btn" :class="activeCategory === category.key ? 'btn-primary' : 'btn-secondary'" @click="selectCategory(category.key)">{{ t(category.label) }}</button></div>
@@ -170,7 +170,7 @@
             <label class="space-y-1">{{ t('qqbot.cooldown') }}<input v-model.number="form.cooldown_seconds" type="number" min="0" max="3600" class="input" /><span class="block text-xs text-gray-500">{{ t('qqbot.simplified.cooldownHelp') }}</span></label>
           </div>
         </section>
-        <div v-if="activeTab !== 'pets'" class="sm:sticky sm:bottom-3 z-10 flex flex-wrap items-center gap-3 rounded-xl border bg-white p-4 shadow-lg dark:border-dark-700 dark:bg-dark-900">
+        <div v-if="activeTab !== 'pets'" class="sm:sticky sm:bottom-[calc(var(--console-bottom-offset,0px)+0.75rem)] z-10 flex flex-wrap items-center gap-3 rounded-xl border bg-white p-4 shadow-lg dark:border-dark-700 dark:bg-dark-900">
           <span class="text-sm">{{ t(isTabDirty(activeTab) ? 'qqbot.workspace.unsaved' : 'qqbot.workspace.saved') }}</span>
           <button type="submit" :disabled="busy || !isTabDirty(activeTab)" class="btn btn-primary">{{ t('qqbot.workspace.saveModule', { name: t(tabs.find(tab => tab.key === activeTab)!.label) }) }}</button>
           <button type="button" :disabled="busy" class="btn btn-secondary" @click="reloadModule">{{ t('qqbot.workspace.reloadModule') }}</button>
@@ -204,6 +204,7 @@ import QQQuotaInput from '@/components/admin/qqbot/QQQuotaInput.vue'
 import { configSections, defaultGroupPolicy, pickSection, cloneConfig, type ConfigSection } from '@/components/admin/qqbot/configSections'
 import type { QQConfigChange } from '@/api/qqbot'
 import { useI18n } from 'vue-i18n'
+import { requestConfirmation } from '@/composables/useDialogRequest'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import QQBotAutonomousSettings from '@/components/admin/qqbot/QQBotAutonomousSettings.vue'
 import QQBotKnowledgeSettings from '@/components/admin/qqbot/QQBotKnowledgeSettings.vue'
@@ -456,10 +457,13 @@ async function save() {
   } catch (e) { error.value = message(e) } finally { busy.value = false }
 }
 async function reloadModule() {
- if (isTabDirty(activeTab.value) && !window.confirm(t('qqbot.workspace.discardModule'))) return
+ const tab = activeTab.value
+ if (isTabDirty(tab) && !await requestConfirmation(t('qqbot.workspace.discardModule'), { danger: true })) return
+ if (tab !== activeTab.value || busy.value) return
  busy.value = true
  try {
   const fresh = await qqbotAPI.config()
+  if (tab !== activeTab.value) return
   const merged = draft()
   const sections = tabSections(activeTab.value)
   for (const section of sections) Object.assign(merged, pickSection(fresh, section))
@@ -474,17 +478,17 @@ async function reloadModule() {
  } catch (e) { error.value = message(e) } finally { busy.value = false }
 }
 async function loadHistory(event: Event) { if (!(event.target as HTMLDetailsElement).open) return; try { history.value = (await qqbotAPI.configHistory()).filter(item => item.section in configSections && ['groups', 'moderation'].includes(item.section) === groupMode.value) } catch (e) { error.value = message(e) } }
-function restoreDraft(item: QQConfigChange) {
+async function restoreDraft(item: QQConfigChange) {
  const section = item.section as ConfigSection
  if (!(section in configSections)) return
- if (dirtySections.value.includes(section) && !window.confirm(t('qqbot.workspace.discardModule'))) return
+ if (dirtySections.value.includes(section) && !await requestConfirmation(t('qqbot.workspace.discardModule'), { danger: true })) return
  const merged = draft()
  Object.assign(merged, item.before)
  apply(merged, false)
  activeTab.value = resolveTab(section)
  notice.value = t('qqbot.workspace.restoreHelp')
 }
-function confirmLeave() { return !dirty.value || window.confirm(t('qqbot.workspace.leaveConfirm')) }
+function confirmLeave() { return !dirty.value || requestConfirmation(t('qqbot.workspace.leaveConfirm'), { danger: true }) }
 onBeforeRouteLeave(confirmLeave)
 onBeforeRouteUpdate((to, from) => to.path === from.path || confirmLeave())
 function beforeUnload(event: BeforeUnloadEvent) { if (dirty.value) { event.preventDefault(); event.returnValue = '' } }
@@ -492,7 +496,7 @@ window.addEventListener('beforeunload', beforeUnload)
 onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 function addGroup(id: string) { groupsText.value = [...new Set([...groupsText.value.split(/[\s,，]+/).filter(Boolean), id])].join('\n') }
 async function probe(kind: ProbeKind) {
-  if (kind !== 'qq' && !window.confirm(t('qqbot.workspace.probeConfirm'))) return
+  if (kind !== 'qq' && !await requestConfirmation(t('qqbot.workspace.probeConfirm'))) return
   busy.value = true; error.value = ''; notice.value = ''
   try { notice.value = (await qqbotAPI.probe(kind)).message } catch (e) { error.value = message(e) } finally { busy.value = false }
 }

@@ -1,10 +1,8 @@
 <template>
   <AppLayout>
-    <div class="mx-auto max-w-5xl space-y-6">
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div><h1 class="text-2xl font-semibold">{{ t('qqbot.activitiesTitle') }}</h1>
-        <p class="mt-2 text-sm text-gray-500">{{ t('qqbot.activitiesHelp') }}</p></div>
-        <RouterLink data-testid="qq-activity-records-link" v-if="recordsTab" class="btn btn-secondary" :to="{ path: '/admin/qqbot/records', query: { tab: recordsTab } }">{{ t('qqbot.recordsTitle') }}</RouterLink>
+    <div class="min-w-0 space-y-6">
+      <div v-if="recordsTab" class="flex justify-end">
+        <RouterLink data-testid="qq-activity-records-link" class="btn btn-secondary" :to="{ path: '/admin/qqbot/records', query: { tab: recordsTab } }">{{ t('qqbot.recordsTitle') }}</RouterLink>
       </div>
       <QQBotOperationsNav />
       <nav
@@ -52,6 +50,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { requestConfirmation } from '@/composables/useDialogRequest'
 import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import QQBotOperationsNav from '@/components/admin/qqbot/QQBotOperationsNav.vue'
@@ -87,7 +86,7 @@ watch([() => route.path, () => route.query.tab, () => route.query.section], ([pa
   }
 }, { immediate: true })
 const activityRevision = ref(0)
-function beforeApply() { return !hasQQDrafts(router) || window.confirm(t('qqbot.simple.discardActivities')) }
+function beforeApply() { return !hasQQDrafts(router) || requestConfirmation(t('qqbot.simple.discardActivities'), { danger: true }) }
 const tabs = [
   { key: 'overview', label: 'qqbot.ops.overview', component: QQBotOperationsOverview },
   { key: 'checkin', label: 'qqbot.checkinTitle', component: QQBotCheckinSettings },

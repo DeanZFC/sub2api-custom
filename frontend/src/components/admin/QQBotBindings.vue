@@ -1,10 +1,9 @@
 <template>
   <section class="card space-y-4 p-6">
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <h2 class="text-lg font-semibold">{{ t('qqbot.bindingsTitle') }}</h2>
+      <p class="min-w-0 flex-1 text-sm text-gray-500 dark:text-dark-400">{{ t('qqbot.bindingsHelp') }}</p>
       <button type="button" class="btn btn-secondary" :disabled="loading || unbinding" @click="load">{{ t('common.refresh') }}</button>
     </div>
-    <p class="text-sm text-gray-500">{{ t('qqbot.bindingsHelp') }}</p>
     <form class="flex flex-wrap gap-2" @submit.prevent="searchBindings">
       <input v-model="search" class="input min-w-0 flex-1" :aria-label="t('qqbot.bindingsSearch')" :placeholder="t('qqbot.bindingsSearch')" maxlength="254" />
       <button class="btn btn-secondary" :disabled="loading || unbinding">{{ t('common.search') }}</button>

@@ -19,6 +19,15 @@ function mountHeader(value = overview) {
   })
 }
 
+it('provides its own page heading only in fullscreen mode', async () => {
+  const wrapper = mountHeader()
+  await flushPromises()
+  expect(wrapper.find('h1').exists()).toBe(false)
+  await wrapper.setProps({ fullscreen: true })
+  expect(wrapper.get('h1').text()).toBe('admin.ops.title')
+  wrapper.unmount()
+})
+
 describe('OpsDashboardHeader output TPS', () => {
 
   it('shows per-request P50, slower-tail percentiles and sample count separately from traffic TPS', async () => {

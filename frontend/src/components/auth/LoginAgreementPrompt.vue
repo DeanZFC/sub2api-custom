@@ -57,92 +57,52 @@
     </div>
   </div>
 
-  <Teleport to="body">
-    <Transition name="agreement-fade">
-      <div
-        v-if="dialogVisible"
-        class="fixed inset-0 z-[140] flex items-center justify-center overflow-y-auto bg-gray-950/60 p-4 backdrop-blur-sm"
+  <BaseDialog
+    :show="dialogVisible"
+    :title="t('legal.loginAgreementPrompt.dialogTitle')"
+    width="wide"
+    :z-index="140"
+    :close-on-escape="false"
+    :show-close-button="false"
+  >
+    <div class="mb-4 flex items-start gap-3">
+      <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300">
+        <Icon name="shield" size="md" />
+      </span>
+      <p class="text-sm leading-6 text-gray-600 dark:text-dark-300">
+        {{ t('legal.loginAgreementPrompt.dialogDescription', { date: updatedAt || t('legal.loginAgreementPrompt.recently') }) }}
+      </p>
+    </div>
+    <p class="mb-3 text-sm font-semibold text-gray-900 dark:text-white">{{ t('legal.loginAgreementPrompt.relatedDocuments') }}</p>
+    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <RouterLink
+        v-for="(doc, index) in documents"
+        :key="doc.id || doc.title"
+        :to="documentRoute(doc)"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="group flex min-h-[72px] w-full items-center gap-3 rounded-xl border border-gray-200 bg-gray-50/70 px-4 py-3 text-left transition hover:-translate-y-0.5 hover:border-primary-200 hover:bg-white hover:shadow-sm dark:border-dark-700 dark:bg-dark-800/70 dark:hover:border-primary-500/30 dark:hover:bg-dark-800"
       >
-        <div class="w-full max-w-[600px] overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-black/10 dark:bg-dark-900 dark:ring-white/10">
-          <div class="border-b border-gray-100 bg-white px-6 py-6 dark:border-dark-800 dark:bg-dark-900">
-            <div class="flex items-start gap-4">
-              <span class="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-xl bg-primary-50 text-primary-700 ring-1 ring-primary-100 dark:bg-primary-500/10 dark:text-primary-300 dark:ring-primary-500/20">
-                <Icon name="shield" size="md" />
-              </span>
-              <div class="min-w-0 flex-1">
-                <div class="flex flex-wrap items-center gap-2">
-                  <h2 class="text-xl font-bold tracking-normal text-gray-950 dark:text-white">
-                    {{ t('legal.loginAgreementPrompt.dialogTitle') }}
-                  </h2>
-                  <span
-                    v-if="updatedAt"
-                    class="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-600 dark:bg-dark-800 dark:text-dark-300"
-                  >
-                    {{ updatedAt }}
-                  </span>
-                </div>
-                <p class="mt-2 text-sm leading-6 text-gray-600 dark:text-dark-300">
-                  {{
-                    t('legal.loginAgreementPrompt.dialogDescription', {
-                      date: updatedAt || t('legal.loginAgreementPrompt.recently'),
-                    })
-                  }}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div class="max-h-[58vh] overflow-y-auto px-6 py-5">
-            <div class="mb-3 flex items-center justify-between gap-3">
-              <p class="text-sm font-semibold text-gray-900 dark:text-white">{{ t('legal.loginAgreementPrompt.relatedDocuments') }}</p>
-            </div>
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <RouterLink
-                v-for="(doc, index) in documents"
-                :key="doc.id || doc.title"
-                :to="documentRoute(doc)"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="group flex min-h-[72px] w-full items-center gap-3 rounded-xl border border-gray-200 bg-gray-50/70 px-4 py-3 text-left transition hover:-translate-y-0.5 hover:border-primary-200 hover:bg-white hover:shadow-sm dark:border-dark-700 dark:bg-dark-800/70 dark:hover:border-primary-500/30 dark:hover:bg-dark-800"
-              >
-                <span class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-white text-gray-700 ring-1 ring-gray-200 transition group-hover:bg-primary-50 group-hover:text-primary-700 group-hover:ring-primary-100 dark:bg-dark-900 dark:text-dark-200 dark:ring-dark-700 dark:group-hover:bg-primary-500/10 dark:group-hover:text-primary-200 dark:group-hover:ring-primary-500/20">
-                  <Icon :name="documentIcon(index, doc.title)" size="sm" />
-                </span>
-                <span class="min-w-0 flex-1">
-                  <span class="block truncate text-sm font-semibold text-gray-950 dark:text-white">{{ doc.title }}</span>
-                </span>
-                <span class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-gray-400 transition group-hover:bg-primary-50 group-hover:text-primary-600 dark:group-hover:bg-primary-500/10 dark:group-hover:text-primary-300">
-                  <Icon name="externalLink" size="sm" />
-                </span>
-              </RouterLink>
-            </div>
-          </div>
-
-          <div class="border-t border-gray-100 bg-gray-50/80 px-6 py-4 dark:border-dark-800 dark:bg-dark-950/60">
-            <div class="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                class="rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm font-semibold text-gray-700 transition hover:bg-gray-100 dark:border-dark-700 dark:bg-dark-800 dark:text-dark-200 dark:hover:bg-dark-700"
-                @click="emit('reject')"
-              >
-                {{ t('legal.loginAgreementPrompt.reject') }}
-              </button>
-              <button
-                type="button"
-                class="rounded-xl bg-primary-600 px-4 py-3 text-sm font-semibold text-white shadow-sm shadow-primary-600/20 transition hover:bg-primary-700"
-                @click="emit('accept')"
-              >
-                {{ t('legal.loginAgreementPrompt.accept') }}
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </Transition>
-  </Teleport>
+        <span class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-white text-gray-700 ring-1 ring-gray-200 transition group-hover:bg-primary-50 group-hover:text-primary-700 group-hover:ring-primary-100 dark:bg-dark-900 dark:text-dark-200 dark:ring-dark-700 dark:group-hover:bg-primary-500/10 dark:group-hover:text-primary-200 dark:group-hover:ring-primary-500/20">
+          <Icon :name="documentIcon(index, doc.title)" size="sm" />
+        </span>
+        <span class="min-w-0 flex-1">
+          <span class="block truncate text-sm font-semibold text-gray-950 dark:text-white">{{ doc.title }}</span>
+        </span>
+        <span class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-gray-400 transition group-hover:bg-primary-50 group-hover:text-primary-600 dark:group-hover:bg-primary-500/10 dark:group-hover:text-primary-300">
+          <Icon name="externalLink" size="sm" />
+        </span>
+      </RouterLink>
+    </div>
+    <template #footer>
+      <button type="button" class="btn btn-secondary" @click="emit('reject')">{{ t('legal.loginAgreementPrompt.reject') }}</button>
+      <button type="button" class="btn btn-primary" @click="emit('accept')">{{ t('legal.loginAgreementPrompt.accept') }}</button>
+    </template>
+  </BaseDialog>
 </template>
 
 <script setup lang="ts">
+import BaseDialog from '@/components/common/BaseDialog.vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
@@ -214,26 +174,3 @@ function documentIcon(index: number, title: string): 'document' | 'shield' | 'gl
   return 'document'
 }
 </script>
-
-<style scoped>
-.agreement-fade-enter-active,
-.agreement-fade-leave-active {
-  transition: opacity 0.18s ease;
-}
-
-.agreement-fade-enter-from,
-.agreement-fade-leave-to {
-  opacity: 0;
-}
-
-.agreement-fade-enter-active > div,
-.agreement-fade-leave-active > div {
-  transition: transform 0.18s ease, opacity 0.18s ease;
-}
-
-.agreement-fade-enter-from > div,
-.agreement-fade-leave-to > div {
-  opacity: 0;
-  transform: translateY(8px) scale(0.98);
-}
-</style>

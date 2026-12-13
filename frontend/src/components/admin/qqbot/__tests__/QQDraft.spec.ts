@@ -1,3 +1,4 @@
+import * as dialogs from '@/composables/useDialogRequest'
 import { defineComponent, ref } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -21,7 +22,7 @@ it('protects dirty inactive KeepAlive tabs and unregisters them after leaving', 
     { path: '/admin/qqbot/activities', component: Tabs }, { path: '/other', component: { template: '<p>Other</p>' } }
   ] })
   await router.push('/admin/qqbot/activities?tab=1')
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  const confirm = vi.spyOn(dialogs, 'requestConfirmation').mockResolvedValue(false)
   const wrapper = mount({ template: '<RouterView />' }, { global: { plugins: [router, createI18n({ legacy: false, locale: 'zh', messages: { zh } })] } })
   await flushPromises()
   await wrapper.get('input').setValue('draft')

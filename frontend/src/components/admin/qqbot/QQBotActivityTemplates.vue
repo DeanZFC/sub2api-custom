@@ -24,9 +24,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { requestConfirmation } from '@/composables/useDialogRequest'
 import { qqbotAPI, type QQActivityBundle, type QQBotConfig } from '@/api/qqbot'
 import { useQQDraft } from './useQQDraft'
-const props = defineProps<{ beforeApply?: () => boolean }>()
+const props = defineProps<{ beforeApply?: () => boolean | Promise<boolean> }>()
 const emit = defineEmits<{ applied: [] }>()
 const { t } = useI18n()
 const bundles = ref<Record<'current' | 'light' | 'active', QQActivityBundle>>(), config = ref<QQBotConfig>()
@@ -35,7 +36,34 @@ const presets = ['light', 'active'] as const
 const preview = computed(() => bundles.value?.[selected.value])
 const { markSaved } = useQQDraft(() => bundles.value ? { budget: budget.value, unlimited: unlimited.value } : undefined)
 async function load() { busy.value = true; error.value = ''; try { const [b, c] = await Promise.all([qqbotAPI.activityTemplates(), qqbotAPI.config()]); config.value = c; budget.value = b.current.budget ?? 0; unlimited.value = b.current.budget == null; bundles.value = b; confirmed.value = false; markSaved() } catch (e) { error.value = (e as Error).message } finally { busy.value = false } }
-async function saveBudget() { if (!config.value || busy.value) return; if (unlimited.value && !window.confirm(t('qqbot.simple.unlimitedConfirm'))) return; busy.value = true; error.value = ''; notice.value = ''; try { config.value = await qqbotAPI.saveSection('limits', config.value.section_versions?.limits || '', { ...config.value, reward_budget_daily: unlimited.value ? null : budget.value }); await load(); notice.value = t('common.saved') } catch (e) { error.value = (e as Error).message } finally { busy.value = false } }
-async function apply() { if (busy.value || !bundles.value || !confirmed.value || unlimited.value || budget.value <= 0 || (props.beforeApply && !props.beforeApply())) return; busy.value = true; error.value = ''; notice.value = ''; try { await qqbotAPI.applyActivityTemplate({ version: bundles.value.current.version, template: selected.value, budget: budget.value, confirmed: true }); await load(); emit('applied'); notice.value = t('qqbot.simple.templateApplied') } catch (e) { error.value = (e as Error).message } finally { busy.value = false } }
+async function saveBudget() {
+  if (!config.value || busy.value) return
+  busy.value = true
+  try {
+    if (unlimited.value && !await requestConfirmation(t('qqbot.simple.unlimitedConfirm'), { danger: true })) return
+    error.value = ''
+    notice.value = ''
+    config.value = await qqbotAPI.saveSection('limits', config.value.section_versions?.limits || '', {
+      ...config.value, reward_budget_daily: unlimited.value ? null : budget.value
+    })
+    await load()
+    notice.value = t('common.saved')
+  } catch (e) { error.value = (e as Error).message } finally { busy.value = false }
+}
+async function apply() {
+  if (busy.value || !bundles.value || !confirmed.value || unlimited.value || budget.value <= 0) return
+  busy.value = true
+  try {
+    if (props.beforeApply && !await props.beforeApply()) return
+    error.value = ''
+    notice.value = ''
+    await qqbotAPI.applyActivityTemplate({
+      version: bundles.value.current.version, template: selected.value, budget: budget.value, confirmed: true
+    })
+    await load()
+    emit('applied')
+    notice.value = t('qqbot.simple.templateApplied')
+  } catch (e) { error.value = (e as Error).message } finally { busy.value = false }
+}
 onMounted(load)
 </script>

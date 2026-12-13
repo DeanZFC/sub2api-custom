@@ -1,19 +1,21 @@
 <template>
   <AppLayout>
-    <div class="mx-auto max-w-2xl space-y-6">
+    <div class="min-w-0 space-y-6">
       <!-- Current Balance Card -->
       <div class="card overflow-hidden">
-        <div class="bg-gradient-to-br from-primary-500 to-primary-600 px-6 py-8 text-center">
+        <div class="flex flex-wrap items-center gap-4 px-5 py-4 sm:px-6 sm:py-5">
           <div
-            class="mb-4 inline-flex h-16 w-16 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-sm"
+            class="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-primary-50 dark:bg-primary-900/30"
           >
-            <Icon name="creditCard" size="xl" class="text-white" />
+            <Icon name="creditCard" size="lg" class="text-primary-600 dark:text-primary-400" />
           </div>
-          <p class="text-sm font-medium text-primary-100">{{ t('redeem.currentBalance') }}</p>
-          <p class="mt-2 text-4xl font-bold text-white">
-            ${{ user?.balance?.toFixed(2) || '0.00' }}
-          </p>
-          <p class="mt-2 text-sm text-primary-100">
+          <div class="min-w-0">
+            <p class="text-sm font-medium text-gray-500 dark:text-dark-300">{{ t('redeem.currentBalance') }}</p>
+            <p class="break-words text-2xl font-semibold tabular-nums text-gray-900 dark:text-white">
+              ${{ user?.balance?.toFixed(2) || '0.00' }}
+            </p>
+          </div>
+          <p class="text-sm text-gray-500 dark:text-dark-300 sm:ml-auto">
             {{ t('redeem.concurrency') }}: {{ user?.concurrency || 0 }} {{ t('redeem.requests') }}
           </p>
         </div>
@@ -22,7 +24,7 @@
       <!-- Redeem Form -->
       <div class="card">
         <div class="p-6">
-          <form @submit.prevent="handleRedeem" class="space-y-5">
+          <form @submit.prevent="handleRedeem" class="max-w-2xl space-y-5">
             <div>
               <label for="code" class="input-label">
                 {{ t('redeem.redeemCodeLabel') }}
@@ -49,7 +51,7 @@
             <button
               type="submit"
               :disabled="!redeemCode || submitting"
-              class="btn btn-primary w-full py-3"
+              class="btn btn-primary w-full sm:w-auto"
             >
               <svg
                 v-if="submitting"

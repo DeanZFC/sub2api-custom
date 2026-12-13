@@ -568,6 +568,7 @@
 </template>
 
 <script setup lang="ts">
+import { requestConfirmation } from '@/composables/useDialogRequest'
 import { ref, reactive, computed, onMounted, onUnmounted, toRaw, watch } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
@@ -2267,7 +2268,7 @@ const toggleSelectAllVisible = (event: Event) => {
 }
 const handleBulkDelete = async () => {
   const accountIds = [...selIds.value]
-  if (!confirm(t('admin.accounts.bulkActions.confirmDelete', { count: accountIds.length }))) return
+  if (!(await requestConfirmation(t('admin.accounts.bulkActions.confirmDelete', { count: accountIds.length }), { danger: true }))) return
   try {
     const result = await adminAPI.accounts.batchDelete(accountIds)
     if (result.failed > 0) {
@@ -2287,9 +2288,10 @@ const handleBulkDelete = async () => {
   }
 }
 const handleBulkResetStatus = async () => {
-  if (!confirm(t('common.confirm'))) return
+  const accountIds = [...selIds.value]
+  if (!(await requestConfirmation(t('admin.accounts.bulkActions.confirmResetStatus', { count: accountIds.length })))) return
   try {
-    const result = await adminAPI.accounts.batchClearError(selIds.value)
+    const result = await adminAPI.accounts.batchClearError(accountIds)
     if (result.failed > 0) {
       appStore.showError(t('admin.accounts.bulkActions.partialSuccess', { success: result.success, failed: result.failed }))
     } else {
@@ -2303,8 +2305,8 @@ const handleBulkResetStatus = async () => {
   }
 }
 const handleBulkRefreshToken = async () => {
-  if (!confirm(t('common.confirm'))) return
   const accountIds = [...selIds.value]
+  if (!(await requestConfirmation(t('admin.accounts.bulkActions.confirmRefreshToken', { count: accountIds.length })))) return
   try {
     const result = await adminAPI.accounts.batchRefresh(accountIds)
     if (result.failed > 0) {

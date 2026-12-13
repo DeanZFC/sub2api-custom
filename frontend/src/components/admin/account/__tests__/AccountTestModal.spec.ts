@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AccountTestModal from '../AccountTestModal.vue'
 
@@ -77,7 +77,7 @@ function mountModal(account: Record<string, unknown> = {
     } as any,
     global: {
       stubs: {
-        BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+        teleport: true,
         Select: { template: '<div class="select-stub"></div>' },
         TextArea: {
           props: ['modelValue'],
@@ -89,6 +89,8 @@ function mountModal(account: Record<string, unknown> = {
     }
   })
 }
+
+enableAutoUnmount(afterEach)
 
 describe('AccountTestModal', () => {
   beforeEach(() => {
@@ -147,6 +149,18 @@ describe('AccountTestModal', () => {
     const preview = wrapper.find('img[alt="test-image-1"]')
     expect(preview.exists()).toBe(true)
     expect(preview.attributes('src')).toBe('data:image/png;base64,QUJD')
+
+    await wrapper.get('button[aria-haspopup="dialog"]').trigger('click')
+    await flushPromises()
+    const dialogs = wrapper.findAll('[role="dialog"]')
+    expect(dialogs).toHaveLength(2)
+    expect(dialogs[1]!.get('h3').text()).toBe('common.imagePreview')
+    expect(dialogs[1]!.get('img').attributes('src')).toBe(preview.attributes('src'))
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+    expect(wrapper.findAll('[role="dialog"]')).toHaveLength(1)
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(wrapper.get<HTMLTextAreaElement>('textarea.textarea-stub').element.value).toBe('draw a tiny orange cat astronaut')
   })
 
   it('grok 账号测试默认选择 Grok 模型', async () => {

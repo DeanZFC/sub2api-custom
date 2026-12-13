@@ -230,6 +230,7 @@
 </template>
 
 <script setup lang="ts">
+import { requestConfirmation } from "@/composables/useDialogRequest";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { adminAPI } from "@/api";
@@ -684,8 +685,11 @@ async function refreshPreview() {
 
 async function restoreOfficial() {
   if (!selectedEvent.value || !selectedLocale.value) return;
-  if (!window.confirm(t("admin.settings.emailTemplates.restoreConfirm"))) return;
+  const event = selectedEvent.value;
+  const locale = selectedLocale.value;
+  if (!(await requestConfirmation(t("admin.settings.emailTemplates.restoreConfirm"), { danger: true }))) return;
 
+  if (selectedEvent.value !== event || selectedLocale.value !== locale) return;
   restoring.value = true;
   try {
     const template = await adminAPI.settings.restoreOfficialEmailTemplate(

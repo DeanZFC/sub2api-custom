@@ -1,26 +1,14 @@
 <template>
   <AppLayout>
     <div class="space-y-6">
-      <section
-        class="flex flex-col gap-4 border-b border-gray-200 pb-5 dark:border-dark-700 sm:flex-row sm:items-end sm:justify-between"
-      >
-        <div class="min-w-0">
-          <h2 class="text-lg font-semibold text-gray-900 dark:text-white">
-            {{ t("admin.plugins.title") }}
-          </h2>
-          <p class="mt-1 max-w-3xl text-sm text-gray-500 dark:text-gray-400">
-            {{ t("admin.plugins.description") }}
-          </p>
-          <div
-            class="mt-3 flex flex-wrap gap-2 text-xs text-gray-600 dark:text-gray-300"
-          >
-            <span class="rounded bg-gray-100 px-2 py-1 dark:bg-dark-700">{{
-              t("admin.plugins.onlyOpenAI")
-            }}</span>
-            <span class="rounded bg-gray-100 px-2 py-1 dark:bg-dark-700">{{
-              t("admin.plugins.noAccountCoupling")
-            }}</span>
-          </div>
+      <section class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap gap-2 text-xs text-gray-600 dark:text-gray-300">
+          <span class="rounded bg-gray-100 px-2 py-1 dark:bg-dark-700">{{
+            t("admin.plugins.onlyOpenAI")
+          }}</span>
+          <span class="rounded bg-gray-100 px-2 py-1 dark:bg-dark-700">{{
+            t("admin.plugins.noAccountCoupling")
+          }}</span>
         </div>
 
         <div class="flex flex-shrink-0 items-center gap-2">
@@ -333,6 +321,7 @@
 </template>
 
 <script setup lang="ts">
+import { requestConfirmation } from "@/composables/useDialogRequest";
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -458,7 +447,7 @@ function setRollout(id: number, event: Event): void {
 async function enablePlugin(plugin: PluginInstallation): Promise<void> {
   let acceptUntested = false;
   if (!plugin.compatibility.tested) {
-    acceptUntested = window.confirm(t("admin.plugins.confirmUntested"));
+    acceptUntested = await requestConfirmation(t("admin.plugins.confirmUntested"), { danger: true });
     if (!acceptUntested) return;
   }
   busyID.value = plugin.id;
@@ -480,7 +469,7 @@ async function enablePlugin(plugin: PluginInstallation): Promise<void> {
 }
 
 async function disablePlugin(plugin: PluginInstallation): Promise<void> {
-  if (!window.confirm(t("admin.plugins.confirmDisable"))) return;
+  if (!(await requestConfirmation(t("admin.plugins.confirmDisable"), { danger: true }))) return;
   busyID.value = plugin.id;
   try {
     await pluginStepUp.run(() => adminAPI.plugins.disable(plugin.id));
@@ -494,7 +483,7 @@ async function disablePlugin(plugin: PluginInstallation): Promise<void> {
 }
 
 async function uninstallPlugin(plugin: PluginInstallation): Promise<void> {
-  if (!window.confirm(t("admin.plugins.confirmUninstall"))) return;
+  if (!(await requestConfirmation(t("admin.plugins.confirmUninstall"), { danger: true }))) return;
   busyID.value = plugin.id;
   try {
     await pluginStepUp.run(() => adminAPI.plugins.remove(plugin.id));

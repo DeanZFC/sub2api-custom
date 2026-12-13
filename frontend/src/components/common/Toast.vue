@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
     <div
-      class="pointer-events-none fixed right-4 top-4 z-[9999] space-y-3"
+      class="pointer-events-none fixed right-4 top-4 z-[9999] w-[calc(100%-2rem)] max-w-sm space-y-3"
       aria-live="polite"
       aria-atomic="true"
     >
@@ -16,12 +16,7 @@
         <div
           v-for="toast in toasts"
           :key="toast.id"
-          :class="[
-            'pointer-events-auto min-w-[320px] max-w-md overflow-hidden rounded-lg shadow-lg',
-            'bg-white dark:bg-dark-800',
-            'border-l-4',
-            getBorderColor(toast.type)
-          ]"
+          class="card pointer-events-auto overflow-hidden shadow-lg"
         >
           <div class="p-4">
             <div class="flex items-start gap-3">
@@ -36,7 +31,7 @@
               </div>
 
               <!-- Content -->
-              <div class="min-w-0 flex-1">
+              <div class="min-w-0 flex-1 [overflow-wrap:anywhere]">
                 <p v-if="toast.title" class="text-sm font-semibold text-gray-900 dark:text-white">
                   {{ toast.title }}
                 </p>
@@ -55,7 +50,8 @@
               <!-- Close button -->
               <button
                 @click="removeToast(toast.id)"
-                class="-m-1 flex-shrink-0 rounded p-1 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:text-gray-500 dark:hover:bg-dark-700 dark:hover:text-gray-300"
+                type="button"
+                class="modal-close -my-1"
                 aria-label="Close notification"
               >
                 <Icon name="x" size="sm" />
@@ -105,16 +101,6 @@ const getIconColor = (type: string): string => {
     error: 'text-red-500',
     warning: 'text-yellow-500',
     info: 'text-blue-500'
-  }
-  return colors[type] || colors.info
-}
-
-const getBorderColor = (type: string): string => {
-  const colors: Record<string, string> = {
-    success: 'border-green-500',
-    error: 'border-red-500',
-    warning: 'border-yellow-500',
-    info: 'border-blue-500'
   }
   return colors[type] || colors.info
 }

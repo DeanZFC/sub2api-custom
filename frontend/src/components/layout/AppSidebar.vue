@@ -1,5 +1,5 @@
 <template>
-  <div class="console-bar">
+  <div class="console-frame console-bar">
     <div class="sidebar-brand">
       <router-link :to="homePath" class="flex min-w-0 items-center gap-2" :aria-label="siteName">
         <img v-if="settingsLoaded" :src="siteLogo || '/logo.svg'" alt="" class="h-8 w-8 shrink-0 object-contain" />
@@ -9,6 +9,7 @@
       <span v-else-if="siteVersion" class="truncate text-xs text-gray-500 dark:text-dark-400">v{{ siteVersion }}</span>
     </div>
 
+    <div v-if="moreOpen && overflowItems.length" class="fixed inset-0 z-10 touch-none bg-black/10 lg:hidden" aria-hidden="true" @click="closeMore" />
     <nav v-if="items.length" id="console-navigation" class="console-navigation" :aria-label="siteName">
       <router-link
         v-for="item in primaryItems"
@@ -17,7 +18,7 @@
         :data-tour="item.path === '/keys' ? 'sidebar-my-keys' : undefined"
         :to="item.path"
         class="console-link"
-        :class="{ selected: isActive(item.path) }"
+        :class="{ selected: !moreOpen && isActive(item.path) }"
         :title="item.label"
         @click="closeMore"
       >
@@ -36,18 +37,18 @@
           aria-controls="console-more"
           @click="toggleMore"
         >
-          <Icon name="more" class="rounded-full border border-current sm:hidden" size="sm" />
+          <Icon name="more" class="rounded-full border border-current lg:hidden" size="sm" />
           <span>{{ t('common.more') }}</span>
-          <Icon name="chevronDown" size="xs" class="hidden transition-transform sm:block" :class="{ 'rotate-180': moreOpen }" />
+          <Icon name="chevronDown" size="xs" class="hidden transition-transform lg:block" :class="{ 'rotate-180': moreOpen }" />
         </button>
         <div
           v-if="moreOpen"
           id="console-more"
           ref="sidebarNavRef"
           data-testid="nav-more-menu"
-          class="top-nav-more-menu"
+          class="nav-more-menu"
         >
-          <div v-for="section in sections" :key="section.label" class="min-w-0">
+          <div v-for="section in sections" :key="section.label" class="nav-section min-w-0">
             <h2 class="mb-1 px-2.5 text-xs font-semibold text-gray-500 dark:text-dark-400">{{ section.label }}</h2>
             <template v-for="item in section.items" :key="item.path">
               <template v-if="item.expandOnly && item.children?.length">
@@ -62,7 +63,7 @@
                   <span>{{ item.label }}</span>
                   <Icon name="chevronDown" size="xs" class="ml-auto shrink-0" :class="{ 'rotate-180': isGroupExpanded(item) }" />
                 </button>
-                <div v-if="isGroupExpanded(item)" class="ml-3 border-l pl-1">
+                <div v-if="isGroupExpanded(item)" class="nav-submenu ml-3 border-l pl-1">
                   <router-link
                     v-for="child in item.children"
                     :key="child.path"
@@ -832,10 +833,9 @@ function toggleGroup(item: NavItem) {
 
 <style scoped>
 .console-bar {
-  @apply relative mx-auto grid items-center gap-x-3 px-4 md:px-6 lg:px-8;
+  @apply relative grid items-center gap-x-3;
   grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
   height: var(--console-bar-height);
-  max-width: var(--console-width);
 }
 .sidebar-brand {
   @apply flex min-w-0 items-center gap-3 text-gray-900 dark:text-white;
@@ -870,7 +870,7 @@ function toggleGroup(item: NavItem) {
 .console-link.selected {
   @apply bg-white font-semibold text-primary-600 shadow-sm dark:bg-dark-700 dark:text-primary-400;
 }
-.top-nav-more-menu {
+.nav-more-menu {
   @apply absolute right-0 top-full z-50 mt-2 grid grid-cols-3 items-start gap-2 overflow-y-auto overscroll-contain rounded-3xl border border-gray-200/80 bg-white p-3.5 shadow-xl dark:border-dark-700 dark:bg-dark-900;
   width: min(32rem, 100vw - 2rem);
   max-height: calc(100dvh - var(--console-bar-height) - 1rem);
@@ -898,28 +898,54 @@ function toggleGroup(item: NavItem) {
 @media (max-width: 1023px) {
   .console-bar {
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: 3.5rem 1fr;
-    padding-bottom: 0.625rem;
+    grid-template-rows: 1fr;
+  }
+  .console-bar:has(.console-navigation)::before {
+    @apply pointer-events-none fixed inset-x-0 bottom-0 bg-gradient-to-t from-gray-50 via-gray-50/80 to-transparent dark:from-dark-950 dark:via-dark-950/80;
+    content: '';
+    height: calc(var(--console-bottom-offset) + 0.5rem);
   }
   .console-actions {
     grid-column: 2;
     grid-row: 1;
   }
   .console-navigation {
-    grid-column: 1 / -1;
-    grid-row: 2;
+    @apply fixed z-20 mx-auto max-w-lg border-white/80 bg-white/95 p-1.5 backdrop-blur-xl dark:border-dark-600/80 dark:bg-dark-900/95;
+    inset-inline: var(--console-gutter);
+    bottom: var(--console-nav-gap);
+    height: var(--console-nav-height);
+    box-shadow: 0 6px 24px rgb(15 23 42 / 0.12), 0 1px 5px rgb(15 23 42 / 0.06);
   }
   .console-navigation > * {
     flex: 1 1 0;
     min-width: 0;
   }
+  .nav-more {
+    display: flex;
+  }
   .console-link {
-    @apply px-0;
+    @apply flex-col gap-0.5 px-0 py-1 text-[11px] leading-4;
+  }
+  .console-link > svg {
+    @apply h-5 w-5;
+  }
+  .console-link span {
+    @apply max-w-full truncate;
+  }
+  .console-link.selected {
+    @apply bg-primary-50 text-primary-600 shadow-none dark:bg-primary-400/15 dark:text-primary-300;
+  }
+  .nav-more-menu {
+    @apply -inset-x-px bottom-full top-auto mb-2.5 mt-0 w-auto;
+    max-height: calc(100dvh - var(--console-bar-height) - var(--console-bottom-offset) - 1.25rem);
+  }
+  .top-nav-more-item {
+    @apply min-h-11;
   }
 }
 @media (max-width: 639px) {
   .console-bar {
-    @apply gap-x-1 px-3;
+    @apply gap-x-1;
   }
   .sidebar-brand {
     display: grid;
@@ -948,15 +974,19 @@ function toggleGroup(item: NavItem) {
     left: 0.75rem;
     width: min(20rem, 100vw - 1.5rem);
   }
-  .console-link {
-    @apply flex-col gap-0.5 py-1 text-[11px] leading-4;
+  .nav-more-menu {
+    @apply grid-cols-1 gap-2 p-3;
   }
-  .console-link span {
-    @apply max-w-full truncate;
+  .nav-section,
+  .nav-submenu {
+    @apply grid grid-cols-2 gap-x-1;
   }
-  .top-nav-more-menu {
-    @apply grid-cols-2 gap-x-1 gap-y-3 p-2.5;
-    width: 100%;
+  .nav-section + .nav-section {
+    @apply border-t border-gray-100 pt-3 dark:border-dark-800;
+  }
+  .nav-section > h2,
+  .nav-submenu {
+    @apply col-span-full;
   }
   .top-nav-more-item {
     @apply gap-1.5 px-2;

@@ -1,3 +1,4 @@
+import * as dialogs from '@/composables/useDialogRequest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
@@ -65,7 +66,7 @@ describe('BulkEditUserModal', () => {
     [{ response: { data: { detail: 'Legacy detail' } } }, 'Legacy detail'],
     [{}, 'admin.users.bulkLimits.failed'],
   ])('shows API error details and allows retry after failure', async (error, expected) => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.spyOn(dialogs, 'requestConfirmation').mockResolvedValue(true)
     batchUpdateLimits.mockRejectedValueOnce(error)
     const wrapper = mountModal()
     await wrapper.get('[data-test="enable-concurrency"]').trigger('click')
@@ -103,7 +104,7 @@ describe('BulkEditUserModal', () => {
   })
 
   it('submits only the enabled RPM field and preserves zero as unlimited', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const confirm = vi.spyOn(dialogs, 'requestConfirmation').mockResolvedValue(true)
     const wrapper = mountModal()
 
     await wrapper.get('[data-test="enable-rpm-limit"]').trigger('click')
@@ -124,7 +125,7 @@ describe('BulkEditUserModal', () => {
   })
 
   it('omits disabled fields from the request', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.spyOn(dialogs, 'requestConfirmation').mockResolvedValue(true)
     const wrapper = mountModal()
 
     await wrapper.get('[data-test="enable-concurrency"]').trigger('click')
@@ -140,7 +141,7 @@ describe('BulkEditUserModal', () => {
   })
 
   it('does not call the API when overwrite confirmation is cancelled', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    vi.spyOn(dialogs, 'requestConfirmation').mockResolvedValue(false)
     const wrapper = mountModal()
 
     await wrapper.get('[data-test="enable-concurrency"]').trigger('click')

@@ -752,6 +752,7 @@
 </template>
 
 <script setup lang="ts">
+import { requestConfirmation } from '@/composables/useDialogRequest'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -1768,13 +1769,15 @@ function canDeleteRecord(job: Pick<BatchImageJob, 'status'>) {
 }
 
 async function cancelSelected() {
-  if (!currentJob.value) return
+  const jobId = currentJob.value?.id
+  if (!jobId) return
   const key = keyForSelectedBatch() || requireApiKey()
   if (!key) return
-  if (!window.confirm(batchImageText('cancelConfirm'))) return
+  if (!(await requestConfirmation(batchImageText('cancelConfirm'), { danger: true }))) return
+  if (currentJob.value?.id !== jobId) return
   cancelling.value = true
   try {
-    const job = await cancelBatchImageJob(key.id, currentJob.value.id)
+    const job = await cancelBatchImageJob(key.id, jobId)
     currentJob.value = job
     upsertJob(job)
     appStore.showSuccess(batchImageText('cancelled'))
@@ -1907,7 +1910,7 @@ async function deleteJob(job: BatchImageJobRow) {
   closeMoreMenu()
   const key = apiKeyForJob(job)
   if (!key) return
-  if (!window.confirm(batchImageText('deleteConfirm'))) return
+  if (!(await requestConfirmation(batchImageText('deleteConfirm'), { danger: true }))) return
   deletingBatchId.value = job.id
   try {
     await deleteBatchImageJobRecord(key.id, job.id)
@@ -1923,7 +1926,7 @@ async function deleteJob(job: BatchImageJobRow) {
 async function deleteSelectedJobs() {
   const rows = selectedRows.value.filter(job => canDeleteRecord(job))
   if (bulkDeleting.value || rows.length === 0) return
-  if (!window.confirm(batchImageText('deleteSelectedConfirm'))) return
+  if (!(await requestConfirmation(batchImageText('deleteSelectedConfirm'), { danger: true }))) return
   bulkDeleting.value = true
   try {
     for (const row of rows) {

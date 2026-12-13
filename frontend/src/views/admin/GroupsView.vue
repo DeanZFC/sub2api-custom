@@ -4248,6 +4248,7 @@
 </template>
 
 <script setup lang="ts">
+import { requestConfirmation } from "@/composables/useDialogRequest";
 import { ref, reactive, computed, onMounted, onUnmounted, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useAppStore } from "@/stores/app";
@@ -6674,10 +6675,12 @@ const saveCompositeRoute = async () => {
 
 const deleteCompositeRoute = async (route: CompositeModelRoute) => {
   if (!compositeRoutesGroup.value) return;
-  if (!window.confirm(t("admin.groups.compositeRoutes.deleteConfirm"))) return;
+  const groupId = compositeRoutesGroup.value.id;
+  if (!(await requestConfirmation(t("admin.groups.compositeRoutes.deleteConfirm"), { danger: true }))) return;
+  if (compositeRoutesGroup.value?.id !== groupId) return;
   try {
     await adminAPI.groups.deleteCompositeRoute(
-      compositeRoutesGroup.value.id,
+      groupId,
       route.id,
     );
     if (compositeRouteEditingId.value === route.id) {

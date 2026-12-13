@@ -10,6 +10,7 @@
   html {
     @apply scroll-smooth antialiased;
     color-scheme: light;
+    scrollbar-gutter: stable;
   }
 
   .dark {
@@ -43,25 +44,28 @@
     }
   }
 
-  ::-webkit-scrollbar {
-    @apply h-2 w-2;
-  }
+  /* Let touch browsers overlay their native scrollbars without shifting fixed tabs. */
+  @media (min-width: 1024px), (hover: hover) {
+    ::-webkit-scrollbar {
+      @apply h-2 w-2;
+    }
 
-  ::-webkit-scrollbar-track {
-    @apply bg-transparent;
-  }
+    ::-webkit-scrollbar-track {
+      @apply bg-transparent;
+    }
 
-  ::-webkit-scrollbar-thumb {
-    @apply rounded-full bg-transparent;
-    transition: background-color 0.2s ease;
-  }
+    ::-webkit-scrollbar-thumb {
+      @apply rounded-full bg-transparent;
+      transition: background-color 0.2s ease;
+    }
 
-  *:hover::-webkit-scrollbar-thumb {
-    @apply bg-gray-300/50 dark:bg-dark-600/50;
-  }
+    *:hover::-webkit-scrollbar-thumb {
+      @apply bg-gray-300/50 dark:bg-dark-600/50;
+    }
 
-  *:hover::-webkit-scrollbar-thumb:hover {
-    @apply bg-gray-400 dark:bg-dark-500;
+    *:hover::-webkit-scrollbar-thumb:hover {
+      @apply bg-gray-400 dark:bg-dark-500;
+    }
   }
 
   /* 选中文本样式 */
@@ -73,6 +77,11 @@
 }
 
 @layer components {
+  .console-frame {
+    @apply w-full min-w-0;
+    padding-inline: var(--console-gutter, 1rem);
+  }
+
   /* ============ 按钮样式 ============ */
   .btn {
     @apply inline-flex items-center justify-center gap-2;
@@ -102,23 +111,15 @@
   }
 
   .btn-danger {
-    @apply bg-gradient-to-r from-red-500 to-red-600;
-    @apply text-white shadow-md shadow-red-500/25;
-    @apply hover:from-red-600 hover:to-red-700 hover:shadow-lg hover:shadow-red-500/30;
+    @apply bg-red-600 text-white shadow-sm hover:bg-red-700 active:bg-red-800 dark:shadow-none;
   }
 
   .btn-success {
-    @apply bg-gradient-to-r from-emerald-500 to-emerald-600;
-    @apply text-white shadow-md shadow-emerald-500/25;
-    @apply hover:from-emerald-600 hover:to-emerald-700 hover:shadow-lg hover:shadow-emerald-500/30;
-    @apply dark:shadow-emerald-500/20;
+    @apply bg-emerald-600 text-white shadow-sm hover:bg-emerald-700 active:bg-emerald-800 dark:shadow-none;
   }
 
   .btn-warning {
-    @apply bg-gradient-to-r from-amber-500 to-amber-600;
-    @apply text-white shadow-md shadow-amber-500/25;
-    @apply hover:from-amber-600 hover:to-amber-700 hover:shadow-lg hover:shadow-amber-500/30;
-    @apply dark:shadow-amber-500/20;
+    @apply bg-amber-600 text-white shadow-sm hover:bg-amber-700 active:bg-amber-800 dark:shadow-none;
   }
 
   .btn-stripe {
@@ -167,7 +168,7 @@
 
   /* ============ 输入框样式 ============ */
   .input {
-    @apply w-full rounded-xl px-4 py-2.5 text-sm;
+    @apply w-full min-w-0 rounded-xl px-4 py-2.5 text-sm;
     @apply bg-white dark:bg-dark-800;
     @apply border border-gray-200 dark:border-dark-600;
     @apply text-gray-900 dark:text-gray-100;
@@ -227,9 +228,14 @@
   }
 
   /* ============ 卡片样式 ============ */
+  .card,
+  .modal-surface {
+    @apply rounded-[1.125rem] border border-gray-200/70 bg-white sm:rounded-[1.375rem];
+    @apply dark:border-dark-700/70 dark:bg-dark-900;
+  }
+
   .card {
-    @apply rounded-[1.375rem] border border-gray-200/70 bg-white shadow-card;
-    @apply dark:border-dark-700/70 dark:bg-dark-900 dark:shadow-none;
+    @apply shadow-card dark:shadow-none;
     @apply transition-[border-color,box-shadow,transform] duration-200;
   }
 
@@ -275,7 +281,6 @@
 
   @media (max-width: 639px) {
     .dashboard-metrics .metric-card {
-      border-radius: 1.125rem;
       min-height: 6rem;
     }
   }
@@ -299,17 +304,15 @@
   }
 
   .card-header {
-    @apply border-b border-gray-100 dark:border-dark-700;
-    @apply px-6 py-4;
+    @apply border-b border-gray-100 px-4 py-4 dark:border-dark-700 sm:px-6;
   }
 
   .card-body {
-    @apply p-6;
+    @apply p-4 sm:p-6;
   }
 
   .card-footer {
-    @apply border-t border-gray-100 dark:border-dark-700;
-    @apply px-6 py-4;
+    @apply border-t border-gray-100 px-4 py-4 dark:border-dark-700 sm:px-6;
   }
 
   /* ============ 统计卡片 ============ */
@@ -441,43 +444,53 @@
   }
 
   /* ============ 模态框 ============ */
+  .modal-overlay,
+  dialog.modal-surface::backdrop {
+    @apply bg-gray-950/35 backdrop-blur-sm dark:bg-black/60;
+  }
+
   .modal-overlay {
-    @apply fixed inset-0 z-50;
-    @apply bg-black/50 backdrop-blur-sm;
-    @apply flex items-center justify-center p-2 sm:p-4;
+    @apply fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6;
   }
 
   .modal-content {
-    @apply w-full;
-    @apply max-h-[95vh] sm:max-h-[90vh];
-    @apply bg-white dark:bg-dark-800;
-    @apply rounded-2xl shadow-2xl;
-    @apply border border-gray-200 dark:border-dark-700;
-    @apply flex flex-col;
+    @apply relative flex w-full min-w-0 flex-col shadow-2xl;
+    max-height: calc(100vh - 1.5rem);
+    max-height: min(94dvh, 100dvh - 1.5rem);
   }
 
   .modal-header {
-    @apply border-b border-gray-200 px-4 py-3 dark:border-dark-700;
-    @apply sm:px-6 sm:py-4;
-    @apply flex items-center justify-between;
-    @apply flex-shrink-0;
+    @apply flex shrink-0 items-center justify-between gap-3 border-b border-gray-100 px-4 py-3 dark:border-dark-700 sm:px-6 sm:py-4;
   }
 
   .modal-title {
-    @apply text-lg font-semibold text-gray-900 dark:text-white;
+    @apply min-w-0 overflow-y-auto text-lg font-semibold leading-6 tracking-tight text-gray-900 dark:text-white;
+    max-height: 25dvh;
+    overflow-wrap: anywhere;
+  }
+
+  .modal-close {
+    @apply -mr-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-600 transition-colors hover:bg-gray-200 hover:text-gray-900;
+    @apply dark:bg-dark-800 dark:text-dark-300 dark:hover:bg-dark-700 dark:hover:text-white;
+  }
+
+  @media (min-width: 640px) {
+    .modal-content {
+      max-height: calc(100vh - 3rem);
+      max-height: min(90dvh, 100dvh - 3rem);
+    }
   }
 
   .modal-body {
-    @apply px-4 py-3;
-    @apply sm:px-6 sm:py-4;
-    @apply flex-1 overflow-y-auto;
+    @apply min-h-0 min-w-0 flex-auto overflow-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5;
   }
 
   .modal-footer {
-    @apply border-t border-gray-200 px-4 py-3 dark:border-dark-700;
-    @apply sm:px-6 sm:py-4;
-    @apply flex items-center justify-end gap-3;
-    @apply flex-shrink-0;
+    @apply flex shrink-0 flex-wrap items-center justify-end gap-2.5 border-t border-gray-100 px-4 py-3 dark:border-dark-700 sm:px-6 sm:py-4;
+  }
+
+  .modal-footer > div {
+    @apply min-w-0 flex-wrap gap-y-2;
   }
 
   /* 防止body滚动的工具类 */
@@ -531,35 +544,6 @@
     .modal-leave-to .modal-content {
       transform: none;
     }
-  }
-
-  /* ============ Dialog ============ */
-  .dialog-overlay {
-    @apply fixed inset-0 z-50;
-    @apply bg-black/40 dark:bg-black/60;
-    @apply flex items-center justify-center p-4;
-  }
-
-  .dialog-container {
-    @apply flex w-full flex-col;
-    @apply max-h-[90vh];
-    @apply rounded-2xl bg-white dark:bg-dark-800;
-    @apply shadow-xl;
-  }
-
-  .dialog-header {
-    @apply border-b border-gray-100 px-6 py-4 dark:border-dark-700;
-    @apply flex items-center justify-between;
-  }
-
-  .dialog-body {
-    @apply overflow-y-auto px-6 py-4;
-  }
-
-  .dialog-footer {
-    @apply border-t border-gray-100 px-6 py-4 dark:border-dark-700;
-    @apply bg-gray-50/60 dark:bg-dark-900/40;
-    @apply flex items-center justify-end gap-3;
   }
 
   /* ============ Toast 通知 ============ */

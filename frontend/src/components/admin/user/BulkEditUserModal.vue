@@ -90,6 +90,7 @@
 </template>
 
 <script setup lang="ts">
+import { requestConfirmation } from '@/composables/useDialogRequest'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
@@ -186,7 +187,7 @@ const handleSubmit = async () => {
     )
   }
 
-  const confirmed = window.confirm(
+  const confirmed = await requestConfirmation(
     t('admin.users.bulkLimits.confirm', {
       count: props.selectedIds.length,
       fields: fields.join(', ')

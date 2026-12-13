@@ -1,3 +1,4 @@
+import * as dialogs from '@/composables/useDialogRequest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
@@ -270,7 +271,7 @@ describe('admin AccountsView — 账号行展示', () => {
     getBatchTodayStats.mockResolvedValue({ stats: {} })
     getAllProxies.mockResolvedValue([])
     getAllGroups.mockResolvedValue([])
-    vi.stubGlobal('confirm', vi.fn(() => true))
+    vi.spyOn(dialogs, 'requestConfirmation').mockResolvedValue(true)
   })
 
   afterEach(() => {

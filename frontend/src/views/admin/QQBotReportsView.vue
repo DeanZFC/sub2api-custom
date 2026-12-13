@@ -1,8 +1,8 @@
 <template>
   <AppLayout>
-    <div class="mx-auto max-w-7xl space-y-6">
-      <header class="flex flex-wrap items-start justify-between gap-3">
-        <div><h1 class="text-2xl font-semibold">{{ t('qqbot.reports.title') }}</h1><p class="mt-2 text-sm text-gray-500 dark:text-gray-400">{{ t('qqbot.reports.help') }}</p></div>
+    <div class="min-w-0 space-y-6">
+      <header class="flex flex-wrap items-center justify-between gap-3">
+        <p class="text-sm text-gray-500 dark:text-gray-400">{{ t('qqbot.reports.help') }}</p>
         <button type="button" class="btn btn-secondary" :disabled="loading" data-testid="report-refresh" @click="load(report?.page || 1)">{{ t('common.refresh') }}</button>
       </header>
       <QQBotOperationsNav />

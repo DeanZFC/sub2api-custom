@@ -173,15 +173,16 @@ describe('PromptAuditView', () => {
     expect(wrapper.get('[data-test="dialog-preview-state"]').text()).toBe('none')
   })
 
-  it('uses native labeled switches and a responsive fixed save surface', async () => {
+  it('keeps the labeled switches and save action together in a wrapping sticky footer', async () => {
     const wrapper = mountView()
     await flushPromises()
     await wrapper.get('[data-test="tab-config"]').trigger('click')
-    const switches = wrapper.findAll('[role="switch"]')
+    const saveBar = wrapper.get('[data-test="save-bar"]')
+    const switches = saveBar.findAll('[role="switch"]')
     expect(switches).toHaveLength(4)
     expect(switches.every((item) => Boolean(item.attributes('aria-label')))).toBe(true)
-    expect(wrapper.html()).toContain('fixed inset-x-0 bottom-0')
-    expect(wrapper.html()).toContain('flex-wrap')
+    expect(saveBar.classes()).toEqual(expect.arrayContaining(['sticky', 'bottom-[var(--console-bottom-offset,0px)]']))
+    expect(saveBar.get('.flex-wrap').find('[data-test="save-config"]').exists()).toBe(true)
   })
 
   it('executes single, selected-batch, and preview-confirmed filter deletion flows', async () => {

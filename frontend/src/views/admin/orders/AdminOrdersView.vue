@@ -126,6 +126,7 @@
 </template>
 
 <script setup lang="ts">
+import { requestConfirmation } from '@/composables/useDialogRequest'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -253,7 +254,7 @@ function canRetryOrder(order: PaymentOrder): boolean {
 }
 
 async function handleRetryOrder(order: PaymentOrder) {
- if (order.coupon?.review_required && !window.confirm(t('coupon.honorConfirm'))) return
+ if (order.coupon?.review_required && !(await requestConfirmation(t('coupon.honorConfirm'), { danger: true }))) return
   try { await adminPaymentAPI.retryRecharge(order.id); appStore.showSuccess(t('payment.admin.retrySuccess')); loadOrders() }
   catch (err: unknown) { appStore.showError(extractI18nErrorMessage(err, t, 'payment.errors', t('common.error'))) }
 }

@@ -1,3 +1,4 @@
+import * as dialogs from '@/composables/useDialogRequest'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -79,7 +80,7 @@ const sinkHealth = {
 describe('OpsSystemLogTable host support', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.spyOn(dialogs, 'requestConfirmation').mockResolvedValue(true)
     mockListSystemLogs.mockResolvedValue({
       items: [
         {

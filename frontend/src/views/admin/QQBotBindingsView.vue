@@ -1,6 +1,6 @@
 <template>
-  <AppLayout><div class="mx-auto max-w-5xl space-y-5">
-    <h1 class="text-2xl font-semibold">{{ t('qqbot.workspace.members') }}</h1>
+  <AppLayout><div class="min-w-0 space-y-6">
+    <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{ t('qqbot.workspace.members') }}</h2>
     <QQBotOperationsNav />
     <nav class="flex flex-wrap gap-2"><RouterLink v-for="item in tabs" :key="item.key" :to="{ query: { tab: item.key } }" class="btn" :class="tab === item.key ? 'btn-primary' : 'btn-secondary'">{{ t(item.label) }}</RouterLink></nav>
     <QQBotBindings v-if="tab === 'members'" />

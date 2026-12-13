@@ -613,6 +613,8 @@ export default {
         clear: 'Clear selection',
         edit: 'Bulk Edit',
         delete: 'Bulk Delete',
+        confirmResetStatus: 'Reset the status of the selected {count} account(s)?',
+        confirmRefreshToken: 'Refresh the tokens of the selected {count} account(s)?',
         confirmDelete: 'Delete the selected {count} account(s)? This action cannot be undone.',
         deleteSuccess: 'Deleted {count} account(s)',
         enableScheduling: 'Enable Scheduling',

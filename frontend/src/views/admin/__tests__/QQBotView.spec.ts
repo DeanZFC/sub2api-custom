@@ -1,3 +1,4 @@
+import * as dialogs from '@/composables/useDialogRequest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createI18n } from 'vue-i18n'
@@ -130,12 +131,12 @@ describe('QQ module settings', () => {
   Object.assign(server, { ai_connection: 'site', site_api_key_id: 5, site_group_id: 2 })
   const w = await mountView('zh', '/admin/qqbot/config?tab=chat')
   await w.getComponent(QQBotSiteAISettings).get('input[type="checkbox"]').setValue(true)
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  const confirm = vi.spyOn(dialogs, 'requestConfirmation').mockResolvedValue(false)
   const reload = w.findAll('button').find(button => button.text() === '重新加载本模块')!
   await reload.trigger('click'); await flushPromises()
   expect(confirm).toHaveBeenCalledOnce()
   expect(w.get('#qqbot-settings-tab-chat').text()).toContain('•')
-  confirm.mockReturnValue(true)
+  confirm.mockResolvedValue(true)
   await reload.trigger('click'); await flushPromises()
   expect(w.get('#qqbot-settings-tab-chat').text()).not.toContain('•')
   expect((w.getComponent(QQBotSiteAISettings).get('input[type="checkbox"]').element as HTMLInputElement).checked).toBe(false)
@@ -182,7 +183,7 @@ describe('QQ module settings', () => {
   expect(w.get<HTMLInputElement>('[data-testid="image-site-quota"]').element.value).toBe('77')
   expect(w.get('#qqbot-settings-tab-images').text()).toContain('•')
   expect(w.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+  const confirm = vi.spyOn(dialogs, 'requestConfirmation').mockResolvedValue(true)
   await w.findAll('button').find(button => button.text() === '重新加载本模块')!.trigger('click'); await flushPromises()
   expect(confirm).toHaveBeenCalledOnce()
   expect(w.get('#qqbot-settings-tab-images').text()).not.toContain('•')
@@ -250,7 +251,7 @@ describe('QQ module settings', () => {
   const validity = vi.spyOn(input, 'reportValidity')
   await w.get('form').trigger('submit'); expect(validity).toHaveBeenCalledOnce(); expect(api.saveSection).not.toHaveBeenCalled()
   const event = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(event); expect(event.defaultPrevented).toBe(true)
-  vi.spyOn(window, 'confirm').mockReturnValue(false)
+  vi.spyOn(dialogs, 'requestConfirmation').mockResolvedValue(false)
   await w.findAll('button').find(b => b.text() === '重新加载本模块')!.trigger('click'); await flushPromises()
   expect((input).value).toBe('101')
   await w.vm.$router.push('/other'); expect(w.vm.$route.path).toBe('/admin/qqbot/config')
@@ -298,7 +299,7 @@ describe('QQ module settings', () => {
   expect(announcement.props('config').app_id).toBe('app')
   announcement.getComponent({ name: 'QQGroupPicker' }).vm.$emit('update:modelValue', ['group'])
   await announcement.get('[data-testid="qq-announcement-text"]').setValue('后台公告')
-  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  vi.spyOn(dialogs, 'requestConfirmation').mockResolvedValue(true)
   api.runtime.mockResolvedValue({ groups: [], jobs: [{ id: 'announcement-job', group_id: 'group', member_id: '', kind: 'announcement', status: 'queued', error: '', input_tokens: 0, output_tokens: 0, created_at: '2026-11-11T08:00:00Z' }], rewards: [], bindings: 0, encryption_ready: true })
   await announcement.get('[data-testid="qq-announcement-send"]').trigger('click'); await flushPromises()
   expect(api.sendAnnouncement).toHaveBeenCalledWith(expect.objectContaining({ app_id: 'app', sandbox: false, groups: ['group'], text: '后台公告', mention_all: false }))
@@ -372,7 +373,7 @@ describe('QQ module settings', () => {
   const w = await mountView('zh', '/admin/qqbot/config?tab=autonomous')
   await w.get('[data-testid="autonomous-enabled"]').setValue(true)
   await w.get('[data-testid="knowledge-content"]').setValue('Unsaved guide')
-  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  vi.spyOn(dialogs, 'requestConfirmation').mockResolvedValue(true)
   server.site_knowledge = { enabled: true, content: 'Fresh guide' }
   await w.findAll('button').find(b => b.text().includes('重新加载本模块'))!.trigger('click'); await flushPromises()
   expect((w.get('[data-testid="autonomous-enabled"]').element as HTMLInputElement).checked).toBe(false)

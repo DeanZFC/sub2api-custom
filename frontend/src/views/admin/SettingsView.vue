@@ -1,6 +1,6 @@
 <template>
   <AppLayout>
-    <div class="mx-auto max-w-6xl space-y-6">
+    <div class="min-w-0 space-y-6">
       <!-- Loading State -->
       <div v-if="loading" class="flex items-center justify-center py-12">
         <div
@@ -6323,88 +6323,71 @@
             </div>
           </div>
 
-          <!-- Web Search Test Dialog -->
-          <div
-            v-if="wsTestDialogOpen"
-            class="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
-            @click.self="wsTestDialogOpen = false"
+          <BaseDialog
+            :show="wsTestDialogOpen" :title="t('admin.settings.webSearchEmulation.testResultTitle')"
+            close-on-click-outside @close="wsTestDialogOpen = false"
           >
+            <div class="flex items-center gap-2">
+              <input
+                v-model="wsTestQuery"
+                type="text"
+                class="input flex-1 text-sm"
+                :placeholder="
+                  t('admin.settings.webSearchEmulation.testDefaultQuery')
+                "
+                @keydown.enter.prevent="testWebSearchProvider()"
+              />
+              <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                :disabled="wsTestLoading"
+                @click="testWebSearchProvider()"
+              >
+                {{
+                  wsTestLoading
+                    ? t("admin.settings.webSearchEmulation.testing")
+                    : t("admin.settings.webSearchEmulation.test")
+                }}
+              </button>
+            </div>
+            <!-- Test results -->
             <div
-              class="mx-4 w-full max-w-lg rounded-xl bg-white p-6 shadow-xl dark:bg-dark-800"
+              v-if="wsTestResult"
+              class="mt-4 max-h-80 overflow-y-auto rounded-lg bg-gray-50 p-4 dark:bg-dark-700"
             >
-              <h3
-                class="mb-4 text-lg font-semibold text-gray-900 dark:text-white"
+              <p
+                class="mb-2 text-sm font-medium text-gray-700 dark:text-gray-300"
               >
-                {{ t("admin.settings.webSearchEmulation.testResultTitle") }}
-              </h3>
-              <div class="flex items-center gap-2">
-                <input
-                  v-model="wsTestQuery"
-                  type="text"
-                  class="input flex-1 text-sm"
-                  :placeholder="
-                    t('admin.settings.webSearchEmulation.testDefaultQuery')
-                  "
-                  @keyup.enter="testWebSearchProvider()"
-                />
-                <button
-                  type="button"
-                  class="btn btn-primary btn-sm"
-                  :disabled="wsTestLoading"
-                  @click="testWebSearchProvider()"
-                >
-                  {{
-                    wsTestLoading
-                      ? t("admin.settings.webSearchEmulation.testing")
-                      : t("admin.settings.webSearchEmulation.test")
-                  }}
-                </button>
-              </div>
-              <!-- Test results -->
+                {{
+                  t("admin.settings.webSearchEmulation.testResultProvider")
+                }}: {{ wsTestResult.provider }}
+              </p>
               <div
-                v-if="wsTestResult"
-                class="mt-4 max-h-80 overflow-y-auto rounded-lg bg-gray-50 p-4 dark:bg-dark-700"
+                v-if="wsTestResult.results.length === 0"
+                class="text-sm text-gray-400"
               >
-                <p
-                  class="mb-2 text-sm font-medium text-gray-700 dark:text-gray-300"
-                >
-                  {{
-                    t("admin.settings.webSearchEmulation.testResultProvider")
-                  }}: {{ wsTestResult.provider }}
-                </p>
-                <div
-                  v-if="wsTestResult.results.length === 0"
-                  class="text-sm text-gray-400"
-                >
-                  {{ t("admin.settings.webSearchEmulation.testNoResults") }}
-                </div>
-                <div
-                  v-for="(r, rIdx) in wsTestResult.results"
-                  :key="rIdx"
-                  class="mt-2 border-t border-gray-200 pt-2 first:mt-0 first:border-0 first:pt-0 dark:border-dark-600"
-                >
-                  <a
-                    :href="r.url"
-                    target="_blank"
-                    class="text-sm font-medium text-blue-600 hover:underline dark:text-blue-400"
-                    >{{ r.title }}</a
-                  >
-                  <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
-                    {{ r.snippet }}
-                  </p>
-                </div>
+                {{ t("admin.settings.webSearchEmulation.testNoResults") }}
               </div>
-              <div class="mt-4 flex justify-end">
-                <button
-                  type="button"
-                  class="btn btn-secondary btn-sm"
-                  @click="wsTestDialogOpen = false"
+              <div
+                v-for="(r, rIdx) in wsTestResult.results"
+                :key="rIdx"
+                class="mt-2 border-t border-gray-200 pt-2 first:mt-0 first:border-0 first:pt-0 dark:border-dark-600"
+              >
+                <a
+                  :href="r.url"
+                  target="_blank"
+                  class="text-sm font-medium text-blue-600 hover:underline dark:text-blue-400"
+                  >{{ r.title }}</a
                 >
-                  {{ t("common.close") }}
-                </button>
+                <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                  {{ r.snippet }}
+                </p>
               </div>
             </div>
-          </div>
+            <template #footer>
+              <button type="button" class="btn btn-secondary" @click="wsTestDialogOpen = false">{{ t('common.close') }}</button>
+            </template>
+          </BaseDialog>
 
         <!-- Usage Records Settings -->
         <div class="card">
@@ -7796,174 +7779,156 @@
           </div>
         </div>
 
-        <!-- Affiliate add/edit modal -->
-        <div
-          v-if="affiliateModal.open"
-          class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          @click.self="closeAffiliateModal"
+        <BaseDialog
+          :show="affiliateModal.open"
+          :title="affiliateModal.mode === 'add' ? t('admin.settings.features.affiliate.modal.addTitle') : t('admin.settings.features.affiliate.modal.editTitle')"
+          width="narrow" :close-on-click-outside="!affiliateModal.saving"
+          :close-on-escape="!affiliateModal.saving" :show-close-button="!affiliateModal.saving"
+          @close="closeAffiliateModal"
         >
-          <div class="w-full max-w-md rounded-lg bg-white p-6 shadow-xl dark:bg-dark-900">
-            <h3 class="mb-4 text-lg font-semibold">
-              {{ affiliateModal.mode === 'add' ? t('admin.settings.features.affiliate.modal.addTitle') : t('admin.settings.features.affiliate.modal.editTitle') }}
-            </h3>
-            <div class="space-y-4">
-              <div v-if="affiliateModal.mode === 'add'">
-                <label class="input-label">{{ t('admin.settings.features.affiliate.modal.userLabel') }}</label>
-                <!-- Chip showing the picked user; clicking it re-opens the search -->
-                <div
-                  v-if="affiliateModal.selectedUser"
-                  class="flex items-center justify-between rounded-md border border-primary-200 bg-primary-50 px-3 py-2 dark:border-primary-700/50 dark:bg-primary-900/20"
-                >
-                  <div class="text-sm">
-                    <span class="font-medium text-gray-900 dark:text-white">{{ affiliateModal.selectedUser.email }}</span>
-                    <span class="ml-1 text-xs text-gray-500">({{ affiliateModal.selectedUser.username }})</span>
-                  </div>
-                  <button
-                    type="button"
-                    class="text-lg leading-none text-gray-400 hover:text-red-600"
-                    :title="t('admin.settings.features.affiliate.modal.changeUser')"
-                    @click="clearSelectedAffiliateUser"
-                  >
-                    ×
-                  </button>
-                </div>
-                <!-- Search input + result dropdown — hidden once a selection is made -->
-                <template v-else>
-                  <input
-                    v-model="affiliateModal.userQuery"
-                    type="text"
-                    class="input"
-                    :placeholder="t('admin.settings.features.affiliate.modal.userPlaceholder')"
-                    @input="onAffiliateUserSearchInput"
-                  />
-                  <div
-                    v-if="affiliateModal.userResults.length > 0"
-                    class="mt-1 max-h-40 overflow-y-auto rounded border border-gray-200 dark:border-dark-700"
-                  >
-                    <button
-                      v-for="u in affiliateModal.userResults"
-                      :key="u.id"
-                      type="button"
-                      class="w-full px-3 py-1.5 text-left text-sm hover:bg-gray-100 dark:hover:bg-dark-800"
-                      @click="selectAffiliateUser(u)"
-                    >
-                      {{ u.email }} <span class="text-xs text-gray-500">({{ u.username }})</span>
-                    </button>
-                  </div>
-                </template>
-              </div>
-              <div v-else>
-                <label class="input-label">{{ t('admin.settings.features.affiliate.modal.userLabel') }}</label>
-                <input
-                  type="text"
-                  class="input"
-                  :value="affiliateModal.editingEntry ? affiliateModal.editingEntry.email : ''"
-                  disabled
-                />
-              </div>
-
-              <div>
-                <label class="input-label">{{ t('admin.settings.features.affiliate.modal.codeLabel') }}</label>
-                <input
-                  v-model="affiliateModal.code"
-                  type="text"
-                  class="input font-mono"
-                  :placeholder="t('admin.settings.features.affiliate.modal.codePlaceholder')"
-                  maxlength="32"
-                />
-                <p class="mt-1 text-xs text-gray-400">
-                  {{ t('admin.settings.features.affiliate.modal.codeHint') }}
-                </p>
-              </div>
-
-              <div>
-                <label class="input-label">{{ t('admin.settings.features.affiliate.modal.rateLabel') }}</label>
-                <div class="relative">
-                  <input
-                    v-model="affiliateModal.rate"
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    max="100"
-                    class="input pr-8"
-                    :placeholder="t('admin.settings.features.affiliate.modal.ratePlaceholder')"
-                  />
-                  <span class="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-gray-400">%</span>
-                </div>
-                <p class="mt-1 text-xs text-gray-400">
-                  {{ t('admin.settings.features.affiliate.modal.rateHint') }}
-                </p>
-              </div>
-            </div>
-
-            <div class="mt-6 flex items-center justify-between gap-3">
-              <p
-                v-if="!affiliateModalCanSubmit"
-                class="text-xs text-gray-500 dark:text-gray-400"
+          <div class="space-y-4">
+            <div v-if="affiliateModal.mode === 'add'">
+              <label class="input-label">{{ t('admin.settings.features.affiliate.modal.userLabel') }}</label>
+              <!-- Chip showing the picked user; clicking it re-opens the search -->
+              <div
+                v-if="affiliateModal.selectedUser"
+                class="flex items-center justify-between rounded-md border border-primary-200 bg-primary-50 px-3 py-2 dark:border-primary-700/50 dark:bg-primary-900/20"
               >
-                {{ t('admin.settings.features.affiliate.modal.errorEmpty') }}
-              </p>
-              <span v-else></span>
-              <div class="flex gap-2">
-                <button type="button" class="btn btn-secondary" @click="closeAffiliateModal">
-                  {{ t('common.cancel') }}
-                </button>
+                <div class="text-sm">
+                  <span class="font-medium text-gray-900 dark:text-white">{{ affiliateModal.selectedUser.email }}</span>
+                  <span class="ml-1 text-xs text-gray-500">({{ affiliateModal.selectedUser.username }})</span>
+                </div>
                 <button
                   type="button"
-                  class="btn btn-primary"
-                  :disabled="affiliateModal.saving || !affiliateModalCanSubmit"
-                  @click="submitAffiliateModal"
+                  class="text-lg leading-none text-gray-400 hover:text-red-600"
+                  :title="t('admin.settings.features.affiliate.modal.changeUser')"
+                  @click="clearSelectedAffiliateUser"
                 >
-                  {{ affiliateModal.saving ? t('common.saving') : t('common.save') }}
+                  ×
                 </button>
               </div>
+              <!-- Search input + result dropdown — hidden once a selection is made -->
+              <template v-else>
+                <input
+                  v-model="affiliateModal.userQuery"
+                  type="text"
+                  class="input"
+                  :placeholder="t('admin.settings.features.affiliate.modal.userPlaceholder')"
+                  @input="onAffiliateUserSearchInput"
+                />
+                <div
+                  v-if="affiliateModal.userResults.length > 0"
+                  class="mt-1 max-h-40 overflow-y-auto rounded border border-gray-200 dark:border-dark-700"
+                >
+                  <button
+                    v-for="u in affiliateModal.userResults"
+                    :key="u.id"
+                    type="button"
+                    class="w-full px-3 py-1.5 text-left text-sm hover:bg-gray-100 dark:hover:bg-dark-800"
+                    @click="selectAffiliateUser(u)"
+                  >
+                    {{ u.email }} <span class="text-xs text-gray-500">({{ u.username }})</span>
+                  </button>
+                </div>
+              </template>
             </div>
-          </div>
-        </div>
-
-        <!-- Affiliate batch rate modal -->
-        <div
-          v-if="affiliateBatchModal.open"
-          class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          @click.self="affiliateBatchModal.open = false"
-        >
-          <div class="w-full max-w-md rounded-lg bg-white p-6 shadow-xl dark:bg-dark-900">
-            <h3 class="mb-4 text-lg font-semibold">
-              {{ t('admin.settings.features.affiliate.batchModal.title', { count: affiliateState.selected.length }) }}
-            </h3>
-            <p class="mb-4 text-sm text-gray-500">
-              {{ t('admin.settings.features.affiliate.batchModal.hint') }}
-            </p>
-            <div class="relative">
+            <div v-else>
+              <label class="input-label">{{ t('admin.settings.features.affiliate.modal.userLabel') }}</label>
               <input
-                v-model="affiliateBatchModal.rate"
-                type="number"
-                step="0.01"
-                min="0"
-                max="100"
-                class="input pr-8"
-                :placeholder="t('admin.settings.features.affiliate.batchModal.placeholder')"
+                type="text"
+                class="input"
+                :value="affiliateModal.editingEntry ? affiliateModal.editingEntry.email : ''"
+                disabled
               />
-              <span class="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-gray-400">%</span>
             </div>
-            <p class="mt-2 text-xs text-gray-400">
-              {{ t('admin.settings.features.affiliate.batchModal.clearHint') }}
-            </p>
-            <div class="mt-6 flex justify-end gap-2">
-              <button type="button" class="btn btn-secondary" @click="affiliateBatchModal.open = false">
-                {{ t('common.cancel') }}
-              </button>
-              <button
-                type="button"
-                class="btn btn-primary"
-                :disabled="affiliateBatchModal.saving"
-                @click="submitAffiliateBatchModal"
-              >
-                {{ affiliateBatchModal.saving ? t('common.saving') : t('common.save') }}
-              </button>
+
+            <div>
+              <label class="input-label">{{ t('admin.settings.features.affiliate.modal.codeLabel') }}</label>
+              <input
+                v-model="affiliateModal.code"
+                type="text"
+                class="input font-mono"
+                :placeholder="t('admin.settings.features.affiliate.modal.codePlaceholder')"
+                maxlength="32"
+              />
+              <p class="mt-1 text-xs text-gray-400">
+                {{ t('admin.settings.features.affiliate.modal.codeHint') }}
+              </p>
+            </div>
+
+            <div>
+              <label class="input-label">{{ t('admin.settings.features.affiliate.modal.rateLabel') }}</label>
+              <div class="relative">
+                <input
+                  v-model="affiliateModal.rate"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max="100"
+                  class="input pr-8"
+                  :placeholder="t('admin.settings.features.affiliate.modal.ratePlaceholder')"
+                />
+                <span class="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-gray-400">%</span>
+              </div>
+              <p class="mt-1 text-xs text-gray-400">
+                {{ t('admin.settings.features.affiliate.modal.rateHint') }}
+              </p>
             </div>
           </div>
-        </div>
+          <p v-if="!affiliateModalCanSubmit" class="input-hint mt-3">{{ t('admin.settings.features.affiliate.modal.errorEmpty') }}</p>
+          <template #footer>
+            <button type="button" class="btn btn-secondary" :disabled="affiliateModal.saving" @click="closeAffiliateModal">
+              {{ t('common.cancel') }}
+            </button>
+            <button
+              type="button"
+              class="btn btn-primary"
+              :disabled="affiliateModal.saving || !affiliateModalCanSubmit"
+              @click="submitAffiliateModal"
+            >
+              {{ affiliateModal.saving ? t('common.saving') : t('common.save') }}
+            </button>
+          </template>
+        </BaseDialog>
+
+        <BaseDialog
+          :show="affiliateBatchModal.open" :title="t('admin.settings.features.affiliate.batchModal.title', { count: affiliateState.selected.length })"
+          width="narrow" :close-on-click-outside="!affiliateBatchModal.saving"
+          :close-on-escape="!affiliateBatchModal.saving" :show-close-button="!affiliateBatchModal.saving"
+          @close="affiliateBatchModal.open = false"
+        >
+          <p class="mb-4 text-sm text-gray-500">
+            {{ t('admin.settings.features.affiliate.batchModal.hint') }}
+          </p>
+          <div class="relative">
+            <input
+              v-model="affiliateBatchModal.rate"
+              type="number"
+              step="0.01"
+              min="0"
+              max="100"
+              class="input pr-8"
+              :placeholder="t('admin.settings.features.affiliate.batchModal.placeholder')"
+            />
+            <span class="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-gray-400">%</span>
+          </div>
+          <p class="mt-2 text-xs text-gray-400">
+            {{ t('admin.settings.features.affiliate.batchModal.clearHint') }}
+          </p>
+          <template #footer>
+            <button type="button" class="btn btn-secondary" :disabled="affiliateBatchModal.saving" @click="affiliateBatchModal.open = false">
+              {{ t('common.cancel') }}
+            </button>
+            <button
+              type="button"
+              class="btn btn-primary"
+              :disabled="affiliateBatchModal.saving"
+              @click="submitAffiliateBatchModal"
+            >
+              {{ affiliateBatchModal.saving ? t('common.saving') : t('common.save') }}
+            </button>
+          </template>
+        </BaseDialog>
 
         </div><!-- /Tab: Features -->
 
@@ -9030,6 +8995,8 @@
 </template>
 
 <script setup lang="ts">
+import { requestConfirmation } from "@/composables/useDialogRequest";
+import BaseDialog from '@/components/common/BaseDialog.vue'
 import CodexTicketFeatureSettings from '@/components/admin/settings/CodexTicketFeatureSettings.vue'
 import { FeatureFlags, resolveFeatureFlag } from '@/utils/featureFlags'
 import { ref, reactive, computed, onMounted, watch } from "vue";
@@ -10451,7 +10418,7 @@ function quotaPercentage(provider: WebSearchProviderConfig): number {
 async function resetWebSearchUsage(idx: number) {
   const provider = webSearchConfig.providers[idx];
   if (!provider) return;
-  if (!confirm(t("admin.settings.webSearchEmulation.resetUsageConfirm")))
+  if (!(await requestConfirmation(t("admin.settings.webSearchEmulation.resetUsageConfirm"), { danger: true })))
     return;
   try {
     await adminAPI.settings.resetWebSearchUsage({
@@ -10955,7 +10922,7 @@ function addEndpoint() {
   form.custom_endpoints.push({ name: "", endpoint: "", description: "" });
 }
 
-function removeEndpoint(index: number) {
+async function removeEndpoint(index: number) {
   form.custom_endpoints.splice(index, 1);
 }
 
@@ -12144,12 +12111,12 @@ async function createAdminApiKey() {
 }
 
 async function regenerateAdminApiKey() {
-  if (!confirm(t("admin.settings.adminApiKey.regenerateConfirm"))) return;
+  if (!(await requestConfirmation(t("admin.settings.adminApiKey.regenerateConfirm"), { danger: true }))) return;
   await createAdminApiKey();
 }
 
 async function deleteAdminApiKey() {
-  if (!confirm(t("admin.settings.adminApiKey.deleteConfirm"))) return;
+  if (!(await requestConfirmation(t("admin.settings.adminApiKey.deleteConfirm"), { danger: true }))) return;
   adminApiKeyOperating.value = true;
   try {
     await settingsStepUp.run(() => adminAPI.settings.deleteAdminApiKey());
@@ -13417,8 +13384,8 @@ watch(
 
 /* ============ 系统设置 Tab 导航 ============ */
 .settings-tabs-shell {
-  @apply sticky z-20 -mx-1 rounded-2xl border border-white/80 bg-white/90 p-1.5 backdrop-blur-xl;
-  top: 4.75rem;
+  @apply sticky z-20 rounded-2xl border border-white/80 bg-white/90 p-1.5 backdrop-blur-xl;
+  top: var(--console-bar-height);
   box-shadow:
     0 12px 28px rgb(15 23 42 / 0.07),
     0 1px 0 rgb(255 255 255 / 0.9) inset;
@@ -13512,7 +13479,8 @@ watch(
 
 /* ============ 系统设置 保存浮标 ============ */
 .settings-save-dock {
-  @apply sticky bottom-3 z-20 ml-auto flex w-fit items-center rounded-full border border-white/80 bg-white/90 p-1.5 backdrop-blur-xl;
+  bottom: calc(var(--console-bottom-offset, 0px) + 0.75rem);
+  @apply sticky z-20 ml-auto flex w-fit items-center rounded-full border border-white/80 bg-white/90 p-1.5 backdrop-blur-xl;
   box-shadow:
     0 10px 26px rgb(15 23 42 / 0.12),
     0 1px 0 rgb(255 255 255 / 0.9) inset;

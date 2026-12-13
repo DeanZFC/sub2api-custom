@@ -127,6 +127,7 @@
 </template>
 
 <script setup lang="ts">
+import { requestConfirmation } from '@/composables/useDialogRequest'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
@@ -361,7 +362,7 @@ const updateTypeOrder = async (type: TestType) => {
     saving.value = false
   }
 }
-const removeType = async (type: TestType) => { if (!window.confirm(`${t('common.delete')} ${type.name}?`)) return; try { await adminAPI.tests.deleteType(type.id); await load() } catch (error) { reportError(error) } }
+const removeType = async (type: TestType) => { if (!(await requestConfirmation(`${t('common.delete')} ${type.name}?`, { danger: true }))) return; try { await adminAPI.tests.deleteType(type.id); await load() } catch (error) { reportError(error) } }
 
 const planPayload = (plan: TestPlan): CreateTestPlanRequest & { model_ids: string[] } => ({
   name: plan.name || '', sort_order: plan.sort_order ?? 0,
@@ -409,7 +410,7 @@ const copyPlan = async (plan: TestPlan) => {
     await load()
   } catch (error) { reportError(error) } finally { saving.value = false }
 }
-const removePlan = async (plan: TestPlan) => { if (!window.confirm(`${t('common.delete')} ${plan.name || `#${plan.id}`}?`)) return; try { await adminAPI.tests.deletePlan(plan.id); await load() } catch (error) { reportError(error) } }
+const removePlan = async (plan: TestPlan) => { if (!(await requestConfirmation(`${t('common.delete')} ${plan.name || `#${plan.id}`}?`, { danger: true }))) return; try { await adminAPI.tests.deletePlan(plan.id); await load() } catch (error) { reportError(error) } }
 const togglePlanStatus = async (plan: TestPlan) => {
   if (plan.migration_note) {
     openPlan(plan)
@@ -506,7 +507,7 @@ const refreshResults = async () => {
   finally { if (request === resultsRequest) resultsLoading.value = false }
 }
 const removeResult = async (result: TestResult) => {
-  if (!window.confirm(`${t('common.delete')} #${result.id}?`)) return
+  if (!(await requestConfirmation(`${t('common.delete')} #${result.id}?`, { danger: true }))) return
   if (deletingResultId.value !== null) return
   const planID = resultPlan.value?.id
   deletingResultId.value = result.id

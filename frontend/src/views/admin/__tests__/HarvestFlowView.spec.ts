@@ -185,7 +185,8 @@ describe('HarvestFlowView nullable API lists', () => {
     try {
       await flushPromises()
       expect(errors).toEqual([])
-      expect(wrapper.text()).toContain('admin.harvestFlow.title')
+      expect(wrapper.find('h1').exists()).toBe(false)
+      expect(wrapper.text()).toContain('admin.harvestFlow.description')
       expect(wrapper.text()).toContain(text)
     } finally {
       wrapper.unmount()
@@ -485,7 +486,7 @@ describe('HarvestFlowView master switch', () => {
       await vi.advanceTimersByTimeAsync(10000)
       expect(wrapper.find('[data-testid="codex-ticket-disabled"]').exists()).toBe(true)
       expect(getFlow).not.toHaveBeenCalled()
-      expect(wrapper.text()).not.toContain('admin.harvestFlow.title')
+      expect(wrapper.text()).not.toContain('admin.harvestFlow.description')
     } finally { wrapper.unmount() }
   })
 

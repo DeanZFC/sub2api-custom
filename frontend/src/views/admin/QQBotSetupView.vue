@@ -1,7 +1,10 @@
 <template>
   <AppLayout>
-    <div class="mx-auto max-w-4xl space-y-6">
-      <header class="flex flex-wrap items-start justify-between gap-3"><div><h1 class="text-2xl font-semibold">{{ t('qqbot.simple.setup') }}</h1><p class="mt-2 text-sm text-gray-500">{{ t('qqbot.simple.setupHelp') }}</p></div><RouterLink to="/admin/qqbot/config" class="btn btn-secondary">{{ t('qqbot.simple.advanced') }}</RouterLink></header>
+    <div class="min-w-0 space-y-6">
+      <header class="flex flex-wrap items-center justify-between gap-3">
+        <p class="text-sm text-gray-500 dark:text-gray-400">{{ t('qqbot.simple.setupHelp') }}</p>
+        <RouterLink to="/admin/qqbot/config" class="btn btn-secondary">{{ t('qqbot.simple.advanced') }}</RouterLink>
+      </header>
       <ol class="grid grid-cols-2 gap-3 sm:grid-cols-4"><li v-for="(label, index) in steps" :key="label" class="rounded-xl border p-3 text-sm" :class="step === index ? 'border-primary-500 bg-primary-50 text-primary-800 dark:bg-primary-900/20 dark:text-primary-200' : 'dark:border-dark-700'"><span class="font-semibold">{{ index + 1 }}.</span> {{ t('qqbot.simple.' + label) }}</li></ol>
       <p v-if="error" role="alert" class="rounded-lg bg-red-50 p-4 text-red-700">{{ error }} <button type="button" :disabled="busy" class="underline" @click="reload">{{ t('qqbot.simple.reload') }}</button></p>
       <p v-if="notice" role="status" class="rounded-lg bg-green-50 p-4 text-green-800">{{ notice }}</p>
@@ -64,6 +67,7 @@
 import { useQQIdentityLabels } from '@/composables/useQQIdentityLabels'
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { requestConfirmation } from '@/composables/useDialogRequest'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import QQGroupPicker from '@/components/admin/qqbot/QQGroupPicker.vue'
 import QQBotSiteAISettings from '@/components/admin/qqbot/QQBotSiteAISettings.vue'
@@ -111,7 +115,7 @@ const manualGroups = computed({ get: () => form.value?.allowed_groups.join('\n')
 const webhookURL = computed(() => window.location.origin + '/api/v1/qqbot/webhook')
 let alive = true, request = 0
 function normalize(c: QQBotConfig): QQBotConfig { return { ...c, autonomous: { ...defaultAutonomousConfig(), ...c.autonomous }, moderation: { ...defaultModerationConfig(), ...c.moderation } } }
-async function reload() { if (dirty.value && !window.confirm(t('qqbot.workspace.leaveConfirm'))) return; busy.value = true; error.value = ''; const seq = ++request; try { const c = normalize(await qqbotAPI.config()); if (!alive || seq !== request) return; saved.value = cloneConfig(c); form.value = cloneConfig(c); markSaved(); if (!c.app_id) { form.value.ai_connection = 'site'; form.value.autonomous!.inherit_groups = true; form.value.moderation!.inherit_groups = true } ready.value = false; reviewed.value = false; step.value = 0; await refreshGroups() } catch (e) { if (alive) error.value = (e as Error).message } finally { if (alive) busy.value = false } }
+async function reload() { if (dirty.value && !await requestConfirmation(t('qqbot.workspace.leaveConfirm'), { danger: true })) return; if (!alive) return; busy.value = true; error.value = ''; const seq = ++request; try { const c = normalize(await qqbotAPI.config()); if (!alive || seq !== request) return; saved.value = cloneConfig(c); form.value = cloneConfig(c); markSaved(); if (!c.app_id) { form.value.ai_connection = 'site'; form.value.autonomous!.inherit_groups = true; form.value.moderation!.inherit_groups = true } ready.value = false; reviewed.value = false; step.value = 0; await refreshGroups() } catch (e) { if (alive) error.value = (e as Error).message } finally { if (alive) busy.value = false } }
 async function refreshGroups() { const identity = saved.value; try { const r = await qqbotAPI.runtime(); if (alive && identity === saved.value) discovered.value = r.groups.map(g => g.id) } catch (e) { if (alive) error.value = (e as Error).message } }
 async function saveSections(sections: ConfigSection[]) {
   const pending = cloneConfig(form.value!)

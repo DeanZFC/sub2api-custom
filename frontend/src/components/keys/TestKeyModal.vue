@@ -108,28 +108,17 @@
       <p v-if="result" class="text-xs text-gray-500 dark:text-gray-400">{{ t('keys.test.usageHint') }}</p>
     </form>
     <template #footer>
-      <div class="flex justify-end gap-3">
-        <button type="button" class="rounded-lg bg-gray-100 px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-dark-600 dark:text-gray-300 dark:hover:bg-dark-500" :disabled="running" @click="close">{{ t('common.close') }}</button>
-        <button
-          :class="[
-            'flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium text-white transition-all',
-            !canStartTest
-              ? 'cursor-not-allowed bg-primary-400'
-              : result
-                ? 'bg-green-500 hover:bg-green-600'
-                : error
-                  ? 'bg-orange-500 hover:bg-orange-600'
-                  : 'bg-primary-500 hover:bg-primary-600'
-          ]"
-          type="submit"
-          form="test-key-form"
-          :disabled="!canStartTest"
-          data-test="run-key-test"
-        >
-          <Icon :name="running || result || error ? 'refresh' : 'play'" size="sm" :class="running && 'animate-spin'" :stroke-width="2" />
-          {{ running ? t('keys.test.running') : result || error ? t('keys.test.retry') : t('keys.test.start') }}
-        </button>
-      </div>
+      <button type="button" class="btn btn-secondary" :disabled="running" @click="close">{{ t('common.close') }}</button>
+      <button
+        class="btn btn-primary"
+        type="submit"
+        form="test-key-form"
+        :disabled="!canStartTest"
+        data-test="run-key-test"
+      >
+        <Icon :name="running || result || error ? 'refresh' : 'play'" size="sm" :class="running && 'animate-spin'" :stroke-width="2" />
+        {{ running ? t('keys.test.running') : result || error ? t('keys.test.retry') : t('keys.test.start') }}
+      </button>
     </template>
   </BaseDialog>
 </template>

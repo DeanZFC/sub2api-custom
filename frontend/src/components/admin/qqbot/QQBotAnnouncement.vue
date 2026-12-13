@@ -22,6 +22,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { requestConfirmation } from '@/composables/useDialogRequest'
 import { qqbotAPI, type QQAnnouncementRequest, type QQBotConfig } from '@/api/qqbot'
 import QQGroupPicker from './QQGroupPicker.vue'
 
@@ -57,8 +58,9 @@ function newRequestID() {
 async function send() {
   if (!canSend.value) return
   const mention = t(mentionAll.value ? 'qqbot.announcement.withMention' : 'qqbot.announcement.withoutMention')
-  if (!window.confirm(t('qqbot.announcement.confirm', { count: groups.value.length, mention }))) return
   const sentFingerprint = fingerprint.value, sentRevision = revision
+  if (!await requestConfirmation(t('qqbot.announcement.confirm', { count: groups.value.length, mention }))) return
+  if (!canSend.value || sentRevision !== revision || sentFingerprint !== fingerprint.value) return
   if (requestFingerprint !== sentFingerprint) { requestID = newRequestID(); requestFingerprint = sentFingerprint }
   const request: QQAnnouncementRequest = { ...payload.value, groups: [...payload.value.groups], request_id: requestID }
   busy.value = true; error.value = ''; notice.value = ''

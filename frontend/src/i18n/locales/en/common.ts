@@ -1,5 +1,6 @@
 export default {
   common: {
+    imagePreview: 'Image preview',
     newFeature: 'New',
     dismissNewFeature: 'Dismiss new feature notice',
     loading: 'Loading...',

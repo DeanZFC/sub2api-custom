@@ -1,3 +1,4 @@
+import * as dialogs from '@/composables/useDialogRequest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createI18n } from 'vue-i18n'
@@ -24,7 +25,7 @@ async function ready(wrapper: VueWrapper) {
 describe('QQ manual announcements', () => {
   beforeEach(() => {
     vi.resetAllMocks()
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.spyOn(dialogs, 'requestConfirmation').mockResolvedValue(true)
     api.sendAnnouncement.mockResolvedValue(result)
   })
   afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()); vi.restoreAllMocks() })
@@ -42,12 +43,23 @@ describe('QQ manual announcements', () => {
     wrapper.getComponent(QQGroupPicker).vm.$emit('update:modelValue', ['first'])
     await wrapper.get('[data-testid="qq-announcement-mention-all"]').setValue(true)
     await wrapper.get('[data-testid="qq-announcement-send"]').trigger('click'); await flushPromises()
-    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('1'))
-    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining(locale === 'zh' ? '@所有人' : 'mention everyone'))
+    expect(dialogs.requestConfirmation).toHaveBeenCalledWith(expect.stringContaining('1'))
+    expect(dialogs.requestConfirmation).toHaveBeenCalledWith(expect.stringContaining(locale === 'zh' ? '@所有人' : 'mention everyone'))
     expect(api.sendAnnouncement).toHaveBeenCalledWith({ app_id: 'saved-app', sandbox: false, groups: ['first'], text: '公告内容 🌟', mention_all: true, request_id: expect.stringMatching(/^[a-f0-9-]{36}$/) })
     expect(wrapper.emitted('queued')).toHaveLength(1)
     expect(wrapper.get('[role="status"]').text()).toContain(locale === 'zh' ? '加入公告发送队列' : 'queued')
     expect(wrapper.get('[data-testid="qq-announcement-send"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('does not send a changed announcement under an earlier confirmation', async () => {
+    let answer!: (value: boolean) => void
+    vi.mocked(dialogs.requestConfirmation).mockReturnValueOnce(new Promise<boolean>(resolve => { answer = resolve }))
+    const wrapper = mountAnnouncement(); await ready(wrapper)
+    await wrapper.get('[data-testid="qq-announcement-send"]').trigger('click')
+    await wrapper.get('[data-testid="qq-announcement-mention-all"]').setValue(true)
+    answer(true)
+    await flushPromises()
+    expect(api.sendAnnouncement).not.toHaveBeenCalled()
   })
 
   it('retains the draft and reuses the same request after an ambiguous failure', async () => {
@@ -86,7 +98,7 @@ describe('QQ manual announcements', () => {
     await wrapper.get('[data-testid="qq-announcement-text"]').setValue('🌟'.repeat(1601))
     expect(wrapper.get('[data-testid="qq-announcement-send"]').attributes('disabled')).toBeDefined()
     await wrapper.get('[data-testid="qq-announcement-text"]').setValue('公告')
-    vi.mocked(window.confirm).mockReturnValue(false)
+    vi.mocked(dialogs.requestConfirmation).mockResolvedValue(false)
     await wrapper.get('[data-testid="qq-announcement-send"]').trigger('click')
     expect(api.sendAnnouncement).not.toHaveBeenCalled()
     await wrapper.setProps({ config: { ...config, enabled: false } })

@@ -16,7 +16,7 @@
     </nav>
     <template v-if="quality">
       <header class="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h1 class="page-title">{{ tr(directory.roundsVisible ? 'monitor' : 'legacy') }}</h1>
+        <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{ tr(directory.roundsVisible ? 'monitor' : 'legacy') }}</h2>
         <button type="button" class="btn btn-secondary btn-sm" :disabled="directory.loading" @click="directory.load(true)">
           {{ t('common.refresh') }}
         </button>

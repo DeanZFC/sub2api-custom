@@ -1,3 +1,4 @@
+import * as dialogs from '@/composables/useDialogRequest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { createI18n } from 'vue-i18n'
@@ -452,7 +453,7 @@ describe('configurable test management', () => {
     let resolveOld!: (rows: typeof failed[]) => void
     api.listResults.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve }))
     await wrapper.get('[data-dialog]').findAll('button').find(button => button.text() === 'common.refresh')!.trigger('click')
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const confirm = vi.spyOn(dialogs, 'requestConfirmation').mockResolvedValue(true)
     if (action === 'retry') {
       api.retryResult.mockResolvedValue({ ...failed, account_name: undefined, status: 'running', error_message: '' })
       pane.vm.$emit('retry', failed)

@@ -6,6 +6,8 @@ import NavigationProgress from '@/components/common/NavigationProgress.vue'
 import AdminComplianceDialog from '@/components/admin/AdminComplianceDialog.vue'
 import { resolveRouteDocumentTitle } from '@/router/title'
 import AnnouncementPopup from '@/components/common/AnnouncementPopup.vue'
+import { answerDialog } from '@/composables/useDialogRequest'
+import DialogRequestHost from '@/components/common/DialogRequestHost.vue'
 import { useAppStore, useAuthStore, useSubscriptionStore, useAnnouncementStore, useAdminComplianceStore, useAdminSettingsStore } from '@/stores'
 import { getSetupStatus } from '@/api/setup'
 import { updateFavicon } from '@/utils/branding'
@@ -30,6 +32,9 @@ function updateDocumentTitle() {
     billingMode: resolveSiteBillingMode(appStore.cachedPublicSettings),
   })
 }
+
+// A prompt must not act on a page that has already been left.
+watch(() => route.fullPath, () => answerDialog(null), { flush: 'sync' })
 
 // Watch for site settings changes and update favicon/title
 watch(
@@ -167,4 +172,5 @@ onMounted(async () => {
   <Toast />
   <AnnouncementPopup />
   <AdminComplianceDialog />
+  <DialogRequestHost />
 </template>

@@ -11,7 +11,7 @@
         @click.self="handleClose"
       >
         <!-- Modal panel -->
-        <div ref="dialogRef" :class="['modal-content', widthClasses]" @click.stop>
+        <div ref="dialogRef" :class="['modal-content modal-surface', widthClasses]" tabindex="-1" @click.stop>
           <!-- Header -->
           <div class="modal-header">
             <h3 :id="dialogId" class="modal-title">
@@ -20,10 +20,11 @@
             <button
               v-if="showCloseButton"
               @click="emit('close')"
-              class="-mr-2 rounded-xl p-2 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/30 focus-visible:ring-offset-2 dark:text-dark-500 dark:hover:bg-dark-700 dark:hover:text-dark-300 dark:focus-visible:ring-offset-dark-900"
+              type="button"
+              class="modal-close"
               aria-label="Close modal"
             >
-              <Icon name="x" size="md" />
+              <Icon name="x" size="sm" />
             </button>
           </div>
 
@@ -44,7 +45,20 @@
 
 <script lang="ts">
 let dialogIdCounter = 0
-const openDialogs = new Set<string>()
+const openDialogs = new Map<string, number>()
+
+// Higher overlays take priority. For equal z-index, the last dialog opened wins.
+function topDialog() {
+  let top: string | undefined
+  let highest = -Infinity
+  for (const [id, zIndex] of openDialogs) {
+    if (zIndex >= highest) {
+      highest = zIndex
+      top = id
+    }
+  }
+  return top
+}
 </script>
 
 <script setup lang="ts">
@@ -111,15 +125,24 @@ const handleClose = () => {
 }
 
 const handleEscape = (event: KeyboardEvent) => {
-  if (props.show && props.closeOnEscape && event.key === 'Escape' && [...openDialogs].pop() === dialogId) {
+  if (!event.defaultPrevented && props.show && props.closeOnEscape && event.key === 'Escape' && topDialog() === dialogId) {
     emit('close')
   }
 }
 
 const updateScrollLock = (isOpen: boolean) => {
-  if (isOpen) openDialogs.add(dialogId)
-  else openDialogs.delete(dialogId)
+  if (isOpen) openDialogs.set(dialogId, props.zIndex)
+  else if (!openDialogs.delete(dialogId)) return
   document.body.classList.toggle('modal-open', openDialogs.size > 0)
+}
+
+function releaseDialog() {
+  const wasTop = topDialog() === dialogId
+  updateScrollLock(false)
+  if (wasTop && previousActiveElement?.isConnected) {
+    previousActiveElement.focus({ preventScroll: true })
+  }
+  previousActiveElement = null
 }
 
 // Prevent body scroll when modal is open and manage focus
@@ -137,19 +160,16 @@ watch(
       if (modalBodyRef.value) {
         modalBodyRef.value.scrollTop = 0
       }
-      if (dialogRef.value) {
-        const firstFocusable = dialogRef.value.querySelector<HTMLElement>(
-          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-        )
-        firstFocusable?.focus()
+      if (dialogRef.value && topDialog() === dialogId && !dialogRef.value.contains(document.activeElement)) {
+        const focusTarget = dialogRef.value.querySelector<HTMLElement>('[autofocus]:not(:disabled)')
+          ?? dialogRef.value.querySelector<HTMLElement>(
+            'button:not(:disabled), [href], input:not(:disabled, [type="hidden"], [tabindex="-1"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+          )
+          ?? dialogRef.value
+        focusTarget.focus({ preventScroll: true })
       }
     } else {
-      updateScrollLock(false)
-      // 恢复之前的焦点
-      if (previousActiveElement && typeof previousActiveElement.focus === 'function') {
-        previousActiveElement.focus()
-      }
-      previousActiveElement = null
+      releaseDialog()
     }
   },
   { immediate: true }
@@ -161,7 +181,6 @@ onMounted(() => {
 
 onUnmounted(() => {
   document.removeEventListener('keydown', handleEscape)
-  // 确保组件卸载时移除滚动锁定
-  updateScrollLock(false)
+  releaseDialog()
 })
 </script>

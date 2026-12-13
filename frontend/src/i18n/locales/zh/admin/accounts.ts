@@ -745,6 +745,8 @@ export default {
         clear: '清除选择',
         edit: '批量编辑账号',
         delete: '批量删除',
+        confirmResetStatus: '确认重置选中的 {count} 个账号的状态吗？',
+        confirmRefreshToken: '确认刷新选中的 {count} 个账号的令牌吗？',
         confirmDelete: '确认删除选中的 {count} 个账号吗？此操作不可恢复。',
         deleteSuccess: '已成功删除 {count} 个账号',
         enableScheduling: '批量启用调度',

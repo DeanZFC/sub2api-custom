@@ -110,6 +110,24 @@ describe('Console navigation', () => {
     expect(links()).not.toContain('/profile')
   })
 
+  it('highlights only one destination while More opens, closes and navigates', async () => {
+    const { nav, more, router } = await mountSidebar('/dashboard')
+    const selected = () => nav.findAll('.console-link.selected').map(item => item.text())
+    expect(selected()).toEqual(['nav.dashboard'])
+    await more().trigger('click')
+    expect(selected()).toEqual(['common.more'])
+    await more().trigger('click')
+    expect(selected()).toEqual(['nav.dashboard'])
+    await more().trigger('click')
+    await nav.get('a[href="/profile"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/profile')
+    expect(selected()).toEqual(['common.more'])
+    await nav.get('a[href="/keys"]').trigger('click')
+    await flushPromises()
+    expect(selected()).toEqual([nav.get('a[href="/keys"]').text()])
+  })
+
   it('dismisses More with Escape or an outside click and returns keyboard focus to the button', async () => {
     const { nav, more } = await mountSidebar('/dashboard')
     await more().trigger('click')

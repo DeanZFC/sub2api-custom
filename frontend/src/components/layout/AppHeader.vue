@@ -1,5 +1,6 @@
 <template>
-  <header class="sticky top-0 z-40 shrink-0 bg-white/95 shadow-[0_1px_0_rgba(0,0,0,0.06)] backdrop-blur-xl dark:bg-dark-900/95">
+  <!-- A backdrop filter here would anchor the fixed mobile navigation to the header. -->
+  <header class="sticky top-0 z-40 shrink-0 bg-white shadow-[0_1px_0_rgba(0,0,0,0.06)] dark:bg-dark-900 lg:bg-white/95 lg:backdrop-blur-xl dark:lg:bg-dark-900/95">
     <AppSidebar>
       <router-link
         v-if="authStore.isAdmin"
@@ -172,12 +173,12 @@
     </AppSidebar>
   </header>
 
-  <div class="console-heading">
-    <div class="min-w-0">
+  <div class="console-frame console-heading">
+    <div class="min-w-0 self-start">
       <h1 class="truncate text-xl font-semibold tracking-tight text-gray-900 dark:text-white sm:text-2xl lg:text-[28px]" :title="pageTitle">
         {{ pageTitle }}
       </h1>
-      <p v-if="pageDescription" class="mt-1 truncate text-xs text-gray-500 dark:text-dark-400 sm:text-sm" :title="pageDescription">
+      <p v-if="pageDescription" class="mt-1 break-words text-xs text-gray-500 dark:text-dark-400 sm:text-sm">
         {{ pageDescription }}
       </p>
     </div>
@@ -416,9 +417,9 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .console-heading {
-  @apply mx-auto flex w-full shrink-0 items-center justify-between gap-2 px-4 md:px-6 lg:px-8;
-  height: var(--console-heading-height);
-  max-width: var(--console-width);
+  /* Keep the title on the same baseline with a missing or wrapping description. */
+  @apply flex shrink-0 items-center justify-between gap-2 py-4 sm:py-3 md:py-5 lg:py-6;
+  min-height: var(--console-heading-height);
 }
 .theme-button,
 .console-bell :deep(button) {

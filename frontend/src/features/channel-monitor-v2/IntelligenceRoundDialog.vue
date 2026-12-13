@@ -1,15 +1,17 @@
 <template>
   <dialog
     ref="dialog"
-    class="m-auto h-[90dvh] max-h-[95dvh] w-[min(90rem,96vw)] max-w-none overflow-hidden rounded-2xl border border-gray-200 bg-white p-0 text-gray-800 shadow-2xl backdrop:bg-black/40 dark:border-dark-700 dark:bg-dark-800 dark:text-white"
+    class="modal-surface m-auto h-[90dvh] w-[calc(100%-1.5rem)] max-w-7xl overflow-hidden p-0 text-gray-800 shadow-2xl dark:text-white sm:w-[calc(100%-3rem)]"
     :aria-label="title"
     @close="emit('close')"
     @click="onBackdrop"
   >
     <div class="flex h-full min-h-0 flex-col">
-      <header class="flex shrink-0 items-center justify-between gap-3 border-b border-gray-200 px-4 py-4 dark:border-dark-700 sm:px-6">
-        <h3 class="text-lg font-semibold">{{ title }}</h3>
-        <button type="button" class="btn btn-secondary btn-sm" autofocus @click="dialog?.close()">{{ t('common.close') }}</button>
+      <header class="modal-header">
+        <h3 class="modal-title">{{ title }}</h3>
+        <button type="button" class="modal-close" :aria-label="t('common.close')" autofocus @click="dialog?.close()">
+          <Icon name="x" size="sm" />
+        </button>
       </header>
       <nav v-if="types.length" role="tablist" :aria-label="t('channelMonitorV2.intelligence.monitoringType')"
         class="flex shrink-0 gap-1 overflow-x-auto border-b border-gray-200 px-4 dark:border-dark-700 sm:px-6" @keydown="onTabKey">
@@ -18,7 +20,7 @@
           :tabindex="type.key === activeType ? 0 : -1"
           class="shrink-0 border-b-2 px-3 py-2 text-sm font-medium focus-visible:outline-offset-[-3px]"
           :class="type.key === activeType
-            ? 'border-emerald-600 text-emerald-700 dark:border-emerald-400 dark:text-emerald-300'
+            ? 'border-primary-500 text-primary-600 dark:border-primary-400 dark:text-primary-300'
             : 'border-transparent text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-100'"
           @click="chosenType = type.key">
           {{ type.name || (type.key === 'pelican' ? t('channelMonitorV2.tests.pelican') : t('channelMonitorV2.intelligence.checks.' + type.key)) }}
@@ -45,6 +47,7 @@
 import { computed, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { IntelligenceGroup, IntelligenceRound } from '@/api/intelligence'
+import Icon from '@/components/icons/Icon.vue'
 import IntelligenceRoundRow from './IntelligenceRoundRow.vue'
 
 const props = defineProps<{

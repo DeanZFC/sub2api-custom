@@ -3,15 +3,6 @@
     <div class="min-w-0 space-y-6">
       <header class="card p-4 sm:p-6">
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <h1 class="page-title flex items-center gap-2">
-            <Icon name="beaker" size="md" class="text-primary-600 dark:text-primary-400" />
-            {{ t('admin.tests.title') }}
-          </h1>
-          <button type="button" class="btn btn-secondary" :disabled="loading" @click="refresh">
-            <Icon name="refresh" size="sm" :class="{ 'animate-spin': loading }" />{{ t('common.refresh') }}
-          </button>
-        </div>
-        <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
           <nav class="tabs inline-flex flex-wrap" role="tablist" :aria-label="t('admin.tests.title')">
             <button
               v-for="tab in tabs"
@@ -25,7 +16,12 @@
               @click="navigate(tab.key)"
             >{{ t(tab.label) }}</button>
           </nav>
-          <IntelligenceVisibilitySwitch v-if="activeTab === 'intelligence'" ref="visibilitySwitch" />
+          <div class="flex flex-wrap items-center gap-3">
+            <IntelligenceVisibilitySwitch v-if="activeTab === 'intelligence'" ref="visibilitySwitch" />
+            <button type="button" class="btn btn-secondary" :disabled="loading" @click="refresh">
+              <Icon name="refresh" size="sm" :class="{ 'animate-spin': loading }" />{{ t('common.refresh') }}
+            </button>
+          </div>
         </div>
       </header>
       <p v-if="catalogError && activeTab !== 'workflow'" role="alert" class="text-sm text-red-600 dark:text-red-400">{{ catalogError }}</p>
