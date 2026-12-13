@@ -55,6 +55,8 @@ export default {
     close: '关闭',
     toggleMenu: '切换菜单',
     userMenu: '用户菜单',
+    switchToAdminWorkspace: '进入管理控制台',
+    switchToUserWorkspace: '返回用户端',
     pageNotFound: '页面不存在',
     enabled: '已启用',
     disabled: '已禁用',
@@ -166,6 +168,13 @@ export default {
 
   // Navigation
   nav: {
+    workspaceSection: '工作区',
+    billingSection: '账单',
+    operationsSection: '运行与监控',
+    businessSection: '用户与交易',
+    settingsSection: '设置',
+    adminShortcut: '管理端',
+    userShortcut: '用户端',
     dashboard: '仪表盘',
     announcements: '公告',
     apiKeys: 'API 密钥',

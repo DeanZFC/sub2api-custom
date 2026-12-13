@@ -42,4 +42,24 @@ describe('OAuth captcha start API', () => {
       params: { mode: 'open', redirect: '/billing?plan=pro' }
     })).toBe('/api/v1/auth/oauth/wechat/start?mode=open&redirect=%2Fbilling%3Fplan%3Dpro')
   })
+
+  it('marks an OAuth flow without an explicit redirect for role-aware completion', () => {
+    expect(buildOAuthLoginStartURL({
+      provider: 'github',
+      params: {}
+    })).toBe('/api/v1/auth/oauth/github/start?redirect=%2F__auth_role_default__')
+  })
+
+  it('adds the role-default marker to captcha-protected starts without a redirect', async () => {
+    post.mockResolvedValue({ data: { authorize_url: 'https://github.example/authorize' } })
+
+    await startOAuthLogin(
+      { provider: 'github', params: {} },
+      { turnstile_token: 'proof' }
+    )
+
+    expect(post).toHaveBeenCalledWith('/auth/oauth/github/start', { turnstile_token: 'proof' }, {
+      params: { redirect: '/__auth_role_default__' }
+    })
+  })
 })

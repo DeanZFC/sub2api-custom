@@ -5,6 +5,7 @@
 
 import { apiClient } from './client'
 import { refreshAuthTokens, type RefreshTokenResponse } from './tokenRefresh'
+import { AUTH_ROLE_DEFAULT_REDIRECT } from '@/router/authRedirect'
 export type { RefreshTokenResponse } from './tokenRefresh'
 import type {
   LoginRequest,
@@ -41,10 +42,17 @@ export interface OAuthLoginStartResponse {
   authorize_url: string
 }
 
+function withRoleDefaultRedirect(params: Record<string, string>): Record<string, string> {
+  if (params.redirect) {
+    return params
+  }
+  return { ...params, redirect: AUTH_ROLE_DEFAULT_REDIRECT }
+}
+
 export function buildOAuthLoginStartURL(request: OAuthLoginStart): string {
   const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '/api/v1'
   const normalized = apiBase.replace(/\/$/, '')
-  const query = new URLSearchParams(request.params).toString()
+  const query = new URLSearchParams(withRoleDefaultRedirect(request.params)).toString()
   const path = `${normalized}/auth/oauth/${request.provider}/start`
   return query ? `${path}?${query}` : path
 }
@@ -53,10 +61,11 @@ export async function startOAuthLogin(
   request: OAuthLoginStart,
   proof: ActionCaptchaRequestProof
 ): Promise<OAuthLoginStartResponse> {
+  const params = withRoleDefaultRedirect(request.params)
   const { data } = await apiClient.post<OAuthLoginStartResponse>(
     `/auth/oauth/${request.provider}/start`,
     proof,
-    { params: request.params }
+    { params }
   )
   return data
 }

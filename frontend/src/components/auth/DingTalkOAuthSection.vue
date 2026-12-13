@@ -55,8 +55,8 @@ const route = useRoute()
 const { t } = useI18n()
 
 function startLogin(): void {
-  const redirectTo = (route.query.redirect as string) || '/dashboard'
+  const redirectTo = route.query.redirect as string | undefined
   storeOAuthAffiliateCode(resolveAffiliateReferralCode(props.affCode, route.query.aff, route.query.aff_code))
-  emit('start', { provider: 'dingtalk', params: { redirect: redirectTo } })
+  emit('start', { provider: 'dingtalk', params: redirectTo ? { redirect: redirectTo } : {} })
 }
 </script>

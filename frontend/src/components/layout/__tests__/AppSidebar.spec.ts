@@ -1,99 +1,262 @@
-import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick, reactive } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import type { CustomMenuItem, PublicSettings } from '@/types'
+import AppHeader from '../AppHeader.vue'
 
-import { describe, expect, it } from 'vitest'
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('@/components/common/VersionBadge.vue', () => ({ default: { render: () => null } }))
+vi.mock('@/i18n', () => ({ i18n: {} }))
+vi.mock('@/components/common/LocaleSwitcher.vue', () => ({ default: { render: () => null } }))
+vi.mock('@/components/common/AnnouncementBell.vue', () => ({ default: { render: () => null } }))
+vi.mock('@/components/common/SubscriptionProgressMini.vue', () => ({ default: { render: () => null } }))
+vi.mock('@/stores/adminSettings', () => ({ useAdminSettingsStore: () => adminSettings }))
+vi.mock('@/stores', () => ({
+  useAppStore: () => app,
+  useAuthStore: () => auth,
+  useOnboardingStore: () => ({ replay: vi.fn() }),
+  useAdminSettingsStore: () => adminSettings
+}))
+// The feature flag registry imports the app store directly.
+vi.mock('@/stores/app', () => ({ useAppStore: () => app }))
+vi.mock('@/stores/intelligenceGroups', () => ({
+  useIntelligenceGroupsStore: () => ({ groups: [], load: vi.fn() })
+}))
+vi.mock('@/composables/useBatchImageAccess', () => ({
+  useBatchImageAccess: () => ({ canUseBatchImage: { value: false }, refreshBatchImageAccess: vi.fn() })
+}))
 
-const componentPath = resolve(dirname(fileURLToPath(import.meta.url)), '../AppSidebar.vue')
-const componentSource = readFileSync(componentPath, 'utf8')
-const stylePath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../style.css')
-const styleSource = readFileSync(stylePath, 'utf8')
+const app = reactive({
+  siteName: 'Sub2API',
+  docUrl: '',
+  sidebarScrollTop: 0,
+  backendModeEnabled: false,
+  cachedPublicSettings: {} as Partial<PublicSettings>
+})
+const auth = reactive({
+  isAdmin: false,
+  isSimpleMode: false,
+  user: { id: 12, username: 'Test', email: 'test@example.org' }
+})
+const adminSettings = reactive({
+  opsMonitoringEnabled: true,
+  paymentEnabled: true,
+  fetch: vi.fn(),
+  customMenuItems: [] as CustomMenuItem[]
+})
 
-describe('AppSidebar custom SVG styles', () => {
-  it('does not override uploaded SVG fill or stroke colors', () => {
-    expect(componentSource).toContain('.sidebar-svg-icon {')
-    expect(componentSource).toContain('color: currentColor;')
-    expect(componentSource).toContain('display: block;')
-    expect(componentSource).not.toContain('stroke: currentColor;')
-    expect(componentSource).not.toContain('fill: none;')
+enableAutoUnmount(afterEach)
+beforeEach(() => {
+  auth.isAdmin = false
+  auth.isSimpleMode = false
+  app.cachedPublicSettings = {}
+  app.sidebarScrollTop = 0
+  adminSettings.customMenuItems = []
+})
+
+async function mountSidebar(path: string) {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/custom/:id', name: 'CustomPage', component: {} },
+      { path: '/:pathMatch(.*)*', component: {} }
+    ]
+  })
+  await router.push(path)
+  const wrapper = mount(AppHeader, { attachTo: document.body, global: { plugins: [router] } })
+  await nextTick()
+  const nav = wrapper.get('nav#console-navigation')
+  const links = () => nav.findAll('a').map(link => link.attributes('href'))
+  const more = () => nav.get('[data-testid="nav-more"]')
+  return { wrapper, router, nav, links, more }
+}
+
+describe('Console navigation', () => {
+  it('provides a direct round trip for administrators and no switch for regular users', async () => {
+    const { wrapper, router } = await mountSidebar('/dashboard')
+    const selector = '[data-testid="workspace-switch"]'
+    expect(wrapper.find(selector).exists()).toBe(false)
+
+    auth.isAdmin = true
+    await nextTick()
+    const control = () => wrapper.get(selector)
+    expect(control().attributes('href')).toBe('/admin/dashboard')
+    expect(control().attributes('data-tour')).toBeUndefined()
+    await control().trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/dashboard')
+    expect(control().attributes('href')).toBe('/dashboard')
+    expect(control().attributes('data-tour')).toBe('switch-to-user')
+    await control().trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/dashboard')
+    expect(wrapper.find('[data-tour="sidebar-my-keys"]').exists()).toBe(true)
+  })
+
+  it('navigates to a personal page from More and closes it after navigation', async () => {
+    const { nav, links, more, router } = await mountSidebar('/dashboard')
+    expect(links()).toEqual(['/dashboard', '/keys', '/usage', '/monitor'])
+    expect(links()).not.toContain('/profile')
+    expect(more().attributes('aria-expanded')).toBe('false')
+
+    await more().trigger('click')
+    expect(more().attributes('aria-expanded')).toBe('true')
+    expect(nav.find('a[href^="/admin/"]').exists()).toBe(false)
+    await nav.get('a[href="/profile"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/profile')
+    expect(more().attributes('aria-expanded')).toBe('false')
+    expect(links()).not.toContain('/profile')
+  })
+
+  it('dismisses More with Escape or an outside click and returns keyboard focus to the button', async () => {
+    const { nav, more } = await mountSidebar('/dashboard')
+    await more().trigger('click')
+    const link = nav.get<HTMLAnchorElement>('a[href="/profile"]')
+    link.element.focus()
+    await link.trigger('keydown', { key: 'Escape' })
+    expect(more().attributes('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(more().element)
+
+    await more().trigger('click')
+    document.body.click()
+    await nextTick()
+    expect(more().attributes('aria-expanded')).toBe('false')
+  })
+
+  it('leaves the other pinned links unchanged when monitoring is disabled', async () => {
+    app.cachedPublicSettings.channel_monitor_enabled = false
+    const { links, more } = await mountSidebar('/dashboard')
+    expect(links()).toEqual(['/dashboard', '/keys', '/usage'])
+    await more().trigger('click')
+    expect(links()).not.toContain('/monitor')
+    expect(links()).toContain('/subscriptions')
+  })
+
+  it('keeps the admin links separate when an administrator changes workspace', async () => {
+    auth.isAdmin = true
+    const { router, links, more, nav } = await mountSidebar('/admin/dashboard')
+    expect(links()).toEqual(['/admin/dashboard', '/admin/users', '/admin/groups', '/admin/accounts'])
+    expect(links()).not.toContain('/admin/settings')
+    await more().trigger('click')
+    expect(links()).toContain('/admin/settings')
+    expect(links()).not.toContain('/keys')
+
+    await router.push('/dashboard')
+    expect(more().attributes('aria-expanded')).toBe('false')
+    expect(links()).toContain('/keys')
+    await more().trigger('click')
+    expect(nav.find('a[href^="/admin/"]').exists()).toBe(false)
+  })
+
+  it('opens a group in More, follows its child and allows collapsing the active group', async () => {
+    auth.isAdmin = true
+    const { router, nav, more, links } = await mountSidebar('/admin/dashboard')
+    const group = () => nav.findAll('button').find(button => button.text() === 'nav.channelManagement')!
+    await more().trigger('click')
+    expect(links()).not.toContain('/admin/channels/pricing')
+    await group().trigger('click')
+    expect(router.currentRoute.value.path).toBe('/admin/dashboard')
+    await nav.get('a[href="/admin/channels/pricing"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/channels/pricing')
+    expect(more().attributes('aria-expanded')).toBe('false')
+
+    await more().trigger('click')
+    expect(links()).toContain('/admin/channels/pricing')
+    await group().trigger('click')
+    expect(links()).not.toContain('/admin/channels/pricing')
+  })
+
+  it('saves the navigation scroll position on unmount and restores it on remount', async () => {
+    const { wrapper, nav, more } = await mountSidebar('/dashboard')
+    await more().trigger('click')
+    nav.get('[data-testid="nav-more-menu"]').element.scrollTop = 148
+    wrapper.unmount()
+    expect(app.sidebarScrollTop).toBe(148)
+    const next = await mountSidebar('/keys')
+    await next.more().trigger('click')
+    expect(next.nav.get('[data-testid="nav-more-menu"]').element.scrollTop).toBe(148)
+  })
+
+  it('keeps keys and MCP in the personal workspace in simple mode', async () => {
+    auth.isAdmin = true
+    auth.isSimpleMode = true
+    app.cachedPublicSettings.mcp_enabled = true
+    const { router, links, more } = await mountSidebar('/admin/dashboard')
+    await more().trigger('click')
+    expect(links()).toContain('/admin/settings')
+    expect(links()).not.toContain('/keys')
+    expect(links()).not.toContain('/settings/mcp')
+
+    await router.push('/keys')
+    expect(links()).toContain('/keys')
+    await more().trigger('click')
+    expect(links()).toContain('/settings/mcp')
+    expect(links()).not.toContain('/usage')
+    app.cachedPublicSettings.mcp_enabled = false
+    await nextTick()
+    expect(links()).not.toContain('/settings/mcp')
+  })
+
+  it('respects subscription, billing and ticket settings in both workspaces', async () => {
+    auth.isAdmin = true
+    app.cachedPublicSettings.subscription_enabled = false
+    const { router, nav, links, more } = await mountSidebar('/dashboard')
+    await more().trigger('click')
+    expect(links()).not.toContain('/subscriptions')
+    expect(nav.get('a[href="/purchase"]').text()).toBe('nav.recharge')
+    app.cachedPublicSettings = { subscription_enabled: true, payment_balance_disabled: true }
+    await nextTick()
+    expect(links()).toContain('/subscriptions')
+    expect(nav.get('a[href="/purchase"]').text()).toBe('nav.subscribe')
+
+    await router.push('/admin/dashboard')
+    await more().trigger('click')
+    expect(links()).toContain('/admin/subscriptions')
+    expect(links()).not.toContain('/admin/harvest-flow')
+    app.cachedPublicSettings = { subscription_enabled: false, openai_codex_ticket_enabled: true }
+    await nextTick()
+    expect(links()).not.toContain('/admin/subscriptions')
+    expect(links()).toContain('/admin/harvest-flow')
   })
 })
 
-describe('AppSidebar scroll position persistence', () => {
-  it('binds a template ref to the sidebar nav element', () => {
-    expect(componentSource).toContain('ref="sidebarNavRef"')
-    expect(componentSource).toContain('sidebar-nav')
+describe('Custom pages', () => {
+  beforeEach(() => {
+    const icon = '<svg><path fill="#abc" stroke="#123" d="M0 0h1" /></svg>'
+    const userPage: CustomMenuItem = {
+      id: 'help', label: 'Help', visibility: 'user', sort_order: 0, url: '/help', icon_svg: icon
+    }
+    app.cachedPublicSettings.custom_menu_items = [userPage]
+    adminSettings.customMenuItems = [
+      userPage, { ...userPage, id: 'admin-help', label: 'Admin help', visibility: 'admin' }
+    ]
   })
 
-  it('declares sidebarNavRef in script setup', () => {
-    expect(componentSource).toContain("const sidebarNavRef = ref<HTMLElement | null>(null)")
+  it('chooses the workspace by the page visibility when the same admin visits both pages', async () => {
+    auth.isAdmin = true
+    const { router, links, more } = await mountSidebar('/custom/admin-help')
+    expect(links()).toContain('/admin/dashboard')
+    await more().trigger('click')
+    expect(links()).toContain('/custom/admin-help')
+    expect(links()).not.toContain('/custom/help')
+
+    await router.push('/custom/help')
+    expect(links()).toContain('/dashboard')
+    await more().trigger('click')
+    expect(links()).toContain('/custom/help')
+    expect(links()).not.toContain('/custom/admin-help')
   })
 
-  it('saves scroll position on beforeUnmount', () => {
-    expect(componentSource).toContain('onBeforeUnmount')
-    expect(componentSource).toContain('appStore.sidebarScrollTop')
-    expect(componentSource).toContain('sidebarNavRef.value.scrollTop')
-  })
-
-  it('restores scroll position on mount', () => {
-    expect(componentSource).toContain('onMounted')
-    expect(componentSource).toContain('appStore.sidebarScrollTop')
-    expect(componentSource).toContain('nextTick')
-  })
-})
-
-describe('AppSidebar collapsible groups', () => {
-  it('lets the user collapse a group even while a child route is active', () => {
-    // The expand state must come from the user's override first, falling back
-    // to the active-route heuristic only when the user has not clicked yet.
-    expect(componentSource).toContain('const groupExpandOverrides = ref<Map<string, boolean>>(new Map())')
-    expect(componentSource).not.toContain('expandedGroups.value.has(item.path) || isGroupActive(item)')
-  })
-})
-
-describe('AppSidebar header styles', () => {
-  it('does not clip the version badge dropdown', () => {
-    const sidebarHeaderBlockMatch = styleSource.match(/\.sidebar-header\s*\{[\s\S]*?\n {2}\}/)
-    const sidebarBrandBlockMatch = componentSource.match(/\.sidebar-brand\s*\{[\s\S]*?\n\}/)
-
-    expect(sidebarHeaderBlockMatch).not.toBeNull()
-    expect(sidebarBrandBlockMatch).not.toBeNull()
-    expect(sidebarHeaderBlockMatch?.[0]).not.toContain('@apply overflow-hidden;')
-    expect(sidebarBrandBlockMatch?.[0]).not.toContain('overflow: hidden;')
-  })
-})
-
-describe('AppSidebar subscription feature flag', () => {
-  it('gates the My Subscriptions entry behind the subscription public-settings flag', () => {
-    expect(componentSource).toContain('const flagSubscription = makeSidebarFlag(FeatureFlags.subscription)')
-    expect(componentSource).toMatch(/path: '\/subscriptions'[^\n]*featureFlag: flagSubscription/)
-  })
-
-  it('also hides the admin Subscription Management entry on recharge-only sites', () => {
-    expect(componentSource).toMatch(/path: '\/admin\/subscriptions'[^\n]*featureFlag: flagSubscription/)
-  })
-
-  it('derives the purchase entry label from the site billing mode', () => {
-    expect(componentSource).toContain("import { resolveSiteBillingMode } from '@/utils/siteBillingMode'")
-    expect(componentSource).toMatch(/case 'recharge_only':\s*return t\('nav\.recharge'\)/)
-    expect(componentSource).toMatch(/case 'subscription_only':\s*return t\('nav\.subscribe'\)/)
-    expect(componentSource).toMatch(/path: '\/purchase'[^\n]*label: purchaseNavLabel\.value/)
-  })
-})
-
-describe('AppSidebar ticket feature flag', () => {
-  it('hides ticket management behind the opt-in master switch', () => {
-    expect(componentSource).toContain('const flagCodexTicket = makeSidebarFlag(FeatureFlags.codexTicket)')
-    expect(componentSource).toMatch(/path: '\/admin\/harvest-flow'[^\n]*featureFlag: flagCodexTicket/)
-  })
-})
-
-describe('AppSidebar MCP entry', () => {
-  it('uses the MCP logo and shows the entry only when the deployment enables MCP', () => {
-    expect(componentSource).toContain("render: () => h(Icon, { name: 'mcp' })")
-    expect(componentSource).toContain('const flagMCP = makeSidebarFlag(FeatureFlags.mcp)')
-    expect(componentSource).toMatch(/path: '\/settings\/mcp'[^\n]*icon: MCPIcon, featureFlag: flagMCP/)
-    expect(componentSource).toMatch(/if \(flagMCP\(\)\) filtered\.push\(\{ path: '\/settings\/mcp'[^\n]*icon: MCPIcon/)
-    expect(componentSource).not.toMatch(/path: '\/settings\/mcp'[^\n]*PluginIcon/)
+  it('only shows personal links to regular users and preserves uploaded SVG colors', async () => {
+    const { nav, links, more } = await mountSidebar('/custom/help')
+    expect(links()).toContain('/keys')
+    await more().trigger('click')
+    expect(links()).not.toContain('/custom/admin-help')
+    const path = nav.get('a[href="/custom/help"] svg path')
+    expect(path.attributes('fill')).toBe('#abc')
+    expect(path.attributes('stroke')).toBe('#123')
   })
 })

@@ -37,6 +37,7 @@ import {
   type PendingOAuthExchangeResponse
 } from '@/api/auth'
 import { clearAllAffiliateReferralCodes } from '@/utils/oauthAffiliate'
+import { resolveAuthenticatedRedirectPath } from '@/router/authRedirect'
 
 const route = useRoute()
 const router = useRouter()
@@ -50,12 +51,12 @@ const accountActionError = ref('')
 
 const initialEmail = (route.query.email as string | undefined) || ''
 
-function sanitizeRedirectPath(path: string | null | undefined): string {
-  if (!path) return '/dashboard'
-  if (!path.startsWith('/')) return '/dashboard'
-  if (path.startsWith('//')) return '/dashboard'
-  if (path.includes('://')) return '/dashboard'
-  if (path.includes('\n') || path.includes('\r')) return '/dashboard'
+function sanitizeRedirectPath(path: string | null | undefined): string | undefined {
+  if (!path) return undefined
+  if (!path.startsWith('/')) return undefined
+  if (path.startsWith('//')) return undefined
+  if (path.includes('://')) return undefined
+  if (path.includes('\n') || path.includes('\r')) return undefined
   return path
 }
 
@@ -100,7 +101,9 @@ async function handleCreateAccount(payload: PendingOAuthCreateAccountPayload) {
       await authStore.setToken(data.access_token)
       clearAllAffiliateReferralCodes()
       appStore.showSuccess(t('auth.loginSuccess'))
-      await router.replace(redirect)
+      await router.replace(
+        resolveAuthenticatedRedirectPath(redirect, authStore.isAdmin)
+      )
       return
     }
 

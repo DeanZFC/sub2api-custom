@@ -1,6 +1,6 @@
 <template>
   <div class="card p-4">
-    <h3 class="mb-4 text-sm font-semibold text-gray-900 dark:text-white">
+    <h3 class="mb-4 text-base font-semibold text-gray-900 dark:text-white">
       {{ t('admin.dashboard.tokenUsageTrend') }}
     </h3>
     <div v-if="loading" class="flex h-48 items-center justify-center">
@@ -19,7 +19,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   Chart as ChartJS,
@@ -54,18 +54,28 @@ const props = defineProps<{
   loading?: boolean
 }>()
 
-const isDarkMode = computed(() => {
-  return document.documentElement.classList.contains('dark')
+const themeRoot = document.documentElement
+const isDarkMode = ref(themeRoot.classList.contains('dark'))
+let themeObserver: MutationObserver | undefined
+
+// Canvas colors need to be refreshed when the header switches the document theme.
+onMounted(() => {
+  themeObserver = new MutationObserver(() => {
+    isDarkMode.value = themeRoot.classList.contains('dark')
+  })
+  themeObserver.observe(themeRoot, { attributes: true, attributeFilter: ['class'] })
+  isDarkMode.value = themeRoot.classList.contains('dark')
 })
+onBeforeUnmount(() => themeObserver?.disconnect())
 
 const chartColors = computed(() => ({
-  text: isDarkMode.value ? '#e5e7eb' : '#374151',
-  grid: isDarkMode.value ? '#374151' : '#e5e7eb',
-  input: '#3b82f6',
-  output: '#10b981',
-  cacheCreation: '#f59e0b',
-  cacheRead: '#06b6d4',
-  cacheHitRate: '#8b5cf6'
+  text: isDarkMode.value ? '#c6c6cd' : '#53535d',
+  grid: isDarkMode.value ? '#36363e' : '#ececee',
+  input: isDarkMode.value ? '#59a5ff' : '#006de5',
+  output: isDarkMode.value ? '#a7a7ff' : '#6969df',
+  cacheCreation: isDarkMode.value ? '#f6b157' : '#b57221',
+  cacheRead: isDarkMode.value ? '#64ccca' : '#1b8b8f',
+  cacheHitRate: isDarkMode.value ? '#dba5ed' : '#9354af'
 }))
 
 const chartData = computed(() => {

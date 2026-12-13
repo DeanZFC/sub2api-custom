@@ -61,9 +61,10 @@ const route = useRoute()
 const { t } = useI18n()
 
 function startLogin(): void {
-  const redirectTo = (route.query.redirect as string) || '/dashboard'
+  const redirectTo = route.query.redirect as string | undefined
   storeOAuthAffiliateCode(resolveAffiliateReferralCode(props.affCode, route.query.aff, route.query.aff_code))
-  const params: Record<string, string> = { redirect: redirectTo }
+  const params: Record<string, string> = {}
+  if (redirectTo) params.redirect = redirectTo
   const promoCode = props.promoCode?.trim()
   if (promoCode) {
     params.promo_code = promoCode

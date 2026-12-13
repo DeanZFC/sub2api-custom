@@ -168,13 +168,13 @@
           </template>
 
           <template #cell-group="{ row }">
-            <div class="flex min-w-[260px] flex-col gap-1.5 py-1">
+            <div class="flex min-w-0 sm:min-w-[260px] flex-col gap-1.5 py-1">
               <div class="group/dropdown relative">
                 <button
                   :ref="(el) => setGroupButtonRef(row.id, 'primary', el)"
                   :data-test="`primary-group-trigger-${row.id}`"
                   @click="openGroupSelector(row, 'primary')"
-                  class="-mx-2 -my-1 flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 transition-all duration-200 hover:bg-gray-100 dark:hover:bg-dark-700"
+                  class="-mx-2 -my-1 flex max-w-full cursor-pointer flex-wrap items-center gap-1.5 rounded-lg sm:max-w-none sm:flex-nowrap sm:gap-2 px-2 py-1 transition-all duration-200 hover:bg-gray-100 dark:hover:bg-dark-700"
                   :title="t('keys.clickToChangeGroup')"
                 >
                   <GroupBadge
@@ -227,7 +227,7 @@
                   :data-test="`fallback-group-trigger-${row.id}`"
                   :disabled="!row.group_id"
                   @click="openGroupSelector(row, 'fallback')"
-                  class="-mx-2 flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 transition-all duration-200 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-dark-700"
+                  class="-mx-2 flex max-w-full cursor-pointer flex-wrap items-center gap-1.5 rounded-lg sm:max-w-none sm:flex-nowrap sm:gap-2 px-2 py-1 transition-all duration-200 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-dark-700"
                   :title="t('keys.clickToChangeFallbackGroup')"
                 >
                   <span

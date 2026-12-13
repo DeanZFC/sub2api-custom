@@ -259,6 +259,7 @@ import {
   loadOAuthAffiliateCode,
   oauthAffiliatePayload
 } from '@/utils/oauthAffiliate'
+import { resolveAuthenticatedRedirectPath } from '@/router/authRedirect'
 
 const route = useRoute()
 const router = useRouter()
@@ -275,7 +276,7 @@ const needsInvitation = ref(false)
 const invitationCode = ref('')
 const isSubmitting = ref(false)
 const invitationError = ref('')
-const redirectTo = ref('/dashboard')
+const redirectTo = ref<string | undefined>()
 const adoptionRequired = ref(false)
 const suggestedDisplayName = ref('')
 const suggestedAvatarUrl = ref('')
@@ -378,12 +379,12 @@ function readLegacyFragmentLogin(params: URLSearchParams): OAuthTokenResponse | 
   return completion
 }
 
-function sanitizeRedirectPath(path: string | null | undefined): string {
-  if (!path) return '/dashboard'
-  if (!path.startsWith('/')) return '/dashboard'
-  if (path.startsWith('//')) return '/dashboard'
-  if (path.includes('://')) return '/dashboard'
-  if (path.includes('\n') || path.includes('\r')) return '/dashboard'
+function sanitizeRedirectPath(path: string | null | undefined): string | undefined {
+  if (!path) return undefined
+  if (!path.startsWith('/')) return undefined
+  if (path.startsWith('//')) return undefined
+  if (path.includes('://')) return undefined
+  if (path.includes('\n') || path.includes('\r')) return undefined
   return path
 }
 
@@ -568,9 +569,12 @@ function isCreateAccountRecoveryError(error: unknown): boolean {
     states.includes('existing_account_binding_required')
 }
 
-async function finalizeCompletion(completion: PendingOAuthExchangeResponse, redirect: string) {
+async function finalizeCompletion(
+  completion: PendingOAuthExchangeResponse,
+  redirect: string | null | undefined
+) {
   if (getOAuthCompletionKind(completion) === 'bind') {
-    const bindRedirect = sanitizeRedirectPath(completion.redirect || '/profile')
+    const bindRedirect = sanitizeRedirectPath(completion.redirect || '/profile') || '/profile'
     clearPendingAuthSession()
     clearAllAffiliateReferralCodes()
     appStore.showSuccess(bindSuccessMessage)
@@ -586,7 +590,7 @@ async function finalizeCompletion(completion: PendingOAuthExchangeResponse, redi
   await authStore.setToken(completion.access_token)
   clearAllAffiliateReferralCodes()
   appStore.showSuccess(t('auth.loginSuccess'))
-  await router.replace(redirect)
+  await router.replace(resolveAuthenticatedRedirectPath(sanitizeRedirectPath(redirect), authStore.isAdmin))
 }
 
 async function finalizePendingAccountResponse(completion: DingTalkPendingActionResponse) {
@@ -595,7 +599,8 @@ async function finalizePendingAccountResponse(completion: DingTalkPendingActionR
 
   // step=email_completion: 用户无邮箱，需要跳到补邮箱页面
   if (completion.step === 'email_completion' || (completion as Record<string, unknown>)['requires_email_completion'] === true) {
-    await router.replace('/auth/dingtalk/email-completion?redirect=' + encodeURIComponent(redirect))
+    const suffix = redirect ? '?redirect=' + encodeURIComponent(redirect) : ''
+    await router.replace('/auth/dingtalk/email-completion' + suffix)
     return
   }
 
@@ -741,7 +746,9 @@ async function handleSubmitTotpChallenge() {
     await authStore.setToken(completion.access_token)
     clearAllAffiliateReferralCodes()
     appStore.showSuccess(t('auth.loginSuccess'))
-    await router.replace(redirectTo.value)
+    await router.replace(
+      resolveAuthenticatedRedirectPath(redirectTo.value, authStore.isAdmin)
+    )
   } catch (e: unknown) {
     totpError.value = getRequestErrorMessage(e, t('auth.loginFailed'))
   } finally {
@@ -756,7 +763,7 @@ onMounted(async () => {
   const error = params.get('error')
   const errorDesc = params.get('error_description') || params.get('error_message') || ''
   const redirect = sanitizeRedirectPath(
-    params.get('redirect') || (route.query.redirect as string | undefined) || '/dashboard'
+    params.get('redirect') || (route.query.redirect as string | undefined)
   )
 
   try {
@@ -765,7 +772,7 @@ onMounted(async () => {
       await authStore.setToken(legacyLogin.access_token)
       clearAllAffiliateReferralCodes()
       appStore.showSuccess(t('auth.loginSuccess'))
-      await router.replace(redirect)
+      await router.replace(resolveAuthenticatedRedirectPath(redirect, authStore.isAdmin))
       return
     }
 
@@ -786,7 +793,7 @@ onMounted(async () => {
 
     const completion = await exchangePendingOAuthCompletion()
     const completionRedirect = sanitizeRedirectPath(
-      completion.redirect || (route.query.redirect as string | undefined) || '/dashboard'
+      completion.redirect || (route.query.redirect as string | undefined)
     )
     applyAdoptionSuggestionState(completion)
     redirectTo.value = completionRedirect
@@ -806,7 +813,8 @@ onMounted(async () => {
         persistPendingAuthSession(completionRedirect)
         return
       }
-      await router.replace('/auth/dingtalk/email-completion?redirect=' + encodeURIComponent(completionRedirect))
+      const suffix = completionRedirect ? '?redirect=' + encodeURIComponent(completionRedirect) : ''
+      await router.replace('/auth/dingtalk/email-completion' + suffix)
       return
     }
 

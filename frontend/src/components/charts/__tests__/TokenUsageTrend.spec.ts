@@ -129,3 +129,30 @@ it('preserves measured zero beside missing samples', () => {
   const data = JSON.parse(wrapper.get('.chart-data').text())
   expect(data.datasets.find((ds: { label: string }) => ds.label === 'Cache Hit Rate').data).toEqual([0, null, null])
 })
+
+it('refreshes canvas colors after switching the theme without changing the data series', async () => {
+  const html = document.documentElement
+  const initialDark = html.classList.contains('dark')
+  html.classList.remove('dark')
+  const wrapper = mount(TokenUsageTrend, {
+    props: {
+      trendData: [
+        { date: '2026-12-12', requests: 1, input_tokens: 100, output_tokens: 20, cache_creation_tokens: 0, cache_read_tokens: 0, total_tokens: 120, cost: 0.01, actual_cost: 0.01 },
+      ],
+    },
+    global: { stubs: { LoadingSpinner: true } },
+  })
+  try {
+    const readSeries = () => JSON.parse(wrapper.get('.chart-data').text()).datasets
+    const light = readSeries()
+    html.classList.add('dark')
+    await vi.waitFor(() => expect(readSeries()[0].borderColor).not.toBe(light[0].borderColor))
+    const dark = readSeries()
+    expect(dark.map((series: { data: unknown }) => series.data)).toEqual(light.map((series: { data: unknown }) => series.data))
+    html.classList.remove('dark')
+    await vi.waitFor(() => expect(readSeries()[0].borderColor).toBe(light[0].borderColor))
+  } finally {
+    wrapper.unmount()
+    html.classList.toggle('dark', initialDark)
+  }
+})

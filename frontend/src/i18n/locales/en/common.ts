@@ -55,6 +55,8 @@ export default {
     close: 'Close',
     toggleMenu: 'Toggle menu',
     userMenu: 'User menu',
+    switchToAdminWorkspace: 'Open admin console',
+    switchToUserWorkspace: 'Return to user workspace',
     pageNotFound: 'Page not found',
     enabled: 'Enabled',
     disabled: 'Disabled',
@@ -166,6 +168,13 @@ export default {
 
   // Navigation
   nav: {
+    workspaceSection: 'Workspace',
+    billingSection: 'Billing',
+    operationsSection: 'Operations',
+    businessSection: 'Users & billing',
+    settingsSection: 'Settings',
+    adminShortcut: 'Admin',
+    userShortcut: 'Personal',
     dashboard: 'Dashboard',
     announcements: 'Announcements',
     apiKeys: 'API Keys',

@@ -163,6 +163,7 @@ import {
   loadOAuthAffiliateCode,
   oauthAffiliatePayload
 } from '@/utils/oauthAffiliate'
+import { resolveAuthenticatedRedirectPath } from '@/router/authRedirect'
 
 const route = useRoute()
 const router = useRouter()
@@ -180,7 +181,7 @@ const confirmPassword = ref('')
 const invitationCode = ref('')
 const registrationError = ref('')
 const pendingProvider = ref<'github' | 'google'>('github')
-const redirectTo = ref('/dashboard')
+const redirectTo = ref<string | undefined>()
 const invalidCallback = ref(false)
 const EMAIL_OAUTH_PENDING_PROVIDER_KEY = 'email_oauth_pending_provider'
 
@@ -239,12 +240,12 @@ function readTokenResponse(params: URLSearchParams): OAuthTokenResponse | null {
   return response
 }
 
-function sanitizeRedirectPath(path: string | null | undefined): string {
-  if (!path) return '/dashboard'
-  if (!path.startsWith('/')) return '/dashboard'
-  if (path.startsWith('//')) return '/dashboard'
-  if (path.includes('://')) return '/dashboard'
-  if (path.includes('\n') || path.includes('\r')) return '/dashboard'
+function sanitizeRedirectPath(path: string | null | undefined): string | undefined {
+  if (!path) return undefined
+  if (!path.startsWith('/')) return undefined
+  if (path.startsWith('//')) return undefined
+  if (path.includes('://')) return undefined
+  if (path.includes('\n') || path.includes('\r')) return undefined
   return path
 }
 
@@ -271,7 +272,10 @@ function redirectProviderCallbackToBackend(provider: 'github' | 'google'): void 
   window.location.href = buildApiUrl(`/auth/oauth/${provider}/callback${suffix}`)
 }
 
-async function finalizeTokenResponse(tokenResponse: OAuthTokenResponse, redirect: string) {
+async function finalizeTokenResponse(
+  tokenResponse: OAuthTokenResponse,
+  redirect: string | null | undefined
+) {
   persistOAuthTokenContext(tokenResponse)
   await authStore.setToken(tokenResponse.access_token)
   if (typeof window !== 'undefined') {
@@ -279,7 +283,7 @@ async function finalizeTokenResponse(tokenResponse: OAuthTokenResponse, redirect
   }
   clearAllAffiliateReferralCodes()
   appStore.showSuccess(t('auth.loginSuccess'))
-  await router.replace(sanitizeRedirectPath(redirect))
+  await router.replace(resolveAuthenticatedRedirectPath(sanitizeRedirectPath(redirect), authStore.isAdmin))
 }
 
 function hasOAuthTokenResponse(value: Partial<OAuthTokenResponse>): value is OAuthTokenResponse {
@@ -290,7 +294,7 @@ async function resumePendingEmailOAuth() {
   isProcessing.value = true
   try {
     const completion = await exchangePendingOAuthCompletion() as EmailOAuthPendingCompletion
-    const completionRedirect = completion.redirect || '/dashboard'
+    const completionRedirect = completion.redirect
     if (hasOAuthTokenResponse(completion)) {
       await finalizeTokenResponse(completion, completionRedirect)
       return
@@ -388,7 +392,7 @@ onMounted(async () => {
 
   isProcessing.value = true
   try {
-    await finalizeTokenResponse(tokenResponse, params.get('redirect') || '/dashboard')
+    await finalizeTokenResponse(tokenResponse, params.get('redirect'))
   } catch (error: unknown) {
     const message = (error as { message?: string })?.message || t('auth.loginFailed')
     appStore.showError(message)

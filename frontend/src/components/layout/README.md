@@ -6,7 +6,7 @@ Vue 3 layout components for the Sub2API frontend, built with Composition API, Ty
 
 ### 1. AppLayout.vue
 
-Main application layout with sidebar and header.
+Main application layout with a sticky navigation bar and a route heading.
 
 **Usage:**
 
@@ -26,73 +26,26 @@ import { AppLayout } from '@/components/layout'
 
 **Features:**
 
-- Responsive sidebar (collapsible)
-- Fixed header at top
-- Main content area with slot
-- Automatically adjusts margin based on sidebar state
-
----
+- The default slot holds the page content.
+- The optional `contained` prop lets panels manage their own scrolling.
+- `--console-content-height` tracks the space available for tables and embedded content.
 
 ### 2. AppSidebar.vue
 
-Navigation sidebar with user and admin sections.
+Renders the brand, horizontal navigation and a slot for header actions.
+The current route and the signed-in role determine which workspace is active.
+For shared custom routes, `useAdminWorkspace` checks the visibility of the menu item.
 
-**Features:**
-
-- Logo/brand at top
-- User navigation links:
-  - Dashboard
-  - API Keys
-  - Usage
-  - Redeem
-  - Profile
-- Admin navigation links (shown only if user is admin):
-  - Admin Dashboard
-  - Users
-  - Groups
-  - Accounts
-  - Proxies
-  - Redeem Codes
-- Collapsible sidebar with toggle button
-- Active route highlighting
-- Icons using HTML entities
-- Responsive (mobile-friendly)
-
-**Used automatically by AppLayout** - no need to import separately.
-
----
+- Admins see Dashboard, Users, Groups and Accounts in the management workspace.
+- Personal navigation includes Dashboard, API Keys, Usage and Channel Status.
+- Feature flags and simple mode filter links before the component selects primary entries.
+- More groups the remaining links. Opening a page closes the menu.
 
 ### 3. AppHeader.vue
 
-Top header with user info and actions.
-
-**Features:**
-
-- Mobile menu toggle button
-- Page title (from route meta or slot)
-- User balance display (desktop only)
-- User dropdown menu with:
-  - Profile link
-  - Logout button
-- User avatar with initials
-- Click-outside handling for dropdown
-- Responsive design
-
-**Usage with custom title:**
-
-```vue
-<template>
-  <AppLayout>
-    <template #title> Custom Page Title </template>
-
-    <!-- Your content -->
-  </AppLayout>
-</template>
-```
-
-**Used automatically by AppLayout** - no need to import separately.
-
----
+Includes AppSidebar, account controls and a page heading derived from route metadata.
+Only administrators see the link between `/admin/dashboard` and `/dashboard`.
+The router and server retain responsibility for access control.
 
 ### 4. AuthLayout.vue
 
@@ -168,7 +121,7 @@ const routes = [
 These components use the following Pinia stores:
 
 - **useAuthStore**: For user authentication state, role checking, and logout
-- **useAppStore**: For sidebar state management and toast notifications
+- **useAppStore** supplies branding, public settings and navigation scroll position.
 
 Make sure these stores are properly initialized in your app.
 
@@ -187,32 +140,8 @@ module.exports = {
 
 ---
 
-## Icons
-
-Components use HTML entity icons for simplicity:
-
-- &#128200; Chart (Dashboard)
-- &#128273; Key (API Keys)
-- &#128202; Bar Chart (Usage)
-- &#127873; Gift (Redeem)
-- &#128100; User (Profile)
-- &#128268; Admin
-- &#128101; Users
-- &#128193; Folder (Groups)
-- &#127760; Globe (Accounts)
-- &#128260; Network (Proxies)
-- &#127991; Ticket (Redeem Codes)
-
-You can replace these with your preferred icon library (e.g., Heroicons, Font Awesome) if needed.
-
----
-
 ## Mobile Responsiveness
 
-All components are fully responsive:
-
-- **AppSidebar**: Fixed positioning on desktop, hidden by default on mobile
-- **AppHeader**: Shows mobile menu toggle on small screens, hides balance display
-- **AuthLayout**: Adapts padding and card size for mobile devices
-
-The sidebar uses Tailwind's responsive breakpoints (md:) to adjust behavior.
+Below 1024px the primary navigation moves to its own row. Small screens use
+stacked icons and labels, a compact workspace link and a two-column More menu.
+Personal balance, documentation and model links are in the avatar menu on narrow screens.

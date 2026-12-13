@@ -1,53 +1,43 @@
 <template>
-  <div class="bg-gray-50 dark:bg-dark-950" :class="contained ? 'app-layout-contained h-dvh overflow-hidden' : 'min-h-screen'">
-    <!-- Background Decoration -->
-    <div class="pointer-events-none fixed inset-0 bg-mesh-gradient"></div>
-
-    <!-- Sidebar -->
-    <AppSidebar />
-
-    <!-- Main Content Area -->
-    <div
-      class="relative transition-all duration-300"
-      :class="[sidebarCollapsed ? 'lg:ml-[72px]' : 'lg:ml-64', contained ? 'flex h-full min-h-0 flex-col' : 'min-h-screen']"
+  <div
+    class="app-shell bg-gray-50 dark:bg-dark-950"
+    :class="[
+      contained ? 'app-layout-contained flex h-dvh flex-col overflow-hidden' : 'min-h-screen',
+      { 'personal-dashboard': route.path === '/dashboard' }
+    ]"
+  >
+    <AppHeader />
+    <main
+      class="mx-auto w-full min-w-0 px-4 pb-4 md:px-6 md:pb-6 lg:px-8 lg:pb-8"
+      :class="{ 'min-h-0 flex-1 overflow-hidden': contained }"
     >
-      <!-- Header -->
-      <AppHeader :class="{ 'shrink-0': contained }" />
-
-      <!-- Main Content -->
-      <main class="p-4 md:p-6 lg:p-8" :class="{ 'min-h-0 flex-1 overflow-hidden': contained }">
-        <slot />
-      </main>
-    </div>
+      <slot />
+    </main>
   </div>
 </template>
 
 <script setup lang="ts">
 import '@/styles/onboarding.css'
-import { computed, onMounted } from 'vue'
-import { useAppStore } from '@/stores'
+import { onMounted } from 'vue'
+import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useAdminWorkspace } from '@/composables/useAdminWorkspace'
 import { useOnboardingTour } from '@/composables/useOnboardingTour'
 import { useOnboardingStore } from '@/stores/onboarding'
-import AppSidebar from './AppSidebar.vue'
 import AppHeader from './AppHeader.vue'
 
-// Opt in for pages whose panels own their scrolling, while keeping the
-// ordinary document layout for all other routes.
+// Contained pages own their scrolling, while other pages scroll with the document.
 withDefaults(defineProps<{ contained?: boolean }>(), { contained: false })
 
-const appStore = useAppStore()
+const route = useRoute()
 const authStore = useAuthStore()
-const sidebarCollapsed = computed(() => appStore.sidebarCollapsed)
-const isAdmin = computed(() => authStore.user?.role === 'admin')
-
+const isAdminWorkspace = useAdminWorkspace()
 const { replayTour } = useOnboardingTour({
-  storageKey: isAdmin.value ? 'admin_guide' : 'user_guide',
-  autoStart: true
+  storageKey: authStore.isAdmin ? 'admin_guide' : 'user_guide',
+  autoStart: isAdminWorkspace.value
 })
 
 const onboardingStore = useOnboardingStore()
-
 onMounted(() => {
   onboardingStore.setReplayCallback(replayTour)
 })
@@ -56,8 +46,32 @@ defineExpose({ replayTour })
 </script>
 
 <style scoped>
-/* Mobile browser chrome can make 100vh taller than the visible viewport.
-   Override the default body minimum only while a contained page is mounted. */
+.app-shell {
+  --console-width: 100%;
+  --console-bar-height: 7.5rem;
+  --console-heading-height: 5rem;
+  --console-bottom: 1rem;
+  --console-content-height: calc(100dvh - var(--console-bar-height) - var(--console-heading-height) - var(--console-bottom));
+}
+.personal-dashboard {
+  --console-width: 78rem;
+}
+main {
+  max-width: var(--console-width);
+}
+@media (min-width: 768px) {
+  .app-shell {
+    --console-bottom: 1.5rem;
+    --console-heading-height: 6rem;
+  }
+}
+@media (min-width: 1024px) {
+  .app-shell {
+    --console-bar-height: 4.875rem;
+    --console-heading-height: 6.5rem;
+    --console-bottom: 2rem;
+  }
+}
 :global(body:has(.app-layout-contained)) {
   min-height: 100dvh;
 }

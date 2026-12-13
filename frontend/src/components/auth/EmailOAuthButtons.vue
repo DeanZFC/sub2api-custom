@@ -76,11 +76,12 @@ function providerLabel(provider: EmailOAuthProvider): string {
 }
 
 function startLogin(provider: EmailOAuthProvider): void {
-  const redirectTo = (route.query.redirect as string) || '/dashboard'
+  const redirectTo = route.query.redirect as string | undefined
   const affiliateCode = resolveAffiliateReferralCode(props.affCode, route.query.aff, route.query.aff_code)
   storeOAuthAffiliateCode(affiliateCode)
   window.sessionStorage.setItem(EMAIL_OAUTH_PENDING_PROVIDER_KEY, provider)
-  const params: Record<string, string> = { redirect: redirectTo }
+  const params: Record<string, string> = {}
+  if (redirectTo) params.redirect = redirectTo
   if (affiliateCode) {
     params.aff_code = affiliateCode
   }
