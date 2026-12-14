@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -45,6 +46,7 @@ func TestAdminAuthJWTValidatesTokenVersion(t *testing.T) {
 	router := gin.New()
 	router.Use(gin.HandlerFunc(NewAdminAuthMiddleware(authService, userService, nil, nil)))
 	router.GET("/t", func(c *gin.Context) {
+		require.Equal(t, admin.ID, c.Request.Context().Value(ctxkey.UserID))
 		c.JSON(http.StatusOK, gin.H{"ok": true})
 	})
 

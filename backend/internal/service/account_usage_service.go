@@ -799,7 +799,7 @@ func (s *AccountUsageService) getOpenAIUsage(ctx context.Context, account *Accou
 	now := time.Now()
 	usage := &UsageInfo{Source: "passive"}
 
-	if account == nil {
+	if account == nil || account.IsOpenAISIWC() {
 		return usage, nil
 	}
 

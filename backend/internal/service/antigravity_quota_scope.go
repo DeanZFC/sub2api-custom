@@ -38,7 +38,7 @@ func (a *Account) IsSchedulableForModelWithContext(ctx context.Context, requeste
 	if a == nil {
 		return false
 	}
-	if !a.IsSchedulable() || a.ActiveTestModelBlocked(activePassRateRoutingModel(ctx, requestedModel)) {
+	if !a.SIWCAllowed(ctx) || !a.IsSchedulable() || a.ActiveTestModelBlocked(activePassRateRoutingModel(ctx, requestedModel)) {
 		return false
 	}
 	if a.isModelRateLimitedWithContext(ctx, requestedModel) {

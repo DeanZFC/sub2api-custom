@@ -22,6 +22,20 @@ func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL 
 	if attempt, _ := request.Context().Value(groupSmartWSAttemptKey{}).(*groupSmartWSAttempt); attempt != nil && attempt.sent.Load() {
 		return nil, finishGroupSmartWSAttempt(attempt, errSmartWSAlreadyDispatched)
 	}
+	if account.IsOpenAISIWC() {
+		// Both SIWC transports use the fixed public endpoint, without Codex
+		// plugins, tickets or the shared Codex connection pool.
+		if !account.SIWCAllowed(request.Context()) || request.Method != http.MethodPost || request.URL == nil || request.URL.String() != openaiPlatformAPIURL {
+			return nil, errors.New("invalid SIWC Responses target")
+		}
+		if err := validateManagedAccountProxy(account, account.Proxy); err != nil {
+			return nil, err
+		}
+		if resp, handled, err := s.trySIWCHTTPWebSocket(request, proxyURL, account); handled {
+			return resp, err
+		}
+		return s.httpUpstream.Do(request, proxyURL, account.ID, account.Concurrency)
+	}
 	// Resolve ticket policy at the final native send boundary, after request identity
 	// normalization and before opening a network connection. All HTTP aliases share it.
 	if request != nil && account != nil && account.IsOpenAIOAuthLike() && s.openAICodexTicketEnabledContext(request.Context()) {
@@ -165,7 +179,7 @@ func (s *AccountTestService) sendOpenAIAccountTestUpstream(request *http.Request
 	if err := validateOpenAIIPv6Route(account, proxyURL); err != nil {
 		return nil, err
 	}
-	if s.pluginManager != nil && !account.IsManagedIPv6Bound() {
+	if s.pluginManager != nil && !account.IsOpenAISIWC() && !account.IsManagedIPv6Bound() {
 		response, handled, err := s.pluginManager.RoundTripOpenAIOAuth(request.Context(), request, proxyURL, account)
 		if handled {
 			return response, err

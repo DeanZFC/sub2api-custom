@@ -32,7 +32,7 @@ func resolveCredentialAccount(ctx context.Context, repo AccountRepository, accou
 	if parent.hasRetiredOAuthClient() {
 		return nil, errRetiredOAuthClient
 	}
-	if !parent.IsOpenAIOAuth() {
+	if !parent.IsOpenAIOAuth() || parent.IsOpenAISIWC() {
 		return nil, fmt.Errorf("spark shadow parent %d is not OpenAI OAuth", parent.ID)
 	}
 	return parent, nil

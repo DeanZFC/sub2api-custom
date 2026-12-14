@@ -157,3 +157,8 @@ func TestSchedulerMetadataAccountDropsInvalidUpstreamBillingProbe(t *testing.T) 
 		require.NotContains(t, metadata.Extra, service.UpstreamBillingProbeExtraKey)
 	}
 }
+
+func TestFilterSchedulerCredentialsSIWC(t *testing.T) {
+	projected := filterSchedulerCredentials(map[string]any{"oauth_client": "siwc", "siwc_owner_id": "42", "access_token": "test", "refresh_token": "test", "siwc_subject": "test"})
+	require.Equal(t, map[string]any{"oauth_client": "siwc", "siwc_owner_id": "42"}, projected)
+}

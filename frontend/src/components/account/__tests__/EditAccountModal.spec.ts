@@ -356,6 +356,25 @@ describe('EditAccountModal', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  it('preserves SIWC transport and leaves Codex-only settings out of the edit', async () => {
+    const account = buildOpenAIOAuthParentAccount()
+    account.credentials = { oauth_client: 'siwc' }
+    account.extra = { openai_oauth_responses_websockets_v2_mode: 'passthrough' }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    expect(wrapper.find('[data-testid="auto-reset-credit-settings"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="edit-openai-passthrough-toggle"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="edit-openai-ws-mode-select"]').exists()).toBe(true)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    const payload = updateAccountMock.mock.calls[0]?.[1]
+    expect(payload.extra.openai_oauth_responses_websockets_v2_mode).toBe('passthrough')
+    expect(payload.extra.auto_reset_credit_enabled).toBeUndefined()
+    expect(payload.credentials.oauth_client).toBe('siwc')
+    wrapper.unmount()
+  })
+
   it('preserves quality protection when saving unrelated account settings', async () => {
     const account = { ...buildAccount(), status: 'quality_paused', schedulable: false }
     updateAccountMock.mockReset().mockResolvedValue(account)

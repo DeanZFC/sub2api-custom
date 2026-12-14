@@ -360,6 +360,9 @@ func openAICompositePoolAllowsAccount(ctx context.Context, account *Account) boo
 // 单平台请求保持原 NormalizeOpenAICompatiblePlatform 相等语义；
 // 池请求改为候选池成员校验（池 immutable，选号/重试不塌缩）。
 func openAISchedulingPlatformMatchesAccount(ctx context.Context, account *Account, platform string) bool {
+	if !account.SIWCAllowed(ctx) {
+		return false
+	}
 	if openAICompositePoolActive(ctx) {
 		return openAICompositePoolAllowsAccount(ctx, account)
 	}
@@ -379,6 +382,9 @@ func openAISchedulingPlatformMatchesAccount(ctx context.Context, account *Accoun
 // requireCompact 透传给上游 supportsOpenAIRequestModel：GPT-5.5 退役判定按
 // compact 语义解析公开别名投影后的上游模型名。
 func openAISchedulingModelSupported(ctx context.Context, account *Account, requestedModel string, requireCompact bool) bool {
+	if account.IsOpenAISIWC() && (requireCompact || isOpenAIImageModel(requestedModel)) {
+		return false
+	}
 	if account == nil || requestedModel == "" {
 		return true
 	}

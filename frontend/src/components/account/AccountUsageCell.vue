@@ -125,6 +125,18 @@
       </ClaudeResetCreditsCell>
     </template>
 
+    <template v-else-if="isSIWCAccount(account)">
+      <div v-if="todayStats" class="text-xs text-gray-500 dark:text-gray-400">
+        {{ t('admin.accounts.oauth.siwc.today', { requests: formatKeyRequests, tokens: formatKeyTokens }) }}
+      </div>
+      <a
+        href="https://chatgpt.com/settings/usage"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="text-xs text-primary-600 hover:underline dark:text-primary-400"
+      >{{ t('admin.accounts.oauth.siwc.manage') }}</a>
+    </template>
+
     <!-- OpenAI OAuth accounts: single source from /usage API -->
     <template v-else-if="account.platform === 'openai' && account.type === 'oauth'">
       <div
@@ -780,6 +792,7 @@
 </template>
 
 <script setup lang="ts">
+import { isSIWCAccount } from '@/utils/siwc'
 import { ref, computed, onMounted, onBeforeUnmount, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
@@ -889,6 +902,7 @@ const showUsageWindows = computed(() => {
 })
 
 const shouldFetchUsage = computed(() => {
+  if (isSIWCAccount(props.account)) return false
   if (props.account.platform === 'anthropic') {
     return props.account.type === 'oauth' || props.account.type === 'setup-token'
   }

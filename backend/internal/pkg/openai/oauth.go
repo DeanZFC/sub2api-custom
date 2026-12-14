@@ -41,12 +41,13 @@ const (
 
 // OAuthSession stores OAuth flow state for OpenAI
 type OAuthSession struct {
-	State        string    `json:"state"`
-	CodeVerifier string    `json:"code_verifier"`
-	ClientID     string    `json:"client_id,omitempty"`
-	ProxyURL     string    `json:"proxy_url,omitempty"`
-	RedirectURI  string    `json:"redirect_uri"`
-	CreatedAt    time.Time `json:"created_at"`
+	SIWC         *SIWCRegistration `json:"-"`
+	State        string            `json:"state"`
+	CodeVerifier string            `json:"code_verifier"`
+	ClientID     string            `json:"client_id,omitempty"`
+	ProxyURL     string            `json:"proxy_url,omitempty"`
+	RedirectURI  string            `json:"redirect_uri"`
+	CreatedAt    time.Time         `json:"created_at"`
 }
 
 // SessionStore manages OAuth sessions in memory
@@ -88,6 +89,17 @@ func (s *SessionStore) Get(sessionID string) (*OAuthSession, bool) {
 		return nil, false
 	}
 	return session, true
+}
+
+// Consume atomically retires a validated one-time session.
+func (s *SessionStore) Consume(id string, expected *OAuthSession) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if expected == nil || s.sessions[id] != expected || time.Since(expected.CreatedAt) > SessionTTL {
+		return false
+	}
+	delete(s.sessions, id)
+	return true
 }
 
 // Delete removes a session

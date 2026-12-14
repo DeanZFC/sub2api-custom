@@ -14,6 +14,8 @@ import (
 
 // OpenAIOAuthService handles OpenAI OAuth authentication flows
 type OpenAIOAuthService struct {
+	siwcTokenRequest     siwcTokenRequest
+	siwcRefreshAPI       *OAuthRefreshAPI
 	sessionStore         *openai.SessionStore
 	proxyRepo            ProxyRepository
 	oauthClient          OpenAIOAuthClient
@@ -23,9 +25,10 @@ type OpenAIOAuthService struct {
 // NewOpenAIOAuthService creates a new OpenAI OAuth service
 func NewOpenAIOAuthService(proxyRepo ProxyRepository, oauthClient OpenAIOAuthClient) *OpenAIOAuthService {
 	return &OpenAIOAuthService{
-		sessionStore: openai.NewSessionStore(),
-		proxyRepo:    proxyRepo,
-		oauthClient:  oauthClient,
+		sessionStore:     openai.NewSessionStore(),
+		siwcTokenRequest: openai.SIWCTokenRequest,
+		proxyRepo:        proxyRepo,
+		oauthClient:      oauthClient,
 	}
 }
 
@@ -113,6 +116,8 @@ func (s *OpenAIOAuthService) GenerateAuthURLWithProxyURL(ctx context.Context, pr
 
 // OpenAIExchangeCodeInput represents the input for code exchange
 type OpenAIExchangeCodeInput struct {
+	OwnerID     int64
+	ClientID    string
 	SessionID   string
 	Code        string
 	State       string
@@ -122,6 +127,9 @@ type OpenAIExchangeCodeInput struct {
 
 // OpenAITokenInfo represents the token information for OpenAI
 type OpenAITokenInfo struct {
+	OAuthClient           string `json:"oauth_client,omitempty"`
+	SIWCGrant             string `json:"siwc_grant,omitempty"`
+	siwcCredentials       map[string]any
 	AccessToken           string `json:"access_token"`
 	RefreshToken          string `json:"refresh_token"`
 	IDToken               string `json:"id_token,omitempty"`
@@ -151,6 +159,10 @@ func (s *OpenAIOAuthService) ExchangeCode(ctx context.Context, input *OpenAIExch
 	}
 	if subtle.ConstantTimeCompare([]byte(input.State), []byte(session.State)) != 1 {
 		return nil, infraerrors.New(http.StatusBadRequest, "OPENAI_OAUTH_INVALID_STATE", "invalid oauth state")
+	}
+
+	if session.SIWC != nil {
+		return s.exchangeSIWC(ctx, input, session)
 	}
 
 	// Get proxy URL: prefer input.ProxyID, fallback to session.ProxyURL
@@ -362,6 +374,10 @@ func (s *OpenAIOAuthService) RefreshAccountToken(ctx context.Context, account *A
 		return nil, proxyErr
 	}
 
+	if account.IsOpenAISIWC() {
+		return s.refreshSIWC(ctx, account, proxyURL)
+	}
+
 	accessToken := account.GetCredential("access_token")
 	if account.IsOpenAIPersonalAccessToken() {
 		if accessToken == "" {
@@ -403,6 +419,9 @@ func (s *OpenAIOAuthService) RefreshAccountToken(ctx context.Context, account *A
 func (s *OpenAIOAuthService) BuildAccountCredentials(tokenInfo *OpenAITokenInfo) map[string]any {
 	creds := map[string]any{
 		"access_token": tokenInfo.AccessToken,
+	}
+	for k, v := range tokenInfo.siwcCredentials {
+		creds[k] = v
 	}
 	if tokenInfo.ExpiresAt > 0 {
 		creds["expires_at"] = time.Unix(tokenInfo.ExpiresAt, 0).Format(time.RFC3339)

@@ -1423,7 +1423,7 @@ func IsOpenAICodexTicketHarvestAccount(account *Account) bool {
 }
 
 func isNativeOpenAICodexTicketAccount(account *Account) bool {
-	return account != nil && account.IsOpenAIOAuthLike() && !account.IsShadow() && !account.IsRetiredVMRoute() && !account.hasRetiredOAuthClient() && !account.IsOpenAIPersonalAccessToken() && !account.IsOpenAIAgentIdentity()
+	return account != nil && account.IsOpenAIOAuthLike() && !account.IsOpenAISIWC() && !account.IsShadow() && !account.IsRetiredVMRoute() && !account.hasRetiredOAuthClient() && !account.IsOpenAIPersonalAccessToken() && !account.IsOpenAIAgentIdentity()
 }
 
 func (s *OpenAIGatewayService) isOpenAICodexTicketAccount(ctx context.Context, account *Account, models ...string) bool {

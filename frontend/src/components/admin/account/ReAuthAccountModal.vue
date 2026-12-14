@@ -127,10 +127,11 @@
         :session-id="currentSessionId"
         :loading="currentLoading"
         :error="currentError"
+        :siwc="isSIWC"
         :show-help="isAnthropic"
         :show-proxy-warning="isAnthropic"
         :show-cookie-option="isAnthropic"
-        :show-refresh-token-option="isOpenAI || isAntigravity || isGrok"
+        :show-refresh-token-option="(isOpenAI && !isSIWC) || isAntigravity || isGrok"
         :show-sso-option="isGrok"
         :show-email-password-option="false"
         :allow-multiple="false"
@@ -190,6 +191,7 @@
 </template>
 
 <script setup lang="ts">
+import { isSIWCAccount } from '@/utils/siwc'
 import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -248,6 +250,7 @@ const addMethod = ref<AddMethod>('oauth')
 const geminiOAuthType = ref<'code_assist' | 'google_one' | 'ai_studio'>('code_assist')
 
 // Computed - check platform
+const isSIWC = computed(() => isSIWCAccount(props.account))
 const isOpenAI = computed(() => props.account?.platform === 'openai')
 const isOpenAILike = computed(() => isOpenAI.value)
 const isGemini = computed(() => props.account?.platform === 'gemini')
@@ -370,7 +373,9 @@ const handleGenerateUrl = async () => {
   if (!props.account) return
 
   if (isOpenAILike.value) {
-    await openaiOAuth.generateAuthUrl(props.account.proxy_id)
+    await openaiOAuth.generateAuthUrl(
+      props.account.proxy_id, undefined, isSIWC.value ? { account_id: props.account.id } : undefined
+    )
   } else if (isGemini.value) {
     const creds = (props.account.credentials || {}) as Record<string, unknown>
     const tierId = typeof creds.tier_id === 'string' ? creds.tier_id : undefined

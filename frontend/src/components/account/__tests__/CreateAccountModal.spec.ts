@@ -47,6 +47,8 @@ vi.mock('@/api/admin', () => ({
   adminAPI: {
     accounts: {
       create: createAccountMock,
+      generateAuthUrl: vi.fn(),
+      exchangeCode: vi.fn(),
       probeUpstreamBilling: probeUpstreamBillingMock,
       previewUpstreamGroup,
       syncUpstreamModels: syncUpstreamModelsMock,
@@ -80,6 +82,7 @@ vi.mock('vue-i18n', async () => {
 })
 
 import CreateAccountModal from '../CreateAccountModal.vue'
+import { adminAPI } from '@/api/admin'
 
 const BaseDialogStub = defineComponent({
   name: 'BaseDialog',
@@ -90,6 +93,8 @@ const BaseDialogStub = defineComponent({
 const OAuthAuthorizationFlowStub = defineComponent({
   name: 'OAuthAuthorizationFlow',
   props: {
+    siwc: Boolean,
+    showRefreshTokenOption: Boolean,
     showManualOption: Boolean,
     showCodexSessionImportOption: Boolean,
     showAgentIdentityOption: Boolean,
@@ -97,6 +102,9 @@ const OAuthAuthorizationFlowStub = defineComponent({
     initialInputMethod: String,
   },
   data: () => ({ inputMethod: 'manual' }),
+  methods: {
+    reset() { this.inputMethod = 'manual' },
+  },
   emits: ['import-codex-session', 'import-codex-pat', 'validate-refresh-token'],
   template: `
     <div>
@@ -160,13 +168,13 @@ const ProxySelectorStub = defineComponent({
   `,
 })
 
-function mountModal(groups: any[] = []) {
+function mountModal(groups: any[] = [], realOAuth = false) {
   return mount(CreateAccountModal, {
     props: { show: true, proxies: [], groups },
     global: {
       stubs: {
         BaseDialog: BaseDialogStub,
-        OAuthAuthorizationFlow: OAuthAuthorizationFlowStub,
+        OAuthAuthorizationFlow: realOAuth ? false : OAuthAuthorizationFlowStub,
         ConfirmDialog: true,
         Select: true,
         Icon: true,
@@ -999,6 +1007,87 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     expect(flow.props('showAgentIdentityOption')).toBe(true)
     expect(flow.props('showCodexPatOption')).toBe(true)
     expect(flow.props('initialInputMethod')).toBe('manual')
+  })
+
+  it.each([
+    ['Sub2API', 'Sub2API'],
+    ['  桌面助手  ', '桌面助手'],
+    ['  ' + '🚀'.repeat(128) + '  ', '🚀'.repeat(128)],
+  ])('creates an SIWC account with an independent, trimmed agent name (case %#)', async (input, expected) => {
+    const wrapper = mountModal([], true)
+    const redirect = 'http://127.0.0.1:1455/auth/callback'
+    vi.mocked(adminAPI.accounts.generateAuthUrl).mockResolvedValueOnce({
+      auth_url: `https://auth.openai.com/oauth/authorize?redirect_uri=${encodeURIComponent(redirect)}&state=check`,
+      session_id: 'registration'
+    })
+    vi.mocked(adminAPI.accounts.exchangeCode).mockResolvedValueOnce({ oauth_client: 'siwc', siwc_grant: 'test-grant' })
+    await selectButtonByText(wrapper, 'OpenAI')
+    expect(wrapper.find('#siwc-agent-name').exists()).toBe(false)
+    await wrapper.get('[data-testid="openai-siwc"]').trigger('click')
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('My SIWC')
+    const agentName = wrapper.get<HTMLInputElement>('#siwc-agent-name')
+    expect(agentName.element.value).toBe('Sub2API')
+    await agentName.setValue(input)
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await selectButtonByText(wrapper, 'admin.accounts.oauth.openai.generateAuthUrl')
+    await flushPromises()
+    expect(adminAPI.accounts.generateAuthUrl).toHaveBeenLastCalledWith('/admin/openai/generate-auth-url', {
+      oauth_client: 'siwc', agent_name: expected
+    })
+    await wrapper.get('textarea').setValue(`${redirect}?code=proof&state=check&client_id=new-client`)
+    await selectButtonByText(wrapper, 'admin.accounts.oauth.completeAuth')
+    await flushPromises()
+    expect(createAccountMock).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'My SIWC',
+      platform: 'openai',
+      type: 'oauth',
+      credentials: expect.objectContaining({ oauth_client: 'siwc', siwc_grant: 'test-grant' }),
+      extra: expect.objectContaining({ openai_oauth_responses_websockets_v2_mode: 'passthrough' })
+    }))
+    wrapper.unmount()
+  })
+
+  it('blocks blank and oversized UTF-8 agent names only for SIWC and resets on close', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await wrapper.get('[data-testid="openai-siwc"]').trigger('click')
+    await wrapper.get('[data-tour="account-form-name"]').setValue('Local account')
+    for (const [value, error] of [
+      ['', 'agentNameRequired'],
+      [' 　', 'agentNameRequired'],
+      ['名'.repeat(171), 'agentNameTooLong'],
+    ]) {
+      await wrapper.get('#siwc-agent-name').setValue(value)
+      await wrapper.get('form#create-account-form').trigger('submit.prevent')
+      expect(wrapper.get('#siwc-agent-name-error').text()).toBe('admin.accounts.oauth.siwc.' + error)
+      expect(wrapper.findComponent(OAuthAuthorizationFlowStub).exists()).toBe(false)
+    }
+    await selectButtonByText(wrapper, 'OAuth')
+    expect(wrapper.find('#siwc-agent-name').exists()).toBe(false)
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    expect(wrapper.getComponent(OAuthAuthorizationFlowStub).props('siwc')).toBe(false)
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    await selectButtonByText(wrapper, 'OpenAI')
+    await wrapper.get('[data-testid="openai-siwc"]').trigger('click')
+    expect(wrapper.get<HTMLInputElement>('#siwc-agent-name').element.value).toBe('Sub2API')
+    wrapper.unmount()
+  })
+
+  it('uses the dedicated SIWC authorization flow without Codex imports', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await wrapper.get('[data-testid="openai-siwc"]').trigger('click')
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('My SIWC')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+
+    const flow = wrapper.getComponent(OAuthAuthorizationFlowStub)
+    expect(flow.props('siwc')).toBe(true)
+    expect(flow.props('showRefreshTokenOption')).toBe(false)
+    expect(flow.props('showCodexSessionImportOption')).toBe(false)
+    expect(flow.props('showAgentIdentityOption')).toBe(false)
+    expect(flow.props('showCodexPatOption')).toBe(false)
+    wrapper.unmount()
   })
 
   it.each([

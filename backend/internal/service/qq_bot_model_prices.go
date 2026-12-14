@@ -11,7 +11,6 @@ import (
 type qqBotModelPrices struct {
 	groups   GroupRepository
 	users    UserRepository
-	rates    UserGroupRateRepository
 	channels *ChannelService
 	billing  *BillingService
 	resolver *ModelPricingResolver
@@ -26,8 +25,8 @@ func (p *qqBotModelPrices) ModelPrice(ctx context.Context, model string, uid int
 	if err != nil {
 		return nil, err
 	}
+	// 绑定身份只决定可见分组，群内报价不读取个人倍率。
 	var user *User
-	rates := map[int64]float64{}
 	if uid > 0 {
 		user, err = p.users.GetByID(ctx, uid)
 		if err != nil {
@@ -35,10 +34,6 @@ func (p *qqBotModelPrices) ModelPrice(ctx context.Context, model string, uid int
 		}
 		if user == nil || !user.IsActive() || user.DeletedAt != nil {
 			return nil, ErrUserNotFound
-		}
-		rates, err = effectiveUserRates(ctx, p.rates, uid)
-		if err != nil {
-			return nil, err
 		}
 	}
 	sort.SliceStable(groups, func(i, j int) bool { return groups[i].ID < groups[j].ID })
@@ -90,29 +85,14 @@ func (p *qqBotModelPrices) ModelPrice(ctx context.Context, model string, uid int
 		if resolved.BasePricing == nil && resolved.Mode == BillingModeToken {
 			continue
 		}
-		rate := g.RateMultiplier
-		kind := "公开报价"
-		if user != nil {
-			kind = "本人报价"
-			if custom, ok := rates[g.ID]; ok {
-				rate = custom
-			}
-		}
-		if resolved.Mode == BillingModeToken || resolved.Mode == BillingModePerRequest {
-			rate *= g.PeakMultiplierAt(at)
-		} else if resolved.Mode == BillingModeImage && g.ImageRateIndependent {
-			rate = g.ImageRateMultiplier
-		} else if resolved.Mode == BillingModeVideo && g.VideoRateIndependent {
-			rate = g.VideoRateMultiplier
-		}
-		header := fmt.Sprintf("💰 **%s**\n模型：%s\n分组：%s\n倍率：%g×", kind, qqPriceLabel(model), qqPriceLabel(g.Name), rate)
+		header := fmt.Sprintf("💰 **默认价格（不含倍率）**\n模型：%s\n分组：%s", qqPriceLabel(model), qqPriceLabel(g.Name))
 		if billingModel != model {
 			header += "\n计费模型：" + qqPriceLabel(billingModel)
 		}
 		if g.IsSubscriptionType() {
 			header += "\n使用需有效订阅。"
 		}
-		lines, err := p.quotePriceLines(ctx, &g, billingModel, resolved, rate, at)
+		lines, err := p.quotePriceLines(ctx, &g, billingModel, resolved, at)
 		if err != nil {
 			return nil, err
 		}
@@ -130,15 +110,14 @@ func (p *qqBotModelPrices) ModelPrice(ctx context.Context, model string, uid int
 	return blocks, nil
 }
 
-func (p *qqBotModelPrices) quotePriceLines(ctx context.Context, g *Group, model string, r *ResolvedPricing, rate float64, at time.Time) ([]string, error) {
-	base := CostInput{Ctx: ctx, Model: model, Group: g, GroupID: &g.ID, RateMultiplier: rate, PricingAt: at, Resolver: p.resolver, Resolved: r}
+func (p *qqBotModelPrices) quotePriceLines(ctx context.Context, g *Group, model string, r *ResolvedPricing, at time.Time) ([]string, error) {
 	if r.Mode != BillingModeToken {
-		base.RequestCount = 1
+		base := CostInput{Ctx: ctx, Model: model, Group: g, GroupID: &g.ID, RateMultiplier: 1, RequestCount: 1, Resolver: p.resolver, Resolved: r}
 		cost, err := p.billing.CalculateCostUnified(base)
 		if err != nil {
 			return nil, err
 		}
-		lines := []string{fmt.Sprintf("默认：USD %.6f / 次", cost.ActualCost)}
+		lines := []string{fmt.Sprintf("默认：USD %.6f / 次", cost.TotalCost)}
 		for _, tier := range r.RequestTiers {
 			q := base
 			q.SizeTier = tier.TierLabel
@@ -151,71 +130,33 @@ func (p *qqBotModelPrices) quotePriceLines(ctx context.Context, g *Group, model 
 			if label == "" {
 				label = fmt.Sprintf("上下文 %d Token 起", tier.MinTokens+1)
 			}
-			lines = append(lines, fmt.Sprintf("%s：USD %.6f / 次", label, cost.ActualCost))
+			lines = append(lines, fmt.Sprintf("%s：USD %.6f / 次", label, cost.TotalCost))
 		}
 		return lines, nil
 	}
-	// Evaluate the billing function at tier boundaries, with one token in each
-	// component. Context size only selects the tier; it never creates a paid call.
-	points := []int{1}
-	if g.LongContextPricingEnabled {
-		for _, iv := range r.Intervals {
-			points = append(points, max(1, iv.MinTokens+1))
-			if iv.MaxTokens != nil {
-				points = append(points, *iv.MaxTokens+1)
-			}
-		}
-		if len(r.Intervals) == 0 && r.BasePricing != nil && r.BasePricing.LongContextInputThreshold > 0 {
-			n := r.BasePricing.LongContextInputThreshold + 1
-			if r.BasePricing.LongContextThresholdInclusive {
-				n--
-			}
-			points = append(points, n)
-		}
-	}
-	sort.Ints(points)
+
+	// 复用价卡的上下文档位和缓存计价，跳过统一计费入口叠加的渠道分时和 DeepSeek 峰谷倍率。
+	plan := p.billing.contextPricingBreakpoints(p.resolver, r, model)
+	applyLongContext := r.longContextPricingEnabled && len(r.Intervals) == 0
 	var lines []string
-	for i, n := range points {
-		if i > 0 && n == points[i-1] {
-			continue
+	for _, segment := range buildContextSegments(plan.bounds) {
+		n := segment.min + 1
+		pricing := p.resolver.GetIntervalPricing(r, n)
+		if pricing == nil {
+			return nil, ErrModelPricingUnavailable
 		}
-		values := make([]float64, 4)
-		for component := range values {
-			q := base
-			switch component {
-			case 0:
-				q.Tokens.InputTokens = n
-			case 1:
-				q.Tokens.InputTokens = n
-				q.Tokens.OutputTokens = 1
-			case 2:
-				q.Tokens.InputTokens = n - 1
-				q.Tokens.CacheReadTokens = 1
-			case 3:
-				q.Tokens.InputTokens = n - 1
-				q.Tokens.CacheCreationTokens = 1
-			}
-			cost, err := p.billing.CalculateCostUnified(q)
-			if err != nil {
-				return nil, err
-			}
-			switch component {
-			case 0:
-				values[component] = cost.InputCost / float64(n)
-			case 1:
-				values[component] = cost.OutputCost
-			case 2:
-				values[component] = cost.CacheReadCost
-			case 3:
-				values[component] = cost.CacheCreationCost
-			}
-			values[component] *= rate * 1e6
-		}
+		pricing = p.billing.applyModelSpecificPricingPolicyEx(model, pricing, r.Source == PricingSourceLiteLLM, at)
+		// 每次使用相同的上下文长度，避免把缓存 Token 加到输入上后跨档。
+		text := p.billing.computeTokenBreakdown(pricing, UsageTokens{InputTokens: n, OutputTokens: n}, 1, "", applyLongContext)
+		read := p.billing.computeTokenBreakdown(pricing, UsageTokens{CacheReadTokens: n}, 1, "", applyLongContext)
+		write := p.billing.computeTokenBreakdown(pricing, UsageTokens{CacheCreationTokens: n}, 1, "", applyLongContext)
+		perMillion := 1e6 / float64(n)
 		label := "基础档"
 		if n > 1 {
 			label = fmt.Sprintf("上下文 %d Token 起", n)
 		}
-		lines = append(lines, fmt.Sprintf("**%s**\n单位：USD / 百万 Token\n输入：%.6f\n输出：%.6f\n缓存读取：%.6f\n缓存写入（默认时长）：%.6f", label, values[0], values[1], values[2], values[3]))
+		lines = append(lines, fmt.Sprintf("**%s**\n单位：USD / 百万 Token\n输入：%.6f\n输出：%.6f\n缓存读取：%.6f\n缓存写入（默认时长）：%.6f", label,
+			text.InputCost*perMillion, text.OutputCost*perMillion, read.CacheReadCost*perMillion, write.CacheCreationCost*perMillion))
 	}
 	return lines, nil
 }

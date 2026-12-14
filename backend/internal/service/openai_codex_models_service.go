@@ -1435,7 +1435,7 @@ func accountCodexModelSupportsImageInput(account *Account, upstreamModel string)
 }
 
 func isOfficialOpenAICodexAccount(account *Account) bool {
-	if account == nil || account.Platform != PlatformOpenAI {
+	if account == nil || account.IsOpenAISIWC() || account.Platform != PlatformOpenAI {
 		return false
 	}
 	if account.IsOpenAIOAuth() {
@@ -1848,6 +1848,9 @@ func (s *OpenAIGatewayService) FetchCodexModelsManifest(ctx context.Context, acc
 	authToken := ""
 	useAPIKeyUpstream := false
 	appendModelsPath := false
+	if credAccount.IsOpenAISIWC() {
+		return nil, fmt.Errorf("SIWC uses the public models endpoint")
+	}
 	switch {
 	case credAccount.IsOpenAIOAuth():
 		authToken = strings.TrimSpace(credAccount.GetOpenAIAccessToken())

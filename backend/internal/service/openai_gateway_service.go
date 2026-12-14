@@ -517,6 +517,7 @@ type OpenAIGatewayService struct {
 	liveAttestation         liveattestation.Provider
 	liveAttestationCipher   SecretEncryptor
 
+	siwcSockets                    siwcSocketRegistry
 	openaiWSPoolOnce               sync.Once
 	openaiWSStateStoreOnce         sync.Once
 	openaiSchedulerOnce            sync.Once
@@ -791,6 +792,7 @@ func (s *OpenAIGatewayService) CloseOpenAIWSPool() {
 	if s == nil {
 		return
 	}
+	s.siwcSockets.close()
 	s.openaiCompatSessionResponses.Close()
 	s.openaiCompatAnthropicDigestSessions.Close()
 	if s.openaiWSPool != nil {
@@ -1305,7 +1307,13 @@ func (s *OpenAIGatewayService) GetAccessToken(ctx context.Context, account *Acco
 		if err != nil {
 			return "", "", err
 		}
+		if credAccount.IsOpenAISIWC() {
+			return "", "", errors.New("SIWC does not support credential shadows")
+		}
 		account = credAccount
+	}
+	if !account.SIWCAllowed(ctx) {
+		return "", "", errSIWCResponsesOnly
 	}
 	if err := rejectRetiredVMAccount(ctx, s.accountRepo, account); err != nil {
 		return "", "", err

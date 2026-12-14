@@ -443,6 +443,26 @@ func NewOpenAIGatewayHandler(
 	}
 }
 
+// A SIWC continuation needs the original account and its live upstream socket.
+// The transport checks the socket. Reject fallback selections before forwarding.
+func matchesSIWCResponseAccount(boundID int64, selection *service.AccountSelectionResult, stickyPreviousHit bool) bool {
+	if boundID == 0 {
+		return true
+	}
+	return stickyPreviousHit && selection != nil && selection.Account != nil &&
+		selection.Account.ID == boundID && selection.Account.IsOpenAISIWC()
+}
+
+func (h *OpenAIGatewayHandler) checkSIWCHTTPContinuation(c *gin.Context, boundID int64, selection *service.AccountSelectionResult, stickyPreviousHit, streamStarted bool) bool {
+	if matchesSIWCResponseAccount(boundID, selection, stickyPreviousHit) {
+		return true
+	}
+	releaseCompositePoolSelection(selection)
+	h.handleStreamingAwareErrorWithCode(c, http.StatusBadRequest, "invalid_request_error",
+		"previous_response_not_found", "Original SIWC connection unavailable. Resend the full input history without previous_response_id.", streamStarted, false)
+	return false
+}
+
 // Responses handles OpenAI Responses API endpoint
 // POST /openai/v1/responses
 func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
@@ -509,6 +529,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	}
 	legacyCompact := service.IsOpenAIResponsesCompactPath(c)
 	nativeV2 := isBareOpenAIResponsesPath(c) && isOpenAIRemoteCompactionV2Request(body)
+	if !nativeV2 && isBareOpenAIResponsesPath(c) {
+		c.Request = c.Request.WithContext(service.WithSIWCResponses(c.Request.Context()))
+	}
 	if nativeV2 {
 		// 原生 v2 压缩出站前补注 x-codex-beta-features: remote_compaction_v2，
 		// 与真实 Codex 线型一致（网关链剥头后本级负责恢复，#5586）。
@@ -587,6 +610,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	}
 	reqLog = reqLog.With(zap.String("model", reqModel), zap.Bool("stream", reqStream))
 	previousResponseID := ingressFields.PreviousResponseID
+	var siwcResponseAccountID int64
 	if previousResponseID != "" {
 		previousResponseIDKind := service.ClassifyOpenAIPreviousResponseIDKind(previousResponseID)
 		reqLog = reqLog.With(
@@ -620,6 +644,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "previous_response_id is not available for this user")
 			return
 		}
+		siwcResponseAccountID = h.gatewayService.SIWCResponseAccount(c.Request.Context(), groupID, previousResponseID)
 	}
 	service.SetOpenAIHTTPResponseOwner(c, subject.UserID, apiKey.ID)
 
@@ -856,6 +881,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			}
 			return
 		}
+		if !h.checkSIWCHTTPContinuation(c, siwcResponseAccountID, selection, scheduleDecision.StickyPreviousHit, streamStarted) {
+			return
+		}
 		if selection == nil || selection.Account == nil {
 			cls := classifyNoAccountErrorFromGin(c, h.gatewayService, apiKey, reqModel, reqModel, requestPlatform)
 			if !cls.ModelNotFound {
@@ -901,10 +929,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 				"previous_response_id belongs to a response owned by a different account; continue on the account that owns this response state or start a new response", streamStarted)
 			return
 		}
-		// 仅实际 openai 平台账号要求 API-key 才支持 HTTP continuation；
-		// pool 请求的 requestPlatform 归一化恒为 openai，不得作为判据
-		// （否则 sticky 命中的 CN/OpenCode 账号会被误排除）。
-		if previousResponseID != "" && account.Platform == service.PlatformOpenAI && !account.IsOpenAIApiKey() {
+		// Only an exact SIWC binding can continue over an upstream WebSocket.
+		// Keep the existing platform check for composite CN/OpenCode accounts.
+		if previousResponseID != "" && siwcResponseAccountID == 0 && account.Platform == service.PlatformOpenAI && !account.IsOpenAIApiKey() {
 			// The public Responses HTTP API supports previous_response_id on API-key
 			// accounts. OAuth/SetupToken upstreams do not, so keep searching instead
 			// of silently deleting continuation state from a mixed account pool.
@@ -2950,6 +2977,9 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 		return
 	}
 	setOpenAIClientTransportWS(c)
+	if isBareOpenAIResponsesPath(c) {
+		c.Request = c.Request.WithContext(service.WithSIWCResponses(c.Request.Context()))
+	}
 
 	apiKey, ok := middleware2.GetAPIKeyFromContext(c)
 	if !ok {
@@ -2973,6 +3003,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 		return
 	}
 
+	service.SetOpenAIHTTPResponseOwner(c, subject.UserID, apiKey.ID)
 	reqLog := requestLogger(
 		c,
 		"handler.openai_gateway.responses_ws",
@@ -3146,6 +3177,19 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	if previousResponseID != "" && previousResponseIDKind == service.OpenAIPreviousResponseIDKindMessageID {
 		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "previous_response_id must be a response.id (resp_*), not a message id")
 		return
+	}
+	var siwcResponseAccountID int64
+	if previousResponseID != "" {
+		groupID := derefGroupID(apiKey.GroupID)
+		siwcResponseAccountID = h.gatewayService.SIWCResponseAccount(ctx, groupID, previousResponseID)
+		if siwcResponseAccountID != 0 {
+			owned, err := h.gatewayService.ValidateOpenAIHTTPResponseOwner(ctx, groupID, previousResponseID, subject.UserID, apiKey.ID)
+			if err != nil || !owned {
+				writePreviousResponseNotFoundWSError(ctx, wsConn)
+				closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "previous_response_not_found")
+				return
+			}
+		}
 	}
 	firstMessageToolCoverage := service.AnalyzeToolCallOutputContextCoverageBytes(firstMessage)
 	previousResponseCanMove := !firstMessageToolCoverage.HasFunctionCallOutput || firstMessageToolCoverage.ContextCoversAllCallIDs
@@ -3407,7 +3451,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 		// Re-evaluated on every selection: a current-turn failover replay clears
 		// previousResponseID because the retry payload already carries the full
 		// input, so it must not be held to the original continuation chain.
-		strictPreviousResponseAffinity := previousResponseID != "" && requestPlatform == service.PlatformOpenAI
+		strictPreviousResponseAffinity := previousResponseID != "" && (requestPlatform == service.PlatformOpenAI || siwcResponseAccountID != 0)
 		schedulePreviousResponseCanMove := previousResponseCanMove && !strictPreviousResponseAffinity
 		reqLog.Debug("openai.websocket_account_selecting", zap.Int("excluded_account_count", len(failedAccountIDs)))
 		selectionCtx, cancelSelection := recovery.waitContext(wsSelectionCtx)
@@ -3478,11 +3522,9 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				continue
 			}
 		}
-		if strictPreviousResponseAffinity && !scheduleDecision.StickyPreviousHit {
-			if selection.ReleaseFunc != nil {
-				selection.ReleaseFunc()
-				selection.ReleaseFunc = nil
-			}
+		if (strictPreviousResponseAffinity && !scheduleDecision.StickyPreviousHit) ||
+			!matchesSIWCResponseAccount(siwcResponseAccountID, selection, scheduleDecision.StickyPreviousHit) {
+			releaseCompositePoolSelection(selection)
 			reqLog.Warn("openai.websocket_previous_response_not_found",
 				zap.Int64("account_id", account.ID),
 				zap.String("schedule_layer", scheduleDecision.Layer),
@@ -3972,6 +4014,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 						retryTurnKey = admitted
 					}
 					previousResponseID = ""
+					siwcResponseAccountID = 0
 					retryModPayload := retryPayload
 					if len(retryModPayload) == 0 {
 						retryModPayload = wsAttemptMessage

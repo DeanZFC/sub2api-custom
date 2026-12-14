@@ -1932,7 +1932,7 @@ type openAIResponsesCompatibilityOptions struct {
 
 func normalizeOpenAIResponsesCompatibilityBodyWithOptions(body []byte, account *Account, opts openAIResponsesCompatibilityOptions) ([]byte, bool, error) {
 	responsesLite := opts.ResponsesLite
-	if account == nil || !account.IsOpenAI() {
+	if account == nil || !account.IsOpenAI() || account.IsOpenAISIWC() {
 		return body, false, nil
 	}
 	normalized := body

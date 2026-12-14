@@ -263,7 +263,13 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	capacityFailoverSuppressedLogged := false
 	failedMessage := ""
 	clientOutputStarted := false
-	codexFailureTerminal := account != nil && account.IsOpenAIOAuthLike()
+	siwcPrewarm := false
+	if account.IsOpenAISIWC() && resp.Request != nil {
+		if client, _ := resp.Request.Context().Value(siwcHTTPClientKey{}).(*siwcHTTPClient); client != nil {
+			siwcPrewarm = client.prewarm
+		}
+	}
+	codexFailureTerminal := account != nil && account.IsOpenAIOAuthLike() && !account.IsOpenAISIWC()
 	upstreamRequestID := strings.TrimSpace(resp.Header.Get("x-request-id"))
 	var streamEarlyErr error
 	terminalFailurePending := false
@@ -636,6 +642,19 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				// A dispatched WS bare error can still be followed by the authoritative
 				// failed terminal, even when the turn used no tokens.
 				deliverFailure := openAIStreamClientOutputStarted(c, clientOutputStarted) || failedUsage != nil || (sawBareError && groupSmartWSDispatched(ctx))
+				if account.IsOpenAISIWC() {
+					if status := siwcResponseErrorStatus(dataBytes); status != 0 {
+						headers := siwcHTTPEventHeaders(resp.Header, dataBytes)
+						if !deliverFailure {
+							sawFailedEvent = true
+							streamEarlyErr = s.writeSIWCError(ctx, c, account, headers, status, dataBytes)
+							return
+						}
+						if status == http.StatusTooManyRequests && !afterOutputFailureRecorded {
+							s.recordSIWCLimit(ctx, account, headers)
+						}
+					}
+				}
 				if !deliverFailure && !cyberHit {
 					if compactErr := newOpenAICompactFallbackSignal(c, dataBytes, failedMessage); compactErr != nil {
 						sawFailedEvent = true
@@ -649,7 +668,9 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 						// Defer account health updates so the pair is applied once.
 						bareErrorAccountSideEffectsPending = true
 					} else {
-						s.handleOpenAIStreamTerminalAccountSideEffects(c, account, dataBytes, failedMessage, resp.Header, mappedModel)
+						if !account.IsOpenAISIWC() {
+							s.handleOpenAIStreamTerminalAccountSideEffects(c, account, dataBytes, failedMessage, resp.Header, mappedModel)
+						}
 						bareErrorAccountSideEffectsPending = false
 						if !afterOutputFailureRecorded {
 							// Once semantic output is committed, failover replay is unsafe. Keep
@@ -808,7 +829,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			// is already unconditional.
 			if account != nil && (account.Platform == PlatformOpenAI || account.Platform == PlatformGrok) &&
 				(eventType == "response.completed" || eventType == "response.done") &&
-				!sawFailedEvent && !responsesSemanticOutputSeen && !clientOutputStarted &&
+				!siwcPrewarm && !sawFailedEvent && !responsesSemanticOutputSeen && !clientOutputStarted &&
 				openAIResponsesCompletedEventIsEmpty(dataBytes, usage) {
 				sawTerminalEvent = true
 				streamEarlyErr = newOpenAIResponsesEmptyCompletedFailoverError(c, account, upstreamRequestID)
@@ -1804,6 +1825,9 @@ func (s *OpenAIGatewayService) bindHTTPResponseAccount(ctx context.Context, c *g
 
 	groupID := getOpenAIGroupIDFromContext(c)
 	ttl := s.openAIWSResponseStickyTTL()
+	if account.IsOpenAISIWC() {
+		logOpenAIWSBindResponseAccountWarn(groupID, account.ID, responseID, store.BindResponseAccount(bindCtx, groupID, "siwc:"+responseID, account.ID, ttl))
+	}
 	logOpenAIWSBindResponseAccountWarn(groupID, account.ID, responseID, store.BindResponseAccount(bindCtx, groupID, responseID, account.ID, ttl))
 	if rawOwner, ok := c.Get(openAIHTTPResponseOwnerContextKey); ok {
 		if owner, ok := rawOwner.(openAIHTTPResponseOwner); ok && owner.userID > 0 && owner.apiKeyID > 0 {
@@ -2110,6 +2134,11 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 	bodyText := string(body)
 	terminalType, terminalPayload, terminalOK := extractOpenAISSETerminalEvent(bodyText)
 	if terminalOK && (terminalType == "response.failed" || terminalType == "error") {
+		if account.IsOpenAISIWC() {
+			if status := siwcResponseErrorStatus(terminalPayload); status != 0 {
+				return nil, s.writeSIWCError(c.Request.Context(), c, account, siwcHTTPEventHeaders(resp.Header, terminalPayload), status, terminalPayload)
+			}
+		}
 		msg := extractOpenAISSEErrorMessage(terminalPayload)
 		if msg == "" {
 			msg = "Upstream compact response failed"

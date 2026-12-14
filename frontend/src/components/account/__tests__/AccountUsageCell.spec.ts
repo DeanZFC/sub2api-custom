@@ -113,6 +113,17 @@ const cnUsageCellStubs = {
 }
 
 describe('AccountUsageCell', () => {
+  it('links to ChatGPT usage without fetching Codex quota for SIWC', async () => {
+    getUsage.mockClear()
+    const wrapper = mount(AccountUsageCell, {
+      props: { account: makeAccount({ platform: 'openai', credentials: { oauth_client: 'siwc' } }) }
+    })
+    await flushPromises()
+    expect(wrapper.get('a[href="https://chatgpt.com/settings/usage"]').exists()).toBe(true)
+    expect(getUsage).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('shows small nonzero Antigravity quota usage', async () => {
     getUsage.mockResolvedValue({
       antigravity_quota: {

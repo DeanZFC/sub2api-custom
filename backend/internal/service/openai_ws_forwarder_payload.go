@@ -34,6 +34,9 @@ func (s *OpenAIGatewayService) buildOpenAIResponsesWSURL(account *Account) (stri
 	switch account.Type {
 	case AccountTypeOAuth:
 		targetURL = chatgptCodexURL
+		if account.IsOpenAISIWC() {
+			targetURL = openaiPlatformAPIURL
+		}
 	case AccountTypeSetupToken:
 		if account.IsOpenAIOAuthLike() {
 			targetURL = chatgptCodexURL
@@ -93,6 +96,12 @@ func (s *OpenAIGatewayService) buildOpenAIWSHeaders(
 		headers.Set("authorization", "Bearer "+token)
 	}
 
+	if account != nil && account.IsOpenAISIWC() {
+		if !account.SIWCAllowed(ctx) || strings.TrimSpace(token) == "" {
+			return nil, openAIWSSessionHeaderResolution{}, errors.New("invalid SIWC authorization")
+		}
+		return headers, openAIWSSessionHeaderResolution{}, nil
+	}
 	sessionResolution := resolveOpenAIWSSessionHeaders(c, promptCacheKey)
 	if c != nil && c.Request != nil {
 		if v := strings.TrimSpace(c.Request.Header.Get("accept-language")); v != "" {

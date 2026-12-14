@@ -1421,6 +1421,27 @@ export default {
         batchPartialSuccess: 'Partial success: {success} succeeded, {failed} failed',
         batchFailed: 'Batch creation failed',
         // OpenAI specific
+        siwc: {
+          title: 'Sign in with ChatGPT · SIWC',
+          personal: 'Any user in a group containing this account can use it. Eligible requests count toward the ChatGPT plan, so only share it with trusted users.',
+          agentName: 'Agent name',
+          agentNameHint: 'Use the actual name of your app, up to 512 UTF-8 bytes. ChatGPT displays it during authorization. It is separate from your local account name.',
+          agentNameRequired: 'Enter an agent name. Spaces alone are not allowed.',
+          agentNameTooLong: 'Shorten the agent name to 512 UTF-8 bytes or fewer.',
+          followSteps: 'Allow the app to use your ChatGPT plan.',
+          openUrlDesc: 'Sign in to your own ChatGPT account and check the app name and workspace before granting access to your plan.',
+          importantNotice: 'After approval, the browser redirects to 127.0.0.1. Copy the entire URL from the address bar even if the page fails to load.',
+          step3EnterCode: 'Paste the full callback URL',
+          authCodeDesc: 'Keep all query parameters. The first sign-in requires the client ID returned by OpenAI.',
+          authCode: 'Callback URL',
+          authCodePlaceholder: 'http://127.0.0.1:1455/auth/callback?…',
+          authCodeHint: 'This URL contains temporary authorization data. Keep it private.',
+          invalidCallback: 'Paste the full callback URL for this sign-in. If you generated a new link, sign in again.',
+          manage: 'Manage ChatGPT plan usage and access',
+          today: 'Today · {requests} requests · {tokens} tokens',
+          wsHint: 'When both the instance and account enable WebSocket, HTTP requests prefer it upstream and support prewarming. HTTP and WebSocket clients can resume on the original upstream socket using its latest response ID. Send the full history without an ID if the socket expires or the upstream uses SSE.',
+          revoke: 'After deleting a local account, revoke access in ChatGPT settings if needed.'
+        },
         openai: {
           title: 'OpenAI Account Authorization',
           followSteps: 'Follow these steps to complete OpenAI account authorization:',

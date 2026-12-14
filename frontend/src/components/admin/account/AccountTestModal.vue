@@ -74,7 +74,7 @@
         />
       </div>
 
-      <div v-if="isOpenAIAccount" class="space-y-1.5">
+      <div v-if="isOpenAIAccount && !isSIWCAccount(account)" class="space-y-1.5">
         <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
           {{ t('admin.accounts.openai.testMode') }}
         </label>
@@ -355,6 +355,7 @@
 </template>
 
 <script setup lang="ts">
+import { isSIWCAccount } from '@/utils/siwc'
 import { computed, ref, watch, nextTick, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -772,7 +773,7 @@ const loadAvailableModels = async () => {
     if (generation !== modelLoadGeneration || props.account?.id !== accountID) return
     availableModels.value = props.account.platform === 'gemini' || props.account.platform === 'antigravity'
       ? sortTestModels(models)
-      : models
+      : isSIWCAccount(props.account) ? models.filter(model => !model.id.toLowerCase().startsWith('gpt-image-')) : models
     // Default selection by platform
     if (availableModels.value.length > 0) {
       if (props.account.platform === 'gemini') {

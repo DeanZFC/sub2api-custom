@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""Run Codex against local Sub2API with explicit tools for this invocation."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+def main():
+    bundled = Path("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
+    cli = os.environ.get("CODEX_BIN") or (str(bundled) if bundled.is_file() else shutil.which("codex"))
+    if not cli:
+        sys.exit("找不到 Codex CLI。请用 CODEX_BIN 指定可执行文件。")
+    args = sys.argv[1:]
+    if args in (["--help"], ["-h"], ["--version"]):
+        return subprocess.call([cli, *args])
+    if not os.environ.get("SUB2API_API_KEY"):
+        sys.exit("请先在当前终端设置本地 Sub2API 的 SUB2API_API_KEY 环境变量。")
+    with tempfile.TemporaryDirectory(prefix="sub2api-siwc-") as directory:
+        catalog = json.loads(subprocess.check_output([cli, "debug", "models", "--bundled"]))
+        if not isinstance(catalog.get("models"), list) or not catalog["models"]:
+            sys.exit("无法读取 Codex 自带的模型目录。")
+        for model in catalog["models"]:
+            model["supports_search_tool"] = False
+        path = Path(directory).resolve() / "models.json"
+        path.write_text(json.dumps(catalog, ensure_ascii=False), encoding="utf-8")
+        # The CLI resolves the key from its environment. Never embed it in
+        # configuration files, the catalog, command line or diagnostics.
+        command = [
+            cli, "-c", "model_catalog_json=" + json.dumps(str(path)),
+            "-c", 'model_provider="sub2api_siwc_local"',
+            "-c", 'model_providers.sub2api_siwc_local={name="Sub2API SIWC",base_url="http://127.0.0.1:38080/v1",wire_api="responses",env_key="SUB2API_API_KEY",supports_websockets=false}',
+        ]
+        return subprocess.call([*command, *args])
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(f"无法启动本地 SIWC 客户端。{error}")
+    except KeyboardInterrupt:
+        sys.exit(130)

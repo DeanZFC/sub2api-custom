@@ -92,3 +92,63 @@ describe('useOpenAIOAuth.exchangeAuthCode', () => {
     )
   })
 })
+
+describe('SIWC OAuth', () => {
+  const redirect = 'http://127.0.0.1:1455/auth/callback'
+  const auth = new URL('https://auth.openai.com/oauth/authorize')
+  auth.searchParams.set('state', 'expected')
+  auth.searchParams.set('redirect_uri', redirect)
+
+  async function start(registration: { agent_name: string } | { account_id: number }) {
+    vi.mocked(adminAPI.accounts.generateAuthUrl).mockResolvedValueOnce({
+      auth_url: auth.href,
+      session_id: 'siwc-session'
+    })
+    const oauth = useOpenAIOAuth()
+    expect(await oauth.generateAuthUrl(undefined, undefined, registration)).toBe(true)
+    expect(adminAPI.accounts.generateAuthUrl).toHaveBeenLastCalledWith(
+      '/admin/openai/generate-auth-url', { oauth_client: 'siwc', ...registration }
+    )
+    return oauth
+  }
+
+  it('redeems the full first-sign-in callback and only retains the server grant', async () => {
+    const oauth = await start({ agent_name: 'Sub2API' })
+    vi.mocked(adminAPI.accounts.exchangeCode).mockResolvedValueOnce({
+      oauth_client: 'siwc', siwc_grant: 'grant', email: 'owner@example.test'
+    })
+    const token = await oauth.exchangeAuthCode(
+      `${redirect}?code=proof&state=expected&client_id=issued-client`, 'siwc-session', 'expected'
+    )
+    expect(adminAPI.accounts.exchangeCode).toHaveBeenLastCalledWith('/admin/openai/exchange-code', {
+      session_id: 'siwc-session', code: 'proof', state: 'expected', client_id: 'issued-client'
+    })
+    expect(oauth.buildCredentials(token!)).toEqual({ oauth_client: 'siwc', siwc_grant: 'grant' })
+  })
+
+  it.each([
+    'proof',
+    `${redirect}?code=proof&state=expected`,
+    `${redirect}?code=proof&state=old&client_id=issued-client`,
+    `${redirect}?code=proof&state=expected&client_id=a&client_id=b`,
+    'https://other.example/auth/callback?code=proof&state=expected&client_id=issued-client'
+  ])('rejects invalid initial callbacks without sending them upstream', async (callback) => {
+    vi.mocked(adminAPI.accounts.exchangeCode).mockClear()
+    const oauth = await start({ agent_name: 'Sub2API' })
+    expect(await oauth.exchangeAuthCode(callback, 'siwc-session', 'expected')).toBeNull()
+    expect(adminAPI.accounts.exchangeCode).not.toHaveBeenCalled()
+  })
+
+  it('allows reauthorization without a client_id in the callback', async () => {
+    const oauth = await start({ account_id: 17 })
+    vi.mocked(adminAPI.accounts.exchangeCode).mockResolvedValueOnce({
+      oauth_client: 'siwc', siwc_grant: 'new-grant'
+    })
+    expect(await oauth.exchangeAuthCode(
+      `${redirect}?code=proof&state=expected`, 'siwc-session', 'expected'
+    )).toMatchObject({ siwc_grant: 'new-grant' })
+    expect(adminAPI.accounts.exchangeCode).toHaveBeenLastCalledWith('/admin/openai/exchange-code', {
+      session_id: 'siwc-session', code: 'proof', state: 'expected'
+    })
+  })
+})

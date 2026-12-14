@@ -1664,7 +1664,7 @@ func (a *Account) IsOpenAIOAuthLike() bool {
 // UsesOpenAICodexProtocol preserves legacy OpenAI gateway OAuth routing for
 // accounts whose platform is implicit, while adding OpenAI SetupToken.
 func (a *Account) UsesOpenAICodexProtocol() bool {
-	return a != nil && (a.Type == AccountTypeOAuth || a.IsOpenAIOAuthLike())
+	return a != nil && !a.IsOpenAISIWC() && (a.Type == AccountTypeOAuth || a.IsOpenAIOAuthLike())
 }
 
 func (a *Account) IsOpenAIChatGPTSubscription() bool {
@@ -2112,6 +2112,11 @@ func (a *Account) GetOpenAISessionID() string {
 }
 
 func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapability) bool {
+	if a.IsOpenAISIWC() {
+		// Both text Responses handlers request the legacy chat capability during
+		// selection. SIWCAllowed separately restricts ingress to native Responses.
+		return capability == "" || capability == OpenAIEndpointCapabilityResponses || capability == OpenAIEndpointCapabilityChatCompletions
+	}
 	if a == nil {
 		return false
 	}
@@ -2300,6 +2305,9 @@ func (a *Account) openAIEndpointCapabilitySet() (map[string]bool, bool) {
 }
 
 func (a *Account) SupportsOpenAIImageCapability(capability OpenAIImagesCapability) bool {
+	if a.IsOpenAISIWC() && capability != "" {
+		return false
+	}
 	if capability == "" {
 		return true
 	}
@@ -2384,7 +2392,7 @@ func (a *Account) IsOveragesEnabled() bool {
 // 兼容字段：accounts.extra.openai_oauth_passthrough（历史 OAuth 开关）。
 // 字段缺失或类型不正确时，按 false（关闭）处理。
 func (a *Account) IsOpenAIPassthroughEnabled() bool {
-	if a == nil || !a.IsOpenAI() || a.Extra == nil {
+	if a == nil || !a.IsOpenAI() || a.Extra == nil || a.IsOpenAISIWC() {
 		return false
 	}
 	if enabled, ok := a.Extra["openai_passthrough"].(bool); ok {

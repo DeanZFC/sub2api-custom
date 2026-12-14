@@ -128,6 +128,11 @@ func accountCodexToolCapabilities(account *Account, modelID string) map[string]j
 			capabilities["use_responses_lite"] = json.RawMessage("false")
 		}
 	}
+	// The SIWC preview rejects tool_search even with client-side execution.
+	// Override stale catalog capabilities so Codex declares its tools up front.
+	if account.IsOpenAISIWC() {
+		capabilities["supports_search_tool"] = json.RawMessage("false")
+	}
 	// Preserve declared tiers (including their provider-specific fields). An older
 	// OAuth snapshot can list only Fast even for a newly entitled subscription.
 	base := openai.GPT62ModelID(modelID)
@@ -286,7 +291,7 @@ func groupCodexModelMetadata(
 }
 
 func accountCodexModelSupportsAudioInput(account *Account, modelID string, modalities []string) bool {
-	if account == nil || !account.IsOpenAI() {
+	if account == nil || !account.IsOpenAI() || account.IsOpenAISIWC() {
 		return false
 	}
 	if resolveUpstreamProtocol(account, APIProtocolResponses, modelID, nil) != APIProtocolResponses {

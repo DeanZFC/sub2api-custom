@@ -568,6 +568,7 @@
 </template>
 
 <script setup lang="ts">
+import { isSIWCAccount } from '@/utils/siwc'
 import { requestConfirmation } from '@/composables/useDialogRequest'
 import { ref, reactive, computed, onMounted, onUnmounted, toRaw, watch } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
@@ -926,7 +927,7 @@ const accountSupportsBatchUsage = (account: Account) => {
   }
   if (account.platform === 'gemini') return true
   if (account.platform === 'antigravity') return account.type === 'oauth'
-  if (account.platform === 'openai') return account.type === 'oauth'
+  if (account.platform === 'openai') return account.type === 'oauth' && !isSIWCAccount(account)
   if (account.platform === 'grok') return account.type === 'oauth'
   return false
 }
@@ -2094,6 +2095,7 @@ function getAccountPlanType(row: any): string | undefined {
 
 function getOpenAIAuthMode(row: any): string | undefined {
   if (!row || row.platform !== 'openai' || row.type !== 'oauth') return undefined
+  if (isSIWCAccount(row)) return 'siwc'
   const authMode = row.credentials?.auth_mode
   return typeof authMode === 'string' && authMode.trim() ? authMode : undefined
 }
@@ -2149,6 +2151,7 @@ function getOpenAICompactState(row: any): OpenAICompactBadgeState | null {
 }
 
 function getOpenAICompactMeta(row: any): { label: string; className: string; dotClass: string } | null {
+  if (isSIWCAccount(row)) return null
   const state = getOpenAICompactState(row)
   if (!state) return null
   switch (state) {

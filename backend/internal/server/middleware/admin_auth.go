@@ -2,12 +2,14 @@
 package middleware
 
 import (
+	"context"
 	"crypto/subtle"
 	"errors"
 	"strings"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 )
@@ -222,6 +224,7 @@ func validateJWTForAdmin(
 		UserID:      user.ID,
 		Concurrency: user.Concurrency,
 	})
+	c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), ctxkey.UserID, user.ID))
 	c.Set(string(ContextKeyUserRole), user.Role)
 	c.Set(ContextKeyAuthEmail, user.Email)
 	c.Set(ContextKeySessionID, claims.SessionID)

@@ -5,6 +5,8 @@ import { adminAPI } from '@/api/admin'
 import { extractApiErrorMessage, extractI18nErrorMessage } from '@/utils/apiError'
 
 export interface OpenAITokenInfo {
+  oauth_client?: string
+  siwc_grant?: string
   access_token?: string
   refresh_token?: string
   client_id?: string
@@ -27,12 +29,35 @@ export interface OpenAITokenInfo {
 
 export type OpenAIOAuthPlatform = 'openai'
 
+type SIWCRegistration = { agent_name: string } | { account_id: number }
+
+function readSIWCCallback(input: string, authorizationUrl: string, firstSignIn: boolean) {
+  try {
+    const auth = new URL(authorizationUrl)
+    const callback = new URL(input)
+    const redirect = new URL(auth.searchParams.get('redirect_uri') || '')
+    if (callback.origin !== redirect.origin || callback.pathname !== redirect.pathname ||
+        callback.username || callback.password || callback.hash) return null
+    const params = callback.searchParams
+    const code = params.get('code')
+    const state = params.get('state')
+    const clientId = params.get('client_id')
+    if (!code || !state || state !== auth.searchParams.get('state') ||
+        params.getAll('code').length !== 1 || params.getAll('state').length !== 1 ||
+        params.getAll('client_id').length > 1 || (firstSignIn && !clientId) || params.has('error')) return null
+    return { code, state, ...(clientId ? { client_id: clientId } : {}) }
+  } catch {
+    return null
+  }
+}
+
 export function useOpenAIOAuth() {
   const appStore = useAppStore()
   const { t } = useI18n()
   const endpointPrefix = '/admin/openai'
 
   // State
+  let registration: SIWCRegistration | undefined
   const authUrl = ref('')
   const sessionId = ref('')
   const oauthState = ref('')
@@ -41,6 +66,7 @@ export function useOpenAIOAuth() {
 
   // Reset state
   const resetState = () => {
+    registration = undefined
     authUrl.value = ''
     sessionId.value = ''
     oauthState.value = ''
@@ -51,7 +77,8 @@ export function useOpenAIOAuth() {
   // Generate auth URL for OpenAI OAuth
   const generateAuthUrl = async (
     proxyId?: number | null,
-    redirectUri?: string
+    redirectUri?: string,
+    siwc?: SIWCRegistration
   ): Promise<boolean> => {
     loading.value = true
     authUrl.value = ''
@@ -64,7 +91,9 @@ export function useOpenAIOAuth() {
       if (proxyId) {
         payload.proxy_id = proxyId
       }
-      if (redirectUri) {
+      if (siwc) {
+        Object.assign(payload, { oauth_client: 'siwc', ...siwc })
+      } else if (redirectUri) {
         payload.redirect_uri = redirectUri
       }
 
@@ -72,6 +101,7 @@ export function useOpenAIOAuth() {
         `${endpointPrefix}/generate-auth-url`,
         payload
       )
+      registration = siwc
       authUrl.value = response.auth_url
       sessionId.value = response.session_id
       try {
@@ -106,16 +136,25 @@ export function useOpenAIOAuth() {
     error.value = ''
 
     try {
-      const payload: { session_id: string; code: string; state: string; proxy_id?: number } = {
+      // Keep the callback intact until we can validate the complete registration response.
+      const callback = registration && readSIWCCallback(code, authUrl.value, 'agent_name' in registration)
+      if (registration && !callback) {
+        error.value = t('admin.accounts.oauth.siwc.invalidCallback')
+        return null
+      }
+      const payload: { session_id: string; code: string; state: string; client_id?: string; proxy_id?: number } = {
         session_id: currentSessionId,
-        code: code.trim(),
-        state: state.trim()
+        ...(callback || { code: code.trim(), state: state.trim() })
       }
       if (proxyId) {
         payload.proxy_id = proxyId
       }
 
       const tokenInfo = await adminAPI.accounts.exchangeCode(`${endpointPrefix}/exchange-code`, payload)
+      if (registration && (tokenInfo.oauth_client !== 'siwc' || !tokenInfo.siwc_grant)) {
+        error.value = t('admin.accounts.oauth.openai.failedToExchangeCode')
+        return null
+      }
       return tokenInfo as OpenAITokenInfo
     } catch (err: any) {
       error.value = extractI18nErrorMessage(
@@ -171,6 +210,9 @@ export function useOpenAIOAuth() {
 
   // Build credentials for OpenAI OAuth account (aligned with backend BuildAccountCredentials)
   const buildCredentials = (tokenInfo: OpenAITokenInfo): Record<string, unknown> => {
+    if (tokenInfo.oauth_client === 'siwc') {
+      return { oauth_client: 'siwc', siwc_grant: tokenInfo.siwc_grant }
+    }
     const creds: Record<string, unknown> = {
       access_token: tokenInfo.access_token,
       expires_at: tokenInfo.expires_at

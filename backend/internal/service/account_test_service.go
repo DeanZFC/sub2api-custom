@@ -988,6 +988,9 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	} else {
 		testModelID = account.GetMappedModel(testModelID)
 	}
+	if account.IsOpenAISIWC() && (mode == AccountTestModeCompact || isOpenAIImageModel(testModelID)) {
+		return s.sendErrorAndEnd(c, "SIWC requires a Responses text-model test")
+	}
 	if mode == AccountTestModeCompact {
 		return s.testOpenAICompactConnection(c, account, testModelID)
 	}
@@ -1030,6 +1033,9 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 
 		// OAuth uses ChatGPT internal API
 		apiURL = chatgptCodexAPIURL
+		if account.IsOpenAISIWC() {
+			apiURL = openaiPlatformAPIURL
+		}
 	} else if credentialAccount.Type == "apikey" {
 		// API Key - use Platform API
 		authToken = credentialAccount.GetOpenAIProtocolAPIKey()
@@ -1063,7 +1069,7 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	// Create OpenAI Responses API payload. OAuth accounts use ChatGPT Codex
 	// upstream and must apply the same model normalization as real forwarding.
 	upstreamTestModelID := testModelID
-	if isOAuth && !intelligence {
+	if isOAuth && !account.IsOpenAISIWC() && !intelligence {
 		upstreamTestModelID = normalizeOpenAIModelForUpstream(credentialAccount, testModelID)
 	}
 	payload := createOpenAITestPayload(upstreamTestModelID, isOAuth, prompt)
@@ -1071,6 +1077,9 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	applyAccountTestReasoningEffort(payload, accountTestReasoningEffort(ctx))
 	applyScheduledTestContentInstructions(ctx, payload, APIProtocolResponses)
 	applyAccountTestVisionInput(ctx, payload, false)
+	if account.IsOpenAISIWC() {
+		delete(payload, "max_output_tokens")
+	}
 	payloadBytes, _ := json.Marshal(payload)
 
 	// Send test_start event once. A task-invalid Agent Identity response may
@@ -1081,6 +1090,9 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	beginAccountTestModelAttempt(c, upstreamTestModelID)
 
 	ctx = withAccountTestBillingEffort(ctx, payloadBytes, upstreamTestModelID)
+	if account.IsOpenAISIWC() {
+		ctx = WithHTTPUpstreamRedirectsDisabled(ctx)
+	}
 	req, err := http.NewRequestWithContext(ctx, "POST", apiURL, bytes.NewReader(payloadBytes))
 	if err != nil {
 		return s.sendErrorAndEnd(c, "Failed to create request")
@@ -1107,7 +1119,9 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	}
 
 	// Set OAuth-specific headers for ChatGPT internal API
-	if isOAuth {
+	if account.IsOpenAISIWC() {
+		req.Header.Set("Accept", "text/event-stream")
+	} else if isOAuth {
 		req.Host = "chatgpt.com"
 		req.Header.Set("accept", "text/event-stream")
 		req.Header.Set("OpenAI-Beta", "responses=experimental")
@@ -1125,7 +1139,9 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	}
 
 	// 账号级请求头覆写：测试请求与真实转发保持一致的最终头
-	credentialAccount.ApplyHeaderOverrides(req.Context(), req.Header)
+	if !account.IsOpenAISIWC() {
+		credentialAccount.ApplyHeaderOverrides(req.Context(), req.Header)
+	}
 
 	// Get proxy URL
 	proxyURL := ""
@@ -1180,7 +1196,7 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 		}
 	}
 
-	if isOAuth && s.accountRepo != nil {
+	if isOAuth && !account.IsOpenAISIWC() && s.accountRepo != nil {
 		if updates, err := extractOpenAICodexProbeUpdates(resp); err == nil && len(updates) > 0 {
 			_ = s.accountRepo.UpdateExtra(ctx, account.ID, updates)
 			mergeAccountExtra(account, updates)
@@ -1199,7 +1215,11 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 			return s.testOpenAIAccountConnection(c, account, modelID, prompt, mode)
 		}
 		if resp.StatusCode == http.StatusTooManyRequests {
-			s.reconcileOpenAI429State(ctx, account, resp.Header, body)
+			if account.IsOpenAISIWC() {
+				recordSIWCRateLimit(ctx, s.accountRepo, account, resp.Header)
+			} else {
+				s.reconcileOpenAI429State(ctx, account, resp.Header, body)
+			}
 		}
 		// 401 Unauthorized: 标记账号为永久错误
 		if resp.StatusCode == http.StatusUnauthorized && s.accountRepo != nil {

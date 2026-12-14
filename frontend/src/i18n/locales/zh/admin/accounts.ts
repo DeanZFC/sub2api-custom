@@ -1530,6 +1530,27 @@ export default {
         batchPartialSuccess: '部分成功：{success} 个成功，{failed} 个失败',
         batchFailed: '批量创建失败',
         // OpenAI specific
+        siwc: {
+          title: 'Sign in with ChatGPT · SIWC',
+          personal: '由管理员授权并加入分组后，分组内用户均可调用。符合条件的请求会消耗该 ChatGPT 套餐额度，请仅向可信用户开放。',
+          agentName: '智能体名称',
+          agentNameHint: '请填写应用的真实名称。ChatGPT 授权页会显示此名称，最多 512 个 UTF-8 字节。此项与本地账号名称无关。',
+          agentNameRequired: '请输入智能体名称，不能只填空格。',
+          agentNameTooLong: '智能体名称超过 512 个 UTF-8 字节，请缩短名称。',
+          followSteps: '授权应用使用你的 ChatGPT 套餐。',
+          openUrlDesc: '在浏览器中登录自己的 ChatGPT 账号，确认应用名称和工作区后再允许应用使用套餐。',
+          importantNotice: '授权后浏览器会跳转到 127.0.0.1。即使页面无法打开，也可复制地址栏中的完整网址。',
+          step3EnterCode: '粘贴完整回调地址',
+          authCodeDesc: '请保留地址中的全部参数，首次授权需要 OpenAI 返回的客户端 ID。',
+          authCode: '回调地址',
+          authCodePlaceholder: 'http://127.0.0.1:1455/auth/callback?…',
+          authCodeHint: '回调地址包含临时授权信息，请勿分享。',
+          invalidCallback: '请粘贴本次授权的完整回调地址。如已重新生成链接，请重新授权。',
+          manage: '管理 ChatGPT 套餐用量与授权',
+          today: '今日 {requests} 次 · {tokens} tokens',
+          wsHint: '实例和账号均启用 WebSocket 后，HTTP 请求优先走上游 WebSocket，支持预热。HTTP 与原生 WebSocket 可用最近的响应 ID 在原上游连接续接。未带 ID、上游使用 SSE 或原连接失效时，请提交完整历史。',
+          revoke: '删除本地账号后，如需撤销授权，请前往 ChatGPT 设置。'
+        },
         openai: {
           title: 'OpenAI 账户授权',
           followSteps: '请按照以下步骤完成 OpenAI 账户的授权：',
