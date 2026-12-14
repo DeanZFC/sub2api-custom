@@ -7,6 +7,7 @@ import { apiClient } from '../client'
 import type {
   AdminGroup,
   GroupPlatform,
+  PlatformCount,
   CompositeModelRoute,
   CompositeModelRouteInput,
   CompositeRoutePreviewRequest,
@@ -66,6 +67,12 @@ export async function list(
     },
     signal: options?.signal
   })
+  return data
+}
+
+/** Global totals include inactive groups, independent of list filters and pagination. */
+export async function getPlatformCounts(options?: { signal?: AbortSignal }): Promise<PlatformCount[]> {
+  const { data } = await apiClient.get<PlatformCount[]>('/admin/groups/platforms', options)
   return data
 }
 
@@ -487,6 +494,7 @@ export async function getCapacitySummary(): Promise<
 
 export const groupsAPI = {
   list,
+  getPlatformCounts,
   getAll,
   getByPlatform,
   getAllIncludingInactive,

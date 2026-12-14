@@ -3,6 +3,7 @@ package handler
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -59,10 +60,23 @@ func TestSIWCHTTPContinuationReleasesFallbackSelection(t *testing.T) {
 		require.Nil(t, selection.ReleaseFunc)
 		require.Contains(t, rec.Body.String(), "previous_response_not_found")
 		require.Contains(t, rec.Body.String(), "full input history")
+		require.NotContains(t, strings.ToLower(rec.Body.String()), "siwc")
 		if streamStarted {
 			require.Contains(t, rec.Body.String(), "response.failed")
 		} else {
 			require.Equal(t, http.StatusBadRequest, rec.Code)
 		}
+	}
+}
+
+func TestSIWCFailoverRuleDoesNotExposeInternalLabel(t *testing.T) {
+	for _, stream := range []bool{true, false} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		h := newBodyLimitPassthroughHandler(t, newBodyLimitPassthroughRule(http.StatusBadRequest, "SiWc request too large"))
+		h.handleFailoverExhausted(c, bodyLimitFailoverTestError(), stream)
+		require.Contains(t, rec.Body.String(), "request too large")
+		require.NotContains(t, strings.ToLower(rec.Body.String()), "siwc")
 	}
 }

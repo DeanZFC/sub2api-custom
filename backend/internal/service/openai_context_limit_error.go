@@ -39,7 +39,7 @@ func (s *OpenAIGatewayService) writeOpenAIContextLimitError(resp *http.Response,
 	if openAICompactClientWantsStream(c) && StopOpenAICompactSSEKeepaliveCommitted(c) {
 		// HTTP headers have already been sent. Finish the existing SSE stream
 		// with its semantic error instead of appending a JSON 400 to it.
-		writeOpenAICompactSSEFailureMessage(c, http.StatusBadRequest, code, message)
+		writeOpenAICompactSSEFailureMessage(c, http.StatusBadRequest, code, OpenAIClientText(message))
 		return true
 	}
 	status, errorType := http.StatusBadRequest, "invalid_request_error"
@@ -62,6 +62,13 @@ func (s *OpenAIGatewayService) writeOpenAIContextLimitError(resp *http.Response,
 		if param := openAIPassthroughClientErrorField(account, gjson.GetBytes(payload, path)); param != "" {
 			errorPayload["param"] = param
 			break
+		}
+	}
+	if account.IsOpenAISIWC() {
+		errorPayload["type"] = OpenAIClientText(errorType)
+		errorPayload["message"] = OpenAIClientText(message)
+		if param, ok := errorPayload["param"].(string); ok && siwcPrivateMarker.MatchString(param) {
+			delete(errorPayload, "param")
 		}
 	}
 	c.JSON(status, gin.H{"error": errorPayload})

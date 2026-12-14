@@ -126,7 +126,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		// A SIWC response ID lives only on the one authenticated connection.
 		// Only the SIWC relay can resume that socket across client transports.
 		if !account.SIWCAllowed(ctx) || wsDecision.Transport != OpenAIUpstreamTransportResponsesWebsocketV2 {
-			return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "SIWC WebSocket is unavailable for this request", nil)
+			return NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "WebSocket is unavailable for this request", nil)
 		}
 		return s.proxyResponsesWebSocketV2Passthrough(ctx, c, clientConn, account, token, firstClientMessage, hooks, wsDecision)
 	}

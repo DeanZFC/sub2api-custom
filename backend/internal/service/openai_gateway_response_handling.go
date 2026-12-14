@@ -263,13 +263,13 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	capacityFailoverSuppressedLogged := false
 	failedMessage := ""
 	clientOutputStarted := false
-	siwcPrewarm := false
-	if account.IsOpenAISIWC() && resp.Request != nil {
+	siwc, siwcPrewarm := account.IsOpenAISIWC(), false
+	if siwc && resp.Request != nil {
 		if client, _ := resp.Request.Context().Value(siwcHTTPClientKey{}).(*siwcHTTPClient); client != nil {
 			siwcPrewarm = client.prewarm
 		}
 	}
-	codexFailureTerminal := account != nil && account.IsOpenAIOAuthLike() && !account.IsOpenAISIWC()
+	codexFailureTerminal := account != nil && account.IsOpenAIOAuthLike() && !siwc
 	upstreamRequestID := strings.TrimSpace(resp.Header.Get("x-request-id"))
 	var streamEarlyErr error
 	terminalFailurePending := false
@@ -551,6 +551,9 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			return
 		}
 		if _, dataLine := extractOpenAISSEDataLine(line); !dataLine {
+			if siwc {
+				line = OpenAIClientText(line)
+			}
 			metricEvent.observeLine(line)
 		}
 		if eventType, ok := extractOpenAISSEEventLine(line); ok {
@@ -569,6 +572,9 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			dataBytes := []byte(data)
 			eventType := effectiveOpenAISSEEventType(dataBytes, pendingSSEEventType)
 			if keepaliveEventDirect || forwardsKeepaliveDirect(eventType) {
+				if siwc {
+					line = siwcPublicSSELine(line)
+				}
 				keepaliveEventDirect = true
 				eventInProgress = true
 				writeKeepaliveDirect(line + "\n")
@@ -601,6 +607,9 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			}
 			if responseID == "" {
 				responseID = extractOpenAIResponseIDFromJSONBytes(dataBytes)
+				if siwc {
+					responseID = OpenAIClientResponseID(responseID)
+				}
 			}
 			forceFlushFailedEvent := false
 			if !capacityFailoverSuppressedLogged && account != nil && account.Platform == PlatformOpenAI &&
@@ -642,7 +651,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				// A dispatched WS bare error can still be followed by the authoritative
 				// failed terminal, even when the turn used no tokens.
 				deliverFailure := openAIStreamClientOutputStarted(c, clientOutputStarted) || failedUsage != nil || (sawBareError && groupSmartWSDispatched(ctx))
-				if account.IsOpenAISIWC() {
+				if siwc {
 					if status := siwcResponseErrorStatus(dataBytes); status != 0 {
 						headers := siwcHTTPEventHeaders(resp.Header, dataBytes)
 						if !deliverFailure {
@@ -668,7 +677,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 						// Defer account health updates so the pair is applied once.
 						bareErrorAccountSideEffectsPending = true
 					} else {
-						if !account.IsOpenAISIWC() {
+						if !siwc {
 							s.handleOpenAIStreamTerminalAccountSideEffects(c, account, dataBytes, failedMessage, resp.Header, mappedModel)
 						}
 						bareErrorAccountSideEffectsPending = false
@@ -711,6 +720,9 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 							// antigravity 先例），否则透传命中的 failed 在监控中不可见。
 							s.recordOpenAIStreamUpstreamError(c, account, false, upstreamRequestID, "http_error", dataBytes, failedMessage)
 							MarkResponseCommitted(c)
+							if siwc {
+								errMsg = OpenAIClientText(errMsg)
+							}
 							c.Writer.Header().Set("Content-Type", "application/json; charset=utf-8")
 							c.JSON(status, gin.H{
 								"error": gin.H{
@@ -844,6 +856,9 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 					shouldFlush = true
 				}
 				eventShouldFlush = eventShouldFlush || shouldFlush
+				if siwc {
+					line = siwcPublicSSELine(line)
+				}
 				if _, err := writePendingString(line); err != nil {
 					handlePendingWriteError(err)
 				} else if _, err := writePendingString("\n"); err != nil {
@@ -2075,6 +2090,9 @@ func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, r
 	body = restoreCodexToolNamesFromContext(c, body)
 	body = restoreOpenAIResponsesInstructionsEchoInResponse(c, body)
 	body = ensureOpenAIResponseObjectCreatedAt(body)
+	if account.IsOpenAISIWC() {
+		body = siwcPublicPayload(body)
+	}
 	responseheaders.WriteFilteredHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
 	// Codex 协议要求 /responses/compact JSON 响应携带 x-codex-turn-state
 	// （codex-api/src/endpoint/compact.rs 从响应头捕获），显式回传。
@@ -2197,12 +2215,18 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 		restoredBody = restoreCodexToolNamesFromContext(c, restoredBody)
 		restoredBody = restoreOpenAIResponsesInstructionsEchoInResponse(c, restoredBody)
 		body = ensureOpenAIResponseObjectCreatedAt(restoredBody)
+		if account.IsOpenAISIWC() {
+			body = siwcPublicPayload(body)
+		}
 	} else {
 		if originalModel != mappedModel {
 			bodyText = s.replaceModelInSSEBody(bodyText, mappedModel, originalModel)
 		}
 		bodyText = restoreOpenAIResponsesInstructionsEchoInSSEBody(c, bodyText)
 		body = []byte(bodyText)
+		if account.IsOpenAISIWC() {
+			body = siwcPublicSSEBody(body)
+		}
 	}
 
 	responseheaders.WriteFilteredHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
@@ -2541,7 +2565,7 @@ func (s *OpenAIGatewayService) writeOpenAINonStreamingProtocolError(resp *http.R
 	if len(source) > 0 {
 		payload = source[0]
 	}
-	clientMessage := OpenAIUpstreamErrorClientMessage(payload, message)
+	clientMessage := OpenAIClientText(OpenAIUpstreamErrorClientMessage(payload, message))
 	// body-signal compact 心跳可能已把响应头提交为 200，此时只能以
 	// response.failed 终止事件回传错误，不能再写 JSON+状态码。
 	if openAICompactClientWantsStream(c) && StopOpenAICompactSSEKeepaliveCommitted(c) {

@@ -364,6 +364,29 @@ type CompositeRoutePreviewRequest struct {
 	Endpoint string `json:"endpoint" binding:"omitempty,oneof=any messages count_tokens responses chat_completions embeddings images gemini"`
 }
 
+// ListPlatforms returns global group counts independent of list filters and pagination.
+// GET /api/v1/admin/groups/platforms
+func (h *GroupHandler) ListPlatforms(c *gin.Context) {
+	counts, err := h.adminService.ListGroupPlatformCounts(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	if h.isSimpleMode() {
+		visible := make([]service.GroupPlatformCount, 0, len(counts))
+		for _, item := range counts {
+			if service.IsGroupBindableInSimpleMode(&service.Group{Platform: item.Platform}) {
+				visible = append(visible, item)
+			}
+		}
+		counts = visible
+	}
+	if counts == nil {
+		counts = []service.GroupPlatformCount{}
+	}
+	response.Success(c, counts)
+}
+
 // List handles listing all groups with pagination
 // GET /api/v1/admin/groups
 func (h *GroupHandler) List(c *gin.Context) {

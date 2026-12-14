@@ -34,6 +34,7 @@ vi.mock('@/api/admin', () => ({
   adminAPI: {
     groups: {
       list: listGroups,
+      getPlatformCounts: vi.fn(),
       duplicate: duplicateGroup,
       getModelAllowlistCandidates,
       getUsageSummary,
@@ -195,6 +196,7 @@ describe('GroupsView duplicate action', () => {
       fn.mockReset()
     }
 
+    vi.mocked(adminAPI.groups.getPlatformCounts).mockReset().mockResolvedValue([{ platform: 'openai', count: 1 }])
     listGroups.mockResolvedValue({
       items: [sourceGroup],
       total: 1,
@@ -222,6 +224,7 @@ describe('GroupsView duplicate action', () => {
     const wrapper = mountView()
     await flushPromises()
 
+    vi.mocked(adminAPI.groups.getPlatformCounts).mockResolvedValueOnce([{ platform: 'openai', count: 2 }])
     await wrapper.get('[data-testid="group-duplicate"]').trigger('click')
     await flushPromises()
 
@@ -229,6 +232,7 @@ describe('GroupsView duplicate action', () => {
     expect(duplicateGroup).toHaveBeenCalledWith(42)
     expect(showSuccess).toHaveBeenCalledWith('admin.groups.duplicateSuccess')
     expect(listGroups).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[data-platform="openai"]').text()).toContain('2')
     wrapper.unmount()
   })
 

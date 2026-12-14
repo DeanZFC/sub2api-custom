@@ -48,7 +48,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			return nil, errSIWCResponsesOnly
 		}
 		if openAIResponsesRequestPathSuffix(c) != "" {
-			err := errors.New("SIWC HTTP requires POST /v1/responses")
+			err := errors.New("This request requires POST /v1/responses")
 			writeOpenAIResponsesFallbackError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 			return nil, err
 		}
@@ -1166,7 +1166,8 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		if account.IsOpenAISIWC() {
 			// Only already-dispatched generations need detached usage reads.
 			siwcClient = &siwcHTTPClient{
-				ctx: ctx, scope: siwcScope(ctx, c, account, token, openAIAccountProxyURL(account)),
+				registry: &s.siwcSockets,
+				ctx:      ctx, scope: siwcScope(ctx, c, account, token, openAIAccountProxyURL(account)),
 				session: resolveOpenAIWSSessionHeaders(c, "").SessionID,
 			}
 			upstreamCtx = context.WithValue(upstreamCtx, siwcHTTPClientKey{}, siwcClient)
@@ -1250,6 +1251,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			resp.Body = &openAIRequestContextReadCloser{ReadCloser: resp.Body, cleanup: headerGuard.close}
 		}
 
+		if account.IsOpenAISIWC() {
+			resp.Header = siwcPublicHeaders(resp.Header)
+		}
 		// Handle error response
 		if account.IsOpenAISIWC() && resp.StatusCode >= 300 && resp.StatusCode < 400 {
 			_ = resp.Body.Close()
@@ -1480,7 +1484,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		s.bindHTTPResponseAccount(ctx, c, account, responseID)
 		requestID := resp.Header.Get("x-request-id")
 		if siwcClient != nil && siwcClient.lease != nil {
-			if id := siwcClient.terminalID.Load(); id != nil && *id == responseID && ctx.Err() == nil {
+			if id := siwcClient.terminalID.Load(); id != nil && OpenAIClientResponseID(*id) == responseID && ctx.Err() == nil {
 				s.parkSIWC(siwcClient.lease, *id)
 			}
 			if siwcClient.reused {

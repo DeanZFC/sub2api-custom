@@ -98,7 +98,7 @@ func (s *OpenAIGatewayService) buildOpenAIWSHeaders(
 
 	if account != nil && account.IsOpenAISIWC() {
 		if !account.SIWCAllowed(ctx) || strings.TrimSpace(token) == "" {
-			return nil, openAIWSSessionHeaderResolution{}, errors.New("invalid SIWC authorization")
+			return nil, openAIWSSessionHeaderResolution{}, errors.New("invalid upstream authorization")
 		}
 		return headers, openAIWSSessionHeaderResolution{}, nil
 	}

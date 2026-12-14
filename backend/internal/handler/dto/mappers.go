@@ -787,6 +787,10 @@ func UsageLogFromService(l *service.UsageLog) *UsageLog {
 		return nil
 	}
 	u := usageLogFromServiceUser(l)
+	// A WebSocket turn can use the upstream response ID for billing. Only
+	// change the displayed copy, keeping the original accounting key intact.
+	u.RequestID = service.OpenAIClientResponseID(u.RequestID)
+	u.Model = service.OpenAIClientText(u.Model)
 	return &u
 }
 
@@ -805,7 +809,7 @@ func (u *UsageLog) ApplyResponseModel(l *service.UsageLog) {
 	if final == "" {
 		final = strings.TrimSpace(l.Model)
 	}
-	if final == "" || final == u.Model {
+	if final == "" || final == u.Model || service.OpenAIClientText(final) != final {
 		u.ResponseModel = nil
 		return
 	}

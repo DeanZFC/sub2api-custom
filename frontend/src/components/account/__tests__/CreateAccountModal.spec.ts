@@ -1026,7 +1026,9 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     await wrapper.get('[data-testid="openai-siwc"]').trigger('click')
     await wrapper.get('form#create-account-form input[type="text"]').setValue('My SIWC')
     const agentName = wrapper.get<HTMLInputElement>('#siwc-agent-name')
-    expect(agentName.element.value).toBe('Sub2API')
+    expect(agentName.element.value).toBe('')
+    expect(agentName.element.required).toBe(true)
+    expect(wrapper.get('#siwc-agent-name-error').text()).toBe('')
     await agentName.setValue(input)
     await wrapper.get('form#create-account-form').trigger('submit.prevent')
     await selectButtonByText(wrapper, 'admin.accounts.oauth.openai.generateAuthUrl')
@@ -1052,6 +1054,11 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     await selectButtonByText(wrapper, 'OpenAI')
     await wrapper.get('[data-testid="openai-siwc"]').trigger('click')
     await wrapper.get('[data-tour="account-form-name"]').setValue('Local account')
+    const agentName = wrapper.get<HTMLInputElement>('#siwc-agent-name')
+    expect(agentName.element.validity.valueMissing).toBe(true)
+    await agentName.trigger('invalid')
+    expect(agentName.attributes('aria-invalid')).toBe('true')
+    expect(wrapper.get('#siwc-agent-name-error').text()).toBe('admin.accounts.oauth.siwc.agentNameRequired')
     for (const [value, error] of [
       ['', 'agentNameRequired'],
       [' 　', 'agentNameRequired'],
@@ -1070,7 +1077,8 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     await wrapper.setProps({ show: true })
     await selectButtonByText(wrapper, 'OpenAI')
     await wrapper.get('[data-testid="openai-siwc"]').trigger('click')
-    expect(wrapper.get<HTMLInputElement>('#siwc-agent-name').element.value).toBe('Sub2API')
+    expect(wrapper.get<HTMLInputElement>('#siwc-agent-name').element.value).toBe('')
+    expect(wrapper.get('#siwc-agent-name-error').text()).toBe('')
     wrapper.unmount()
   })
 
@@ -1079,6 +1087,7 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     await selectButtonByText(wrapper, 'OpenAI')
     await wrapper.get('[data-testid="openai-siwc"]').trigger('click')
     await wrapper.get('form#create-account-form input[type="text"]').setValue('My SIWC')
+    await wrapper.get('#siwc-agent-name').setValue('Desktop assistant')
     await wrapper.get('form#create-account-form').trigger('submit.prevent')
 
     const flow = wrapper.getComponent(OAuthAuthorizationFlowStub)

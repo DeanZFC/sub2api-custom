@@ -512,7 +512,9 @@
       </div>
 
       <div v-if="isSIWC">
-        <label for="siwc-agent-name" class="input-label">{{ t('admin.accounts.oauth.siwc.agentName') }}</label>
+        <label for="siwc-agent-name" class="input-label">
+          {{ t('admin.accounts.oauth.siwc.agentName') }} <span aria-hidden="true" class="text-red-500">*</span>
+        </label>
         <input
           id="siwc-agent-name"
           ref="siwcAgentNameInput"
@@ -520,12 +522,14 @@
           type="text"
           required
           class="input"
-          :aria-invalid="!!siwcAgentNameError"
+          :aria-invalid="siwcAgentNameTouched && !!siwcAgentNameError"
           aria-describedby="siwc-agent-name-hint siwc-agent-name-error"
+          @blur="siwcAgentNameTouched = true"
+          @invalid="siwcAgentNameTouched = true"
         />
         <p id="siwc-agent-name-hint" class="input-hint">{{ t('admin.accounts.oauth.siwc.agentNameHint') }}</p>
         <p id="siwc-agent-name-error" class="text-sm text-red-600 dark:text-red-400" aria-live="polite">
-          {{ siwcAgentNameError }}
+          {{ siwcAgentNameTouched ? siwcAgentNameError : '' }}
         </p>
       </div>
 
@@ -4635,8 +4639,8 @@ const emit = defineEmits<{
 const appStore = useAppStore()
 const openAIProfile = ref<'codex' | 'siwc'>('codex')
 const isSIWC = computed(() => form.platform === 'openai' && accountCategory.value === 'oauth-based' && openAIProfile.value === 'siwc')
-const defaultSIWCAgentName = 'Sub2API'
-const siwcAgentName = ref(defaultSIWCAgentName)
+const siwcAgentName = ref('')
+const siwcAgentNameTouched = ref(false)
 const siwcAgentNameInput = ref<HTMLInputElement | null>(null)
 const siwcAgentNameError = computed(() => {
   const name = siwcAgentName.value.trim()
@@ -6125,7 +6129,8 @@ const resetForm = () => {
   openAIResponsesMode.value = 'auto'
   openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']
   openAIProfile.value = 'codex'
-  siwcAgentName.value = defaultSIWCAgentName
+  siwcAgentName.value = ''
+  siwcAgentNameTouched.value = false
   openaiOAuthResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
   openaiAPIKeyResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
   codexCLIOnlyEnabled.value = false
@@ -6418,6 +6423,7 @@ const handleSubmit = async () => {
       return
     }
     if (isSIWC.value && siwcAgentNameError.value) {
+      siwcAgentNameTouched.value = true
       siwcAgentNameInput.value?.focus()
       return
     }

@@ -186,6 +186,51 @@ func TestToUserErrorRequestDetail_Nil(t *testing.T) {
 	}
 }
 
+func TestToUserErrorRequest_HidesSIWCInStoredDiagnostics(t *testing.T) {
+	const message = "SIWC input[26] has agent or encrypted history. Start a new thread with a text summary"
+	for _, body := range []string{
+		`{"error":{"code":"siwc_invalid_tools","message":"unsupported"}}`,
+		`{"error":{"details":{"\u0053iW\u0063":"internal"}}}`,
+	} {
+		src := &OpsErrorLogDetail{
+			OpsErrorLog: OpsErrorLog{Phase: "request", Type: "invalid_request_error", StatusCode: http.StatusBadRequest, Message: message},
+			ErrorBody:   body,
+		}
+		list := toUserErrorRequestForContext(t.Context(), &src.OpsErrorLog)
+		detail := toUserErrorRequestDetailForContext(t.Context(), src)
+		require.NotContains(t, strings.ToLower(list.Message), "siwc")
+		require.Contains(t, list.Message, "input[26]")
+		require.Equal(t, list.Message, detail.Message)
+		require.Equal(t, http.StatusBadRequest, detail.StatusCode)
+		require.Empty(t, detail.ErrorBody)
+		require.Equal(t, message, src.Message)
+		require.Equal(t, body, src.ErrorBody)
+	}
+}
+
+func TestToUserErrorRequest_HidesSIWCWithConfiguredOverride(t *testing.T) {
+	ctx := WithUpstreamErrorMessage(t.Context(), "SiWc request failed")
+	src := &OpsErrorLogDetail{
+		OpsErrorLog: OpsErrorLog{Phase: "upstream", StatusCode: http.StatusBadGateway, Message: "provider failed"},
+		ErrorBody:   `{"error":{"code":"SIWC_RESPONSES_ONLY"}}`,
+	}
+	list := toUserErrorRequestForContext(ctx, &src.OpsErrorLog)
+	detail := toUserErrorRequestDetailForContext(ctx, src)
+	require.NotContains(t, strings.ToLower(list.Message), "siwc")
+	require.Contains(t, list.Message, "request failed")
+	require.Equal(t, list.Message, detail.Message)
+	require.Empty(t, detail.ErrorBody)
+
+	// Local billing errors restore the user's actual status and message.
+	src.Phase, src.Type, src.Message = "request", "billing_error", "insufficient balance"
+	src.StatusCode = http.StatusPaymentRequired
+	detail = toUserErrorRequestDetailForContext(ctx, src)
+	require.Equal(t, src.Message, detail.Message)
+	require.Equal(t, src.StatusCode, detail.StatusCode)
+	require.Empty(t, detail.ErrorBody)
+	require.Contains(t, src.ErrorBody, "SIWC_RESPONSES_ONLY")
+}
+
 func TestToUserErrorRequestDetail_HidesUpstreamBillingBody(t *testing.T) {
 	uid := int64(42)
 	upstreamStatus := 400

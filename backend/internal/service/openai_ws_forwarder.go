@@ -238,7 +238,7 @@ func (e *OpenAIWSClientCloseError) Reason() string {
 	if e == nil {
 		return ""
 	}
-	return strings.TrimSpace(e.reason)
+	return OpenAIClientText(strings.TrimSpace(e.reason))
 }
 
 // OpenAIWSIngressHooks 定义入站 WS 每个 turn 的生命周期回调。

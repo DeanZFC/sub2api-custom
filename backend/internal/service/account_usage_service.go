@@ -566,7 +566,7 @@ func (s *AccountUsageService) GetUsageForAccount(ctx context.Context, account *A
 }
 
 // GetUsageBatch 批量获取账号使用量。
-// Anthropic OAuth/SetupToken 统一走 passive 链路，其他账号复用现有主动查询逻辑。
+// SIWC 批量读取本地窗口，Anthropic OAuth/SetupToken 走 passive 链路，其他账号复用现有查询逻辑。
 // 单个账号失败不会中断整批请求，错误会按账号返回。
 func (s *AccountUsageService) GetUsageBatch(ctx context.Context, accountIDs []int64, force bool) (map[int64]*UsageInfo, map[int64]string, error) {
 	if adminaccess.RestrictedFromContext(ctx) != nil {
@@ -618,18 +618,39 @@ func (s *AccountUsageService) GetUsageBatch(ctx context.Context, accountIDs []in
 			}
 		}
 	}
+	batch, canBatch := s.usageLogRepo.(accountWindowStatsBatchReader)
+	var siwcIDs []int64
+	var individual []*Account
+	for _, id := range uniqueIDs {
+		account := accountsByID[id]
+		switch {
+		case account == nil:
+			errorsByAccount[id] = ErrAccountNotFound.Error()
+		case canBatch && account.IsOpenAISIWC():
+			siwcIDs = append(siwcIDs, id)
+		default:
+			individual = append(individual, account)
+		}
+	}
+
+	if len(siwcIDs) > 0 {
+		now := time.Now()
+		five, err5 := batch.GetAccountWindowStatsBatch(ctx, siwcIDs, now.Add(-5*time.Hour))
+		week, err7 := batch.GetAccountWindowStatsBatch(ctx, siwcIDs, now.Add(-7*24*time.Hour))
+		for _, id := range siwcIDs {
+			usage, err := siwcLocalUsage(five[id], err5, week[id], err7)
+			if err != nil {
+				errorsByAccount[id] = batchUsageErrorMessage(err)
+			} else {
+				usageByAccount[id] = usage
+			}
+		}
+	}
+
 	var mu sync.Mutex
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(6)
-
-	for _, accountID := range uniqueIDs {
-		id := accountID
-		account := accountsByID[id]
-		if account == nil {
-			errorsByAccount[id] = ErrAccountNotFound.Error()
-			continue
-		}
-
+	for _, account := range individual {
 		g.Go(func() error {
 			var usage *UsageInfo
 			var usageErr error
@@ -642,10 +663,10 @@ func (s *AccountUsageService) GetUsageBatch(ctx context.Context, accountIDs []in
 			mu.Lock()
 			defer mu.Unlock()
 			if usageErr != nil {
-				errorsByAccount[id] = batchUsageErrorMessage(usageErr)
+				errorsByAccount[account.ID] = batchUsageErrorMessage(usageErr)
 				return nil
 			}
-			usageByAccount[id] = usage
+			usageByAccount[account.ID] = usage
 			return nil
 		})
 	}
@@ -657,8 +678,7 @@ func (s *AccountUsageService) GetUsageBatch(ctx context.Context, accountIDs []in
 	return usageByAccount, errorsByAccount, nil
 }
 
-// GetPassiveUsage 从 Account.Extra 中的被动采样数据构建 UsageInfo，不调用外部 API。
-// 仅适用于 Anthropic OAuth / SetupToken 账号。
+// GetPassiveUsage 读取 Anthropic 的被动采样或 SIWC 的本地统计，不调用外部 API。
 func (s *AccountUsageService) GetPassiveUsage(ctx context.Context, accountID int64) (*UsageInfo, error) {
 	account, err := s.accountRepo.GetByID(ctx, accountID)
 	if err != nil {
@@ -669,11 +689,15 @@ func (s *AccountUsageService) GetPassiveUsage(ctx context.Context, accountID int
 }
 
 func (s *AccountUsageService) getPassiveUsageForAccount(ctx context.Context, account *Account) (*UsageInfo, error) {
-	if err := scopedAccountAccess(ctx, s.accountRepo, account, "accounts.usage.read", false); err != nil {
+	siwc := account.IsOpenAISIWC()
+	if err := scopedAccountAccess(ctx, s.accountRepo, account, "accounts.usage.read", siwc); err != nil {
 		return nil, err
 	}
+	if siwc {
+		return s.getSIWCUsage(ctx, account.ID)
+	}
 	if !supportsAnthropicPassiveUsage(account) {
-		return nil, fmt.Errorf("passive usage only supported for Anthropic OAuth/SetupToken accounts")
+		return nil, fmt.Errorf("passive usage only supported for Anthropic OAuth/SetupToken and SIWC accounts")
 	}
 
 	// 复用 estimateSetupTokenUsage 构建 5h 窗口（OAuth 和 SetupToken 逻辑一致）
@@ -795,11 +819,39 @@ func (s *AccountUsageService) syncActiveToPassive(ctx context.Context, account *
 	}
 }
 
+func (s *AccountUsageService) getSIWCUsage(ctx context.Context, accountID int64) (*UsageInfo, error) {
+	if s.usageLogRepo == nil {
+		return nil, fmt.Errorf("usage log repository unavailable")
+	}
+	now := time.Now()
+	five, err5 := s.usageLogRepo.GetAccountWindowStats(ctx, accountID, now.Add(-5*time.Hour))
+	week, err7 := s.usageLogRepo.GetAccountWindowStats(ctx, accountID, now.Add(-7*24*time.Hour))
+	return siwcLocalUsage(five, err5, week, err7)
+}
+
+// SIWC 只有本站滚动统计。查询失败时保留另一个窗口，缺失数据不能当成零用量。
+func siwcLocalUsage(five *usagestats.AccountStats, err5 error, week *usagestats.AccountStats, err7 error) (*UsageInfo, error) {
+	window := func(stats *usagestats.AccountStats, err error) *UsageProgress {
+		if err != nil || stats == nil {
+			return nil
+		}
+		return &UsageProgress{UtilizationUnknown: true, WindowStats: windowStatsFromAccountStats(stats)}
+	}
+	usage := &UsageInfo{Source: "passive", FiveHour: window(five, err5), SevenDay: window(week, err7)}
+	if usage.FiveHour == nil && usage.SevenDay == nil {
+		return nil, fmt.Errorf("SIWC local usage statistics unavailable")
+	}
+	return usage, nil
+}
+
 func (s *AccountUsageService) getOpenAIUsage(ctx context.Context, account *Account, force bool) (*UsageInfo, error) {
+	if account.IsOpenAISIWC() {
+		return s.getSIWCUsage(ctx, account.ID)
+	}
 	now := time.Now()
 	usage := &UsageInfo{Source: "passive"}
 
-	if account == nil || account.IsOpenAISIWC() {
+	if account == nil {
 		return usage, nil
 	}
 

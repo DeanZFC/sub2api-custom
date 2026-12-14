@@ -8,6 +8,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestUsageLogFromService_SIWCDisplayOnly(t *testing.T) {
+	t.Parallel()
+	final := "gpt-SiWc"
+	log := &service.UsageLog{
+		RequestID: "resp_SIWC_abc", Model: "gpt-siwc", OpenAIWSMode: true,
+		UpstreamResponseModel: &final,
+	}
+	user := UsageLogFromService(log)
+	user.ApplyResponseModel(log)
+	require.Equal(t, service.OpenAIClientResponseID(log.RequestID), user.RequestID)
+	require.NotContains(t, user.RequestID, "SIWC")
+	require.Equal(t, "gpt-upstream", user.Model)
+	require.Nil(t, user.ResponseModel)
+	admin := UsageLogFromServiceAdmin(log)
+	require.Equal(t, "resp_SIWC_abc", admin.RequestID)
+	require.Equal(t, "gpt-siwc", admin.Model)
+	require.Equal(t, "gpt-SiWc", *admin.UpstreamResponseModel)
+}
+
 func TestUsageLogFromService_IncludesOpenAIWSMode(t *testing.T) {
 	t.Parallel()
 

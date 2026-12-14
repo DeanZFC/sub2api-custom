@@ -2,7 +2,9 @@
   <AppLayout>
     <TablePageLayout>
       <template #filters>
-        <AccountPlatformTabs
+        <PlatformTabs
+          scope="account"
+          class="mb-4"
           :model-value="params.platform"
           :counts="platformCounts"
           :loading="platformCountsLoading"
@@ -393,6 +395,7 @@
               :today-stats="todayStatsByAccountId[String(row.id)] ?? null"
               :today-stats-loading="todayStatsLoading"
               :manual-refresh-token="usageManualRefreshToken"
+              :rolling-refresh-token="isSIWCAccount(row) ? rollingRefreshToken : 0"
               :batched-usage="usageBatchByAccountId[String(row.id)] ?? null"
               :batched-usage-error="usageBatchErrorByAccountId[String(row.id)] ?? null"
               :batched-usage-loading="usageBatchLoadingByAccountId[String(row.id)] === true"
@@ -576,8 +579,9 @@ import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { adminAPI } from '@/api/admin'
-import type { AccountPlatformCount, BatchSyncUpstreamModelsResult, UpstreamModelSyncWarning } from '@/api/admin/accounts'
-import AccountPlatformTabs from '@/components/admin/account/AccountPlatformTabs.vue'
+import type { BatchSyncUpstreamModelsResult, UpstreamModelSyncWarning } from '@/api/admin/accounts'
+import PlatformTabs from '@/components/admin/PlatformTabs.vue'
+import { usePlatformCounts } from '@/composables/usePlatformCounts'
 import AccountGroupTabs from '@/components/admin/account/AccountGroupTabs.vue'
 import { CONCRETE_PLATFORM_OPTIONS } from '@/constants/platforms'
 import { useTableLoader } from '@/composables/useTableLoader'
@@ -746,27 +750,8 @@ const exportingData = ref(false)
 const syncingUpstreamModelIds = ref<Record<number, boolean>>({})
 const batchSyncingUpstreamModels = ref(false)
 const bulkModelSyncResult = ref<BatchSyncUpstreamModelsResult | null>(null)
-const platformCounts = ref<AccountPlatformCount[] | null>(null)
-const platformCountsLoading = ref(false)
-const platformCountsError = ref(false)
-let platformCountsController: AbortController | null = null
-
-const refreshPlatformCounts = async () => {
-  platformCountsController?.abort()
-  const controller = new AbortController()
-  platformCountsController = controller
-  platformCountsLoading.value = true
-  try {
-    const counts = await adminAPI.accounts.getPlatformCounts({ signal: controller.signal })
-    if (controller.signal.aborted) return
-    platformCounts.value = counts
-    platformCountsError.value = false
-  } catch {
-    if (!controller.signal.aborted) platformCountsError.value = true
-  } finally {
-    if (platformCountsController === controller) platformCountsLoading.value = false
-  }
-}
+const { platformCounts, platformCountsLoading, platformCountsError, refreshPlatformCounts } =
+  usePlatformCounts(adminAPI.accounts.getPlatformCounts)
 const probingUpstreamBilling = reactive(new Set<number>())
 const syncingUpstreamGroup = reactive(new Set<number>())
 const upstreamBillingProbeGloballyEnabled = ref<boolean | undefined>(undefined)
@@ -885,6 +870,7 @@ const todayStatsError = ref<string | null>(null)
 const todayStatsReqSeq = ref(0)
 const pendingTodayStatsRefresh = ref(false)
 const usageManualRefreshToken = ref(0)
+const rollingRefreshToken = ref(0)
 const recentRequestsByAccountId = ref<Record<string, OpsRequestDetail[]>>({})
 const recentRequestsLoadingByAccountId = ref<Record<string, boolean>>({})
 const recentRequestsErrorByAccountId = ref<Record<string, boolean>>({})
@@ -927,7 +913,7 @@ const accountSupportsBatchUsage = (account: Account) => {
   }
   if (account.platform === 'gemini') return true
   if (account.platform === 'antigravity') return account.type === 'oauth'
-  if (account.platform === 'openai') return account.type === 'oauth' && !isSIWCAccount(account)
+  if (account.platform === 'openai') return account.type === 'oauth'
   if (account.platform === 'grok') return account.type === 'oauth'
   return false
 }
@@ -1882,6 +1868,8 @@ const refreshAccountsIncrementally = async () => {
     }
     upstreamBillingNow.value = Date.now()
 
+    // Requests age out of local windows even when the account list ETag is unchanged.
+    rollingRefreshToken.value++
     await refreshTodayStatsBatch()
     await refreshRecentRequests()
   } catch (error) {
@@ -3101,7 +3089,6 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
-  platformCountsController?.abort()
   if (recentRequestsRefreshTimer !== null) {
     clearInterval(recentRequestsRefreshTimer)
     recentRequestsRefreshTimer = null

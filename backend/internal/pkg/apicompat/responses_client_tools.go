@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -474,8 +475,13 @@ func RestoreResponsesClientToolPayload(payload []byte, mapping ResponsesClientTo
 		return payload, false, nil
 	}
 	var value any
-	if err := json.Unmarshal(payload, &value); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.UseNumber()
+	if err := decoder.Decode(&value); err != nil {
 		return payload, false, err
+	}
+	if decoder.InputOffset() < int64(len(payload)) && len(bytes.TrimSpace(payload[decoder.InputOffset():])) > 0 {
+		return payload, false, fmt.Errorf("unexpected trailing data after Responses payload")
 	}
 	changed := restoreClientToolValue(value, &mapping)
 	if !changed {
@@ -518,7 +524,7 @@ func restoreClientToolValue(value any, adapter *ResponsesClientToolMapping) bool
 				delete(typed, "arguments")
 				delete(typed, "namespace")
 				changed = true
-			} else if adapter.ToolSearch && name == toolSearchProxyName {
+			} else if adapter.ToolSearch && name == toolSearchProxyName && typed["namespace"] == nil {
 				typed["type"] = "tool_search_call"
 				retypeResponsesToolCallItemID(typed, "tool_search_call")
 				typed["execution"] = "client"
@@ -720,10 +726,11 @@ func (r *ResponsesClientToolStreamRestorer) clientToolEventPayload(payload []byt
 		Name        string `json:"name"`
 		OutputIndex int    `json:"output_index"`
 		Item        *struct {
-			Type   string `json:"type"`
-			ID     string `json:"id"`
-			CallID string `json:"call_id"`
-			Name   string `json:"name"`
+			Type      string `json:"type"`
+			ID        string `json:"id"`
+			CallID    string `json:"call_id"`
+			Name      string `json:"name"`
+			Namespace string `json:"namespace"`
 		} `json:"item"`
 	}
 	if err := json.Unmarshal(payload, &raw); err != nil {
@@ -734,7 +741,7 @@ func (r *ResponsesClientToolStreamRestorer) clientToolEventPayload(payload []byt
 			return false
 		}
 		_, namespaceTool := r.adapter.NamespaceTools[raw.Item.Name]
-		return r.adapter.CustomTools[raw.Item.Name] || (r.adapter.ToolSearch && raw.Item.Name == toolSearchProxyName) || namespaceTool || r.calls[raw.Item.ID] != nil || r.calls[raw.Item.CallID] != nil
+		return r.adapter.CustomTools[raw.Item.Name] || (r.adapter.ToolSearch && raw.Item.Name == toolSearchProxyName && raw.Item.Namespace == "") || namespaceTool || r.calls[raw.Item.ID] != nil || r.calls[raw.Item.CallID] != nil
 	}
 	if _, namespaceTool := r.adapter.NamespaceTools[raw.Name]; namespaceTool {
 		return true
@@ -763,11 +770,11 @@ func (r *ResponsesClientToolStreamRestorer) resequenceRaw(payload []byte, sequen
 		r.nextSeq++
 		return [][]byte{payload}, false, nil
 	}
-	var raw map[string]any
+	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(payload, &raw); err != nil {
 		return nil, false, err
 	}
-	raw["sequence_number"] = r.nextSeq
+	raw["sequence_number"] = json.RawMessage(strconv.Itoa(r.nextSeq))
 	r.nextSeq++
 	encoded, err := json.Marshal(raw)
 	if err != nil {
@@ -793,7 +800,7 @@ func (r *ResponsesClientToolStreamRestorer) recordItem(event ResponsesStreamEven
 	kind := ""
 	if r.adapter.CustomTools[name] {
 		kind = "custom"
-	} else if r.adapter.ToolSearch && name == toolSearchProxyName {
+	} else if r.adapter.ToolSearch && name == toolSearchProxyName && event.Item.Namespace == "" {
 		kind = "tool_search"
 	}
 	if kind == "" {
@@ -870,7 +877,7 @@ func restoreResponsesOutputClientTools(outputs []ResponsesOutput, adapter *Respo
 			output.Input = extractCustomToolCallInput(output.Arguments)
 			output.Arguments = ""
 			output.Namespace = ""
-		} else if adapter.ToolSearch && output.Name == toolSearchProxyName {
+		} else if adapter.ToolSearch && output.Name == toolSearchProxyName && output.Namespace == "" {
 			output.Type = "tool_search_call"
 			output.ID = retypedResponsesToolCallItemID(output.ID, output.Type)
 			output.Name = ""
@@ -880,4 +887,33 @@ func restoreResponsesOutputClientTools(outputs []ResponsesOutput, adapter *Respo
 			output.Name, output.Namespace = name.Name, name.Namespace
 		}
 	}
+}
+
+// LowerClientToolSearch is the narrow adapter for Responses routes that
+// already support custom and namespace tools. The caller validates pairing
+// and selects which current-turn outputs can declare additional tools.
+func LowerClientToolSearch(declaration map[string]any, history []map[string]any) error {
+	for _, item := range history {
+		switch item["type"] {
+		case "tool_search_call":
+			item["type"], item["name"] = "function_call", toolSearchProxyName
+			item["arguments"] = rawObjectString(item["arguments"])
+			delete(item, "execution")
+		case "tool_search_output":
+			item["type"] = "function_call_output"
+			if err := normalizeToolSearchOutput(item); err != nil {
+				return err
+			}
+		}
+		normalizeLoweredFunctionItemID(item)
+	}
+	delete(declaration, "execution")
+	declaration["type"], declaration["name"] = "function", toolSearchProxyName
+	if declaration["description"] == nil {
+		declaration["description"] = "Search and load tools from the client for the current task."
+	}
+	if declaration["parameters"] == nil {
+		declaration["parameters"] = json.RawMessage(toolSearchProxySchema)
+	}
+	return nil
 }

@@ -27,6 +27,14 @@ func (s *adminServiceImpl) ValidateSimpleModeGroupOperation(operation AdminGroup
 	return ValidateSimpleModeGroupOperation(s.cfg, operation)
 }
 
+func (s *adminServiceImpl) ListGroupPlatformCounts(ctx context.Context) ([]GroupPlatformCount, error) {
+	repo, ok := s.groupRepo.(GroupPlatformCountRepository)
+	if !ok {
+		return nil, errors.New("group platform counts repository is not configured")
+	}
+	return repo.ListPlatformCounts(ctx)
+}
+
 func (s *adminServiceImpl) ListGroups(ctx context.Context, page, pageSize int, platform, status, search string, isExclusive *bool, sortBy, sortOrder string) ([]Group, int64, error) {
 	params := pagination.PaginationParams{Page: page, PageSize: pageSize, SortBy: sortBy, SortOrder: sortOrder}
 	var groups []Group

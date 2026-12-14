@@ -547,6 +547,11 @@ export interface PaginationConfig {
   page_size: number
 }
 
+export interface PlatformCount {
+  platform: string
+  count: number
+}
+
 // ==================== API Key & Group Types ====================
 
 /**

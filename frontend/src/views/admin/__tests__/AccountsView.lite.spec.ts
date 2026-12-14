@@ -376,6 +376,45 @@ describe('admin AccountsView lite account list', () => {
     wrapper.unmount()
   })
 
+  it('includes SIWC in desktop usage batches and displays both local windows without a link', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    localStorage.setItem('account-auto-refresh', JSON.stringify({ enabled: true, interval_seconds: 30 }))
+    vi.spyOn(window, 'matchMedia').mockImplementation(() => ({
+      matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()
+    }) as unknown as MediaQueryList)
+    const account = { ...listRow, credentials: { oauth_client: 'siwc' } }
+    listAccounts.mockResolvedValue({ items: [account], total: 1, page: 1, page_size: 20, pages: 1 })
+    getBatchUsage.mockResolvedValue({
+      usage: {
+        '42': {
+          source: 'passive',
+          five_hour: { utilization_unknown: true, window_stats: { requests: 8, tokens: 3200 } },
+          seven_day: { utilization_unknown: true, window_stats: { requests: 88, tokens: 42000 } }
+        }
+      },
+      errors: {}
+    })
+    const wrapper = mountView(true, true)
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(1)
+    await flushPromises()
+    expect(getBatchUsage).toHaveBeenCalledWith([42], false)
+    const cell = wrapper.findComponent({ name: 'AccountUsageCell' })
+    expect(cell.findAll('span[title]').map(value => value.text())).toEqual(['8', '3.2K', '88', '42.0K'])
+    expect(cell.find('a,button').exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(getBatchUsage).toHaveBeenCalledTimes(1)
+    getBatchUsage.mockResolvedValue({
+      usage: { '42': { five_hour: { window_stats: { requests: 0, tokens: 0 } } } }, errors: {}
+    })
+    await vi.advanceTimersByTimeAsync(255_000)
+    expect(getBatchUsage).toHaveBeenCalledTimes(2)
+    expect(getBatchUsage).toHaveBeenLastCalledWith([42], false)
+    expect(cell.findAll('span[title]').map(value => value.text())).toEqual(['0', '0'])
+    wrapper.unmount()
+  })
+
   it('keeps lite=1 on the initial list request', async () => {
     const wrapper = mountView()
     await flushPromises()

@@ -1849,7 +1849,7 @@ func (s *OpenAIGatewayService) FetchCodexModelsManifest(ctx context.Context, acc
 	useAPIKeyUpstream := false
 	appendModelsPath := false
 	if credAccount.IsOpenAISIWC() {
-		return nil, fmt.Errorf("SIWC uses the public models endpoint")
+		return nil, fmt.Errorf("this account uses the public models endpoint")
 	}
 	switch {
 	case credAccount.IsOpenAIOAuth():

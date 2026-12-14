@@ -715,3 +715,24 @@ func TestResponsesClientToolStreamRestorer_RestoresAllTerminalEvents(t *testing.
 		})
 	}
 }
+
+func TestResponsesClientSearchKeepsNamespaceAndLargeNumbers(t *testing.T) {
+	mapping := ResponsesClientToolMapping{ToolSearch: true}
+	restorer := NewResponsesClientToolStreamRestorer(mapping)
+	const item = `{"type":"function_call","name":"tool_search","namespace":"team","call_id":"c","id":"fc_1","arguments":"{}"}`
+	added := []byte(`{"type":"response.output_item.added","sequence_number":1,"item":` + item + `}`)
+	out, changed, err := restorer.RestoreEvent(added)
+	require.NoError(t, err)
+	require.False(t, changed)
+	require.Equal(t, [][]byte{added}, out)
+	const payload = `{"type":"response.completed","sequence_number":8,"response":{"output":[` + item + `,{"type":"function_call","name":"tool_search","arguments":"{}","id":"fc_2","call_id":"s"}],"metadata":{"value":9007199254740993}}}`
+	events, changed, err := restorer.RestoreEvent([]byte(payload))
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Len(t, events, 1)
+	event := gjson.ParseBytes(events[0])
+	require.Equal(t, "2", event.Get("sequence_number").Raw)
+	require.JSONEq(t, item, event.Get("response.output.0").Raw)
+	require.Equal(t, "tool_search_call", event.Get("response.output.1.type").Str)
+	require.Equal(t, "9007199254740993", event.Get("response.metadata.value").Raw)
+}

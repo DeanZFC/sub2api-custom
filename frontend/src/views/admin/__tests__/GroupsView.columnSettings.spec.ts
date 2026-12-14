@@ -7,6 +7,7 @@ import GroupsView from '../GroupsView.vue'
 const {
   listGroups,
   getAllGroups,
+  getPlatformCounts,
   getModelAllowlistCandidates,
   getUsageSummary,
   getCapacitySummary,
@@ -20,6 +21,7 @@ const {
 } = vi.hoisted(() => ({
   listGroups: vi.fn(),
   getAllGroups: vi.fn(),
+  getPlatformCounts: vi.fn(),
   getModelAllowlistCandidates: vi.fn(),
   getUsageSummary: vi.fn(),
   getCapacitySummary: vi.fn(),
@@ -55,6 +57,7 @@ vi.mock('@/api/admin', () => ({
     groups: {
       list: listGroups,
       getAll: getAllGroups,
+      getPlatformCounts,
       getModelAllowlistCandidates,
       getUsageSummary,
       getCapacitySummary,
@@ -163,6 +166,7 @@ const DataTableStub = {
       <div v-if="data.length" data-test="usage-cell">
         <slot name="cell-usage" :row="data[0]" />
       </div>
+      <slot v-else name="empty" />
     </div>
   `,
 }
@@ -202,7 +206,6 @@ const mountView = async () => {
         Pagination: true,
         BaseDialog: BaseDialogStub,
         ConfirmDialog: true,
-        EmptyState: true,
         Select: SelectStub,
         PlatformIcon: true,
         Icon: IconStub,
@@ -233,7 +236,7 @@ const clickColumnToggle = async (wrapper: ReturnType<typeof mount>, label: strin
   await flushPromises()
 }
 
-describe('admin GroupsView column settings', () => {
+describe('admin GroupsView table controls', () => {
   beforeEach(() => {
     localStorage.clear()
 
@@ -258,6 +261,7 @@ describe('admin GroupsView column settings', () => {
       pages: 1,
     })
     getAllGroups.mockResolvedValue([])
+    getPlatformCounts.mockReset().mockResolvedValue([{ platform: 'anthropic', count: 1 }])
     getModelAllowlistCandidates.mockResolvedValue([])
     getUsageSummary.mockResolvedValue([])
     getCapacitySummary.mockResolvedValue([])
@@ -285,6 +289,72 @@ describe('admin GroupsView column settings', () => {
 
   afterEach(() => {
     localStorage.clear()
+  })
+
+  it('uses global platform counts, including platforms missing from the current page', async () => {
+    getPlatformCounts.mockResolvedValue([
+      { platform: 'anthropic', count: 1 },
+      { platform: 'openai', count: 1001 },
+      { platform: 'composite', count: 1 },
+    ])
+
+    const wrapper = await mountView()
+    expect(wrapper.get('[role="tab"][data-platform=""]').text()).toContain('1003')
+    expect(wrapper.get('[role="tab"][data-platform="openai"]').text()).toMatch(/OpenAI\s*1001/)
+    expect(wrapper.get('[role="tab"][data-platform="composite"]').text()).toMatch(/Composite\s*1/)
+    expect(wrapper.get('#group-platform-panel').attributes('aria-labelledby')).toBe('group-platform-tab-all')
+  })
+
+  it('resets pagination and keeps other filters when switching or clearing a platform', async () => {
+    const group = createGroup({ platform: 'openai', status: 'inactive', is_exclusive: true })
+    listGroups.mockResolvedValue({ items: [group], total: 2, page: 1, page_size: 1, pages: 2 })
+    getPlatformCounts.mockResolvedValue([{ platform: 'openai', count: 1 }, { platform: 'anthropic', count: 1 }])
+    const wrapper = await mountView()
+    const [status, exclusive] = wrapper.findAll('select')
+    await status.setValue('inactive')
+    await exclusive.setValue('true')
+    wrapper.getComponent({ name: 'Pagination' }).vm.$emit('update:page', 2)
+    await flushPromises()
+    expect(listGroups.mock.lastCall?.[0]).toBe(2)
+    await wrapper.get('input[placeholder="admin.groups.searchGroups"]').setValue('Core')
+    listGroups.mockClear()
+
+    const openai = wrapper.get('[role="tab"][data-platform="openai"]')
+    await openai.trigger('click')
+    await flushPromises()
+    const filters = { search: 'Core', status: 'inactive', is_exclusive: true }
+    expect(listGroups).toHaveBeenCalledWith(
+      1, expect.any(Number), expect.objectContaining({ ...filters, platform: 'openai' }), expect.anything(),
+    )
+    expect(openai.attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('#group-platform-panel').attributes('aria-labelledby')).toBe('group-platform-tab-openai')
+    await openai.trigger('click')
+    expect(listGroups).toHaveBeenCalledTimes(1)
+
+    await wrapper.get('[role="tab"][data-platform=""]').trigger('click')
+    expect(getPlatformCounts).toHaveBeenCalledTimes(1)
+    expect(listGroups).toHaveBeenLastCalledWith(
+      1, expect.any(Number), expect.objectContaining({ ...filters, platform: undefined }), expect.anything(),
+    )
+  })
+
+  it('clears stale rows on a failed platform switch and retries the selected platform', async () => {
+    getPlatformCounts.mockResolvedValue([{ platform: 'openai', count: 1 }, { platform: 'anthropic', count: 1 }])
+    const wrapper = await mountView()
+    expect(wrapper.get('[data-test="rows"]').text()).toContain('Core Anthropic')
+    listGroups.mockRejectedValueOnce(new Error('temporary failure'))
+    await wrapper.get('[data-platform="openai"]').trigger('click')
+    await flushPromises()
+    const panel = wrapper.get('#group-platform-panel')
+    expect(panel.text()).not.toContain('Core Anthropic')
+    expect(panel.text()).toContain('admin.groups.failedToLoad')
+
+    listGroups.mockResolvedValueOnce({ items: [createGroup({ name: 'GPT', platform: 'openai' })], total: 1, pages: 1 })
+    await panel.get('button').trigger('click')
+    await flushPromises()
+    expect(listGroups.mock.lastCall?.[2].platform).toBe('openai')
+    expect(panel.text()).toContain('GPT')
+    expect(panel.text()).not.toContain('admin.groups.failedToLoad')
   })
 
   it('hides the id column by default while keeping other group columns visible', async () => {

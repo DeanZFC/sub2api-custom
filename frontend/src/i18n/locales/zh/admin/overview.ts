@@ -995,6 +995,10 @@ export default {
       failedToSave: '保存分组失败',
       failedToDelete: '删除分组失败',
       allPlatforms: '全部平台',
+      platformTabs: {
+        label: '按平台查看分组',
+        loadFailed: '平台列表加载失败，请重试。'
+      },
       allStatus: '全部状态',
       allGroups: '全部分组',
       exclusiveFilter: '专属',
@@ -1022,6 +1026,7 @@ export default {
       platformHint: '选择此分组关联的平台',
       platformNotEditable: '创建后不可更改平台',
       noGroupsYet: '暂无分组',
+      noMatchingGroups: '没有符合当前筛选条件的分组',
       createFirstGroup: '创建您的第一个分组来组织 API 密钥。',
       creating: '创建中...',
       updating: '更新中...',

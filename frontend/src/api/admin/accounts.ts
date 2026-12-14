@@ -16,6 +16,7 @@ import type {
   CreateAccountRequest,
   UpdateAccountRequest,
   PaginatedResponse,
+  PlatformCount,
   AccountUsageInfo,
   WindowStats,
   ClaudeModel,
@@ -83,14 +84,9 @@ export interface AccountListWithEtagResult {
   data: PaginatedResponse<AccountListItem> | null
 }
 
-export interface AccountPlatformCount {
-  platform: string
-  count: number
-}
-
 /** Global platform counts, independent of account-list pagination and filters. */
-export async function getPlatformCounts(options?: { signal?: AbortSignal }): Promise<AccountPlatformCount[]> {
-  const { data } = await apiClient.get<AccountPlatformCount[]>('/admin/accounts/platforms', options)
+export async function getPlatformCounts(options?: { signal?: AbortSignal }): Promise<PlatformCount[]> {
+  const { data } = await apiClient.get<PlatformCount[]>('/admin/accounts/platforms', options)
   return data
 }
 

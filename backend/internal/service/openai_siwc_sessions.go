@@ -42,8 +42,8 @@ func siwcScope(ctx context.Context, c *gin.Context, account *Account, token, pro
 
 func (k siwcSocketScope) valid() bool { return k.user > 0 && k.key > 0 && k.account > 0 }
 
-var errSIWCContinuation = errors.New("Original SIWC WebSocket unavailable or response ID superseded. Resend full input without previous_response_id.")
-var errSIWCFrameTooLarge = errors.New("SIWC request exceeds the WebSocket message limit. Reduce the input size and retry.")
+var errSIWCContinuation = errors.New("Original connection unavailable or response ID superseded. Resend full input without previous_response_id.")
+var errSIWCFrameTooLarge = errors.New("Request exceeds the WebSocket message limit. Reduce the input size and retry.")
 
 // Only sockets with an acknowledged terminal response are discoverable. A
 // single mutex serializes checkout against another turn on an attached WS.
@@ -62,12 +62,14 @@ type siwcSocketLease struct {
 	ready    chan struct{}
 	lost     chan struct{}
 	// Guarded by registry.mu.
-	id       string
-	parked   time.Time
-	expires  time.Time
-	timer    *time.Timer
-	attached bool
-	active   bool
+	id          string // public continuation key
+	upstreamID  string // populated only if a response ID was aliased
+	searchCalls siwcSearchCalls
+	parked      time.Time
+	expires     time.Time
+	timer       *time.Timer
+	attached    bool
+	active      bool
 }
 
 func (s *OpenAIGatewayService) newSIWCLease(conn openAIWSClientConn, headers http.Header, scope siwcSocketScope, session string) *siwcSocketLease {
@@ -92,29 +94,23 @@ func (r *siwcSocketRegistry) lease(socket *openAIWSConn, scope siwcSocketScope, 
 
 // No response ID means a full new turn. Reuse only an explicitly identified
 // idle HTTP session. Taking over a live downstream requires its latest ID.
-func (r *siwcSocketRegistry) take(scope siwcSocketScope, session, previous string, frameBytes int) (*siwcSocketLease, error) {
+func (r *siwcSocketRegistry) take(scope siwcSocketScope, session, previous string, frameBytes int, sources ...siwcSearchSource) (*siwcSocketLease, error) {
 	if scope.valid() && (previous != "" || session != "") {
 		r.mu.Lock()
-		var selected *siwcSocketLease
-		now := time.Now()
-		for l := range r.idle[scope.account] {
-			if l.scope != scope || !now.Before(l.expires) || l.socket.isClosed() || l.socket.readerLoopPending() {
-				continue
-			}
-			if previous != "" {
-				if previous != l.id {
-					continue
-				}
-			} else if l.attached || session != l.session {
-				continue
-			}
-			if selected == nil || selected.parked.Before(l.parked) {
-				selected = l
-			}
+		selected := r.findLocked(scope, session, previous)
+		// A competing HTTP or WS turn may have claimed the original lease
+		// after search validation. Even a reused response ID must not match.
+		if len(sources) != 0 && sources[0].lease != nil &&
+			(selected != sources[0].lease || selected.parked != sources[0].parked) {
+			r.mu.Unlock()
+			return nil, errSIWCContinuation
 		}
 		if selected != nil {
 			// Check before changing ownership so a smaller retry can still
 			// use the last acknowledged response on the original socket.
+			if previous != "" && selected.upstreamID != "" {
+				frameBytes += len(selected.upstreamID) - len(previous)
+			}
 			if limit, ok := parseOpenAIWSMaxMessageBytes(selected.socket.handshakeHeaders); ok && int64(frameBytes) > limit {
 				r.mu.Unlock()
 				return nil, errSIWCFrameTooLarge
@@ -127,13 +123,41 @@ func (r *siwcSocketRegistry) take(scope siwcSocketScope, session, previous strin
 		}
 		r.mu.Unlock()
 		if selected != nil {
-			return r.lease(selected.socket, scope, session), nil
+			next := r.lease(selected.socket, scope, session)
+			if previous != "" {
+				next.upstreamID = selected.upstreamID
+			}
+			return next, nil
 		}
 	}
 	if previous != "" {
 		return nil, errSIWCContinuation
 	}
 	return nil, nil
+}
+
+func (r *siwcSocketRegistry) findLocked(scope siwcSocketScope, session, previous string) *siwcSocketLease {
+	var selected *siwcSocketLease
+	now := time.Now()
+	for l := range r.idle[scope.account] {
+		if l.scope != scope || !now.Before(l.expires) || l.socket.isClosed() || l.socket.readerLoopPending() {
+			continue
+		}
+		if previous != "" {
+			if previous != l.id {
+				continue
+			}
+			if selected != nil {
+				return nil // ambiguous response ID, never guess which socket to resume
+			}
+		} else if l.attached || session != l.session {
+			continue
+		}
+		if selected == nil || selected.parked.Before(l.parked) {
+			selected = l
+		}
+	}
+	return selected
 }
 
 func (l *siwcSocketLease) unparkLocked() {
@@ -147,6 +171,7 @@ func (l *siwcSocketLease) unparkLocked() {
 		l.timer = nil
 	}
 	l.id = ""
+	l.searchCalls = nil
 }
 
 func (l *siwcSocketLease) retiredLocked() bool {
@@ -210,7 +235,10 @@ func (s *OpenAIGatewayService) parkSIWC(l *siwcSocketLease, id string) {
 		oldest.unparkLocked()
 		close(oldest.lost)
 	}
-	l.id = id
+	l.id = OpenAIClientResponseID(id)
+	if l.id != id {
+		l.upstreamID = id
+	}
 	l.parked = time.Now()
 	l.expires = l.parked.Add(ttl)
 	bucket[l] = struct{}{}
@@ -255,7 +283,7 @@ func (l *siwcSocketLease) ReadFrame(ctx context.Context) (coderws.MessageType, [
 		case <-ctx.Done():
 			return coderws.MessageText, nil, ctx.Err()
 		case <-l.lost:
-			return coderws.MessageText, nil, coderws.CloseError{Code: coderws.StatusNormalClosure, Reason: "SIWC connection released"}
+			return coderws.MessageText, nil, coderws.CloseError{Code: coderws.StatusNormalClosure, Reason: "Connection released"}
 		case <-l.socket.closedCh:
 			return coderws.MessageText, nil, errOpenAIWSConnClosed
 		case <-l.ready:
@@ -275,9 +303,18 @@ func (l *siwcSocketLease) WriteFrame(ctx context.Context, kind coderws.MessageTy
 		r.mu.Unlock()
 		return errSIWCContinuation
 	}
+	original := l.upstreamID
+	l.upstreamID = ""
 	l.unparkLocked()
 	l.active = true
 	r.mu.Unlock()
+	if original != "" && siwcPreviousID(frame) == OpenAIClientResponseID(original) {
+		var err error
+		frame, err = setPreviousResponseIDToRawPayload(frame, original)
+		if err != nil {
+			return err
+		}
+	}
 	select {
 	case l.ready <- struct{}{}:
 	default:

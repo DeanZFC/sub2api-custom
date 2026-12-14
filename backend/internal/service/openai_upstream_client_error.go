@@ -77,5 +77,5 @@ func writeOpenAIUpstreamClientError(c *gin.Context, statusCode int, body []byte,
 // WriteOpenAIUpstreamClientError preserves a structured deterministic upstream
 // client error when the handler has exhausted all eligible accounts.
 func WriteOpenAIUpstreamClientError(c *gin.Context, statusCode int, body []byte, upstreamMsg string) {
-	writeOpenAIUpstreamClientError(c, statusCode, body, upstreamMsg)
+	writeOpenAIUpstreamClientError(c, statusCode, siwcPublicPayload(body), OpenAIClientText(upstreamMsg))
 }

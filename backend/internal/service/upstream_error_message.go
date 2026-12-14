@@ -15,7 +15,7 @@ type upstreamErrorMessageContextKey struct{}
 // WithUpstreamErrorMessage takes a per-request snapshot. Display policy must not
 // affect the original errors used for retries, accounting or administrator logs.
 func WithUpstreamErrorMessage(ctx context.Context, message string) context.Context {
-	return context.WithValue(ctx, upstreamErrorMessageContextKey{}, strings.TrimSpace(message))
+	return context.WithValue(ctx, upstreamErrorMessageContextKey{}, OpenAIClientText(strings.TrimSpace(message)))
 }
 
 func ConfiguredUpstreamErrorMessage(ctx context.Context) string {

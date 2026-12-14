@@ -1,19 +1,19 @@
 <template>
-  <div class="mb-4 min-w-0">
+  <div class="min-w-0">
     <div
       role="tablist"
-      :aria-label="t('admin.accounts.platformTabs.label')"
+      :aria-label="t(`${messages}.platformTabs.label`)"
       :aria-busy="loading"
       class="flex gap-1 overflow-x-auto border-b border-gray-200 dark:border-dark-700"
       @keydown="handleKeydown"
     >
       <button
         v-for="tab in tabs"
-        :id="`account-platform-tab-${tab.platform || 'all'}`"
+        :id="`${scope}-platform-tab-${tab.platform || 'all'}`"
         :key="tab.platform"
         type="button"
         role="tab"
-        aria-controls="account-platform-panel"
+        :aria-controls="`${scope}-platform-panel`"
         :aria-selected="modelValue === tab.platform"
         :tabindex="modelValue === tab.platform ? 0 : -1"
         :data-platform="tab.platform"
@@ -35,7 +35,7 @@
       </button>
     </div>
     <p v-if="error" role="status" class="mt-2 text-xs text-amber-700 dark:text-amber-300">
-      {{ t('admin.accounts.platformTabs.loadFailed') }}
+      {{ t(`${messages}.platformTabs.loadFailed`) }}
       <button type="button" class="ml-2 underline" :disabled="loading" @click="$emit('retry')">
         {{ t('common.retry') }}
       </button>
@@ -47,12 +47,14 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
-import { listPlatformIds, platformDisplayName } from '@/constants/platformCatalog'
-import type { AccountPlatformCount } from '@/api/admin/accounts'
+import { listPlatformIds } from '@/constants/platformCatalog'
+import { platformLabel } from '@/utils/platformColors'
+import type { PlatformCount } from '@/types'
 
 const props = defineProps<{
+  scope: 'account' | 'group'
   modelValue: string
-  counts: AccountPlatformCount[] | null
+  counts: PlatformCount[] | null
   loading: boolean
   error: boolean
 }>()
@@ -61,6 +63,7 @@ const emit = defineEmits<{
   retry: []
 }>()
 const { t } = useI18n()
+const messages = computed(() => props.scope === 'group' ? 'admin.groups' : 'admin.accounts')
 
 const tabs = computed(() => {
   const order = listPlatformIds()
@@ -69,18 +72,17 @@ const tabs = computed(() => {
     const right = order.indexOf(b.platform)
     return (left < 0 ? order.length : left) - (right < 0 ? order.length : right) || a.platform.localeCompare(b.platform)
   })
-  // If the last account on the current platform was deleted, keep that tab
-  // selected with zero accounts until the user chooses another platform.
+  // Keep the active tab selectable if its last item was deleted.
   if (props.modelValue && !platforms.some(item => item.platform === props.modelValue)) {
     platforms.push({ platform: props.modelValue, count: 0 })
   }
   return [
     {
       platform: '',
-      label: t('admin.accounts.allPlatforms'),
+      label: t(`${messages.value}.allPlatforms`),
       count: props.counts === null ? null : props.counts.reduce((sum, item) => sum + item.count, 0)
     },
-    ...platforms.map(item => ({ ...item, label: platformDisplayName(item.platform) }))
+    ...platforms.map(item => ({ ...item, label: platformLabel(item.platform) }))
   ]
 })
 

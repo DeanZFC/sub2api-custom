@@ -181,6 +181,7 @@ func TestSIWCSessionRequiresWS(t *testing.T) {
 			_, rec, err := siwcSessionHTTP(s, a, 12, "", body)
 			require.Error(t, err)
 			require.Equal(t, 400, rec.Code, rec.Body.String())
+			require.NotContains(t, strings.ToLower(rec.Body.String()), "siwc")
 			require.Empty(t, conn.writes)
 			require.Empty(t, fallback.requests)
 		})
@@ -333,5 +334,58 @@ func TestSIWCSessionLoopback(t *testing.T) {
 		require.Equal(t, siwcPreviousID([]byte(body)), siwcPreviousID(<-frames))
 	}
 	require.EqualValues(t, 1, dials.Load())
+	require.Empty(t, fallback.requests)
+}
+
+func TestSIWCPublicIDFollowsOriginalSocket(t *testing.T) {
+	s, dial, conn, fallback := siwcHTTPFixture()
+	s.cache = nil
+	defer s.CloseOpenAIWSPool()
+	a := siwcTransportTestAccount()
+	a.Credentials["access_token"] = "sk-test"
+	ctx, cancel := context.WithTimeout(siwcSessionTestContext(), 10*time.Second)
+	defer cancel()
+	server, _ := startPassthroughLifecycleServerWithHooks(t, ctx, s, a, func(c *gin.Context) *OpenAIWSIngressHooks {
+		siwcSessionTestOwner(c, 12)
+		return nil
+	})
+	defer server.Close()
+	const first = "resp_SiWc_initial"
+	conn.Send(strings.Replace(siwcHTTPCompleted, "resp_local", first, 1))
+	result, rec, err := siwcSessionHTTP(s, a, 12, "", `{"model":"gpt-5.1","input":"hello"}`)
+	require.NoError(t, err)
+	requirePassthroughUpstreamWrite(t, conn, time.Second)
+	alias := gjson.Get(rec.Body.String(), "id").Str
+	require.Regexp(t, openAIResponseIDPattern, alias)
+	require.NotContains(t, strings.ToLower(alias), "siwc")
+	require.Equal(t, alias, result.ResponseID)
+	require.Equal(t, a.ID, s.SIWCResponseAccount(ctx, 19, alias))
+	const follow = `{"type":"response.create","model":"gpt-5.1","input":"next","previous_response_id":"`
+	ws := dialPassthroughLifecycleClientWithPayload(t, server, follow+alias+`"}`)
+	defer ws.CloseNow()
+	for i, original := range []string{first, "resp_siwc_second"} {
+		require.Equal(t, original, siwcPreviousID(requirePassthroughUpstreamWrite(t, conn, 2*time.Second)))
+		next := []string{"resp_siwc_second", "resp_SIWC_third"}[i]
+		conn.Send(strings.Replace(siwcHTTPCompleted, "resp_local", next, 1))
+		frame, err := readPassthroughLifecycleFrame(t, ws, 2*time.Second)
+		require.NoError(t, err)
+		alias = gjson.GetBytes(frame, "response.id").Str
+		require.Regexp(t, openAIResponseIDPattern, alias)
+		require.NotContains(t, strings.ToLower(alias), "siwc")
+		require.Eventually(t, func() bool {
+			return s.SIWCResponseAccount(ctx, 19, alias) == a.ID
+		}, time.Second, time.Millisecond)
+		if i == 0 {
+			require.NoError(t, ws.Write(ctx, coderws.MessageText, []byte(follow+alias+`"}`)))
+		}
+	}
+	conn.Send(strings.Replace(siwcHTTPCompleted, "resp_local", "resp_siwc_fourth", 1))
+	result, rec, err = siwcSessionHTTP(s, a, 12, "", `{"model":"gpt-5.1","input":"hello","stream":true,"previous_response_id":"`+alias+`"}`)
+	require.NoError(t, err)
+	require.Equal(t, "resp_SIWC_third", siwcPreviousID(requirePassthroughUpstreamWrite(t, conn, time.Second)))
+	require.NotContains(t, strings.ToLower(rec.Body.String()), "siwc")
+	require.Contains(t, rec.Body.String(), result.ResponseID)
+	require.Equal(t, a.ID, s.SIWCResponseAccount(ctx, 19, result.ResponseID))
+	require.Equal(t, 1, dial.calls)
 	require.Empty(t, fallback.requests)
 }

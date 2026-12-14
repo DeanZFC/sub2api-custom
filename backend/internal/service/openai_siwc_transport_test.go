@@ -62,7 +62,8 @@ func TestSIWCTransportForward(t *testing.T) {
 				require.Error(t, err)
 				var failover *UpstreamFailoverError
 				require.NotErrorAs(t, err, &failover)
-				require.Contains(t, rec.Body.String(), "subscription_sharing_usage_limit_exceeded")
+				require.Equal(t, "rate_limit_exceeded", gjson.Get(rec.Body.String(), "error.code").Str)
+				require.NotContains(t, rec.Body.String(), "subscription_sharing")
 				require.Contains(t, rec.Header().Get("Content-Type"), "application/json")
 			}
 			require.Equal(t, tc.want, rec.Code)
@@ -190,20 +191,34 @@ func TestSIWCTransportWebSocket(t *testing.T) {
 	continued := gjson.ParseBytes(requirePassthroughUpstreamWrite(t, upstream, time.Second))
 	require.Equal(t, "resp_limit", continued.Get("previous_response_id").Str)
 	require.Equal(t, "64", continued.Get("max_output_tokens").Raw)
-	upstream.Send(`{"type":"response.completed","response":{"id":"resp_success","model":"gpt-5.1","usage":{"input_tokens":1,"output_tokens":2}}}`)
+	upstream.Send(`{"type":"response.completed","response":{"id":"resp_success","model":"gpt-5.1","metadata":{"route":"SiWc","siwc_grant":"internal"},"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Explain SIWC"}]}],"usage":{"input_tokens":1,"output_tokens":2}}}`)
 	event, err = readPassthroughLifecycleFrame(t, client, time.Second)
 	require.NoError(t, err)
 	require.Equal(t, "resp_success", gjson.GetBytes(event, "response.id").String())
+	require.Equal(t, "Explain SIWC", gjson.GetBytes(event, "response.output.0.content.0.text").Str)
+	require.NotContains(t, strings.ToLower(fmt.Sprint(gjson.GetBytes(event, "response.metadata").Value())), "siwc")
 	require.NoError(t, client.Write(ctx, coderws.MessageText, []byte(`{"type":"response.create","model":"gpt-5.1","previous_response_id":"resp_success","input":"next","store":true,"temperature":0.5}`)))
 	second := gjson.ParseBytes(requirePassthroughUpstreamWrite(t, upstream, time.Second))
 	require.Equal(t, "resp_success", second.Get("previous_response_id").String())
 	require.Equal(t, "next", second.Get("input.0.content").String())
 	require.Equal(t, gjson.False, second.Get("store").Type)
 	require.False(t, second.Get("temperature").Exists())
-	upstream.Send(`{"type":"response.failed","response":{"id":"resp_failed","error":{"code":"subscription_sharing_usage_limit_exceeded","message":"Limit reached"}}}`)
+	// This event contains only escaped markers. Inspect the decoded JSON as a client would.
+	upstream.frames <- stagedPassthroughFrame{
+		messageType: coderws.MessageBinary,
+		payload:     []byte(`{"type":"error","code":"s\u0069wc_error","message":"S\u0049WC rejected","details":{"source":"\u0053IWC"}}`),
+	}
 	event, err = readPassthroughLifecycleFrame(t, client, time.Second)
 	require.NoError(t, err)
-	require.Equal(t, "subscription_sharing_usage_limit_exceeded", gjson.GetBytes(event, "response.error.code").String())
+	require.Equal(t, "error", gjson.GetBytes(event, "type").Str)
+	require.NotContains(t, strings.ToLower(fmt.Sprint(gjson.ParseBytes(event).Value())), "siwc")
+	upstream.Send(`{"type":"response.failed","response":{"id":"resp_failed","error":{"code":"subscription_sharing_usage_limit_exceeded","message":"SiWc limit reached","details":[{"SIWC_source":"internal"}]}},"extension":{"route":"sIwC"}}`)
+	event, err = readPassthroughLifecycleFrame(t, client, time.Second)
+	require.NoError(t, err)
+	require.Equal(t, "response.failed", gjson.GetBytes(event, "type").Str)
+	require.Equal(t, "rate_limit_exceeded", gjson.GetBytes(event, "response.error.code").Str)
+	require.NotContains(t, strings.ToLower(fmt.Sprint(gjson.ParseBytes(event).Value())), "siwc")
+	require.NotContains(t, string(event), "subscription_sharing")
 }
 
 func normalizeSIWCRequest(body []byte, ws bool, lastID string) ([]byte, error) {

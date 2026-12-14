@@ -20,7 +20,8 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
-      t: (key: string) => key
+      t: (key: string, args?: { time?: string }) =>
+        key === 'admin.accounts.oauth.siwc.retryIn' ? `retry in ${args?.time}` : key
     })
   }
 })
@@ -113,15 +114,61 @@ const cnUsageCellStubs = {
 }
 
 describe('AccountUsageCell', () => {
-  it('links to ChatGPT usage without fetching Codex quota for SIWC', async () => {
-    getUsage.mockClear()
+  it('shows only local SIWC rolling stats and refreshes without a Codex probe', async () => {
+    const account = makeAccount({ id: 6404, platform: 'openai', credentials: { oauth_client: 'siwc' } })
+    getUsage.mockResolvedValue({
+      source: 'passive',
+      five_hour: { utilization_unknown: true, window_stats: { requests: 0, tokens: 0, cost: 0 } },
+      seven_day: { utilization_unknown: true, window_stats: { requests: 1200, tokens: 3200000, cost: 2 } }
+    })
     const wrapper = mount(AccountUsageCell, {
-      props: { account: makeAccount({ platform: 'openai', credentials: { oauth_client: 'siwc' } }) }
+      props: { account, todayStats: { requests: 777, tokens: 777, cost: 0 } }
     })
     await flushPromises()
-    expect(wrapper.get('a[href="https://chatgpt.com/settings/usage"]').exists()).toBe(true)
-    expect(getUsage).not.toHaveBeenCalled()
+    expect(getUsage).toHaveBeenCalledWith(account.id, 'passive', false)
+    expect(wrapper.text()).toContain('admin.accounts.oauth.siwc.local')
+    expect(wrapper.findAll('span').slice(-6).map(cell => cell.text())).toEqual([
+      '5h', '0', '0', '7d', '1.2K', '3.2M'
+    ])
+    expect(wrapper.text()).not.toMatch(/777|%/)
+    expect(wrapper.find('a,button').exists()).toBe(false)
+    await wrapper.setProps({ manualRefreshToken: 1 })
+    await flushPromises()
+    expect(getUsage).toHaveBeenLastCalledWith(account.id, 'passive', true)
     wrapper.unmount()
+  })
+
+  it('distinguishes unavailable SIWC windows from zero and counts down only during cooldown', async () => {
+    vi.useFakeTimers()
+    const account = makeAccount({ id: 6405, platform: 'openai', credentials: { oauth_client: 'siwc' } })
+    const requestBatchedUsage = vi.fn()
+    const wrapper = mount(AccountUsageCell, {
+      props: {
+        account, requestBatchedUsage,
+        batchedUsage: { five_hour: { window_stats: { requests: 2, tokens: 456, cost: 0 } }, seven_day: null } as AccountUsageInfo
+      }
+    })
+    try {
+      expect(wrapper.findAll('span').slice(-6).map(cell => cell.text())).toEqual([
+        '5h', '2', '456', '7d', '—', '—'
+      ])
+      expect(wrapper.text()).not.toContain('retry in')
+      const retryAt = new Date(Date.now() + 61000).toISOString()
+      await wrapper.setProps({ account: { ...account, rate_limit_reset_at: retryAt } })
+      expect(requestBatchedUsage).toHaveBeenLastCalledWith(expect.objectContaining({ id: account.id }), undefined)
+      expect(wrapper.text()).toContain('retry in 1m 1s')
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(wrapper.text()).toContain('retry in 1s')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(wrapper.text()).not.toContain('retry in')
+      await wrapper.setProps({ batchedUsage: null, batchedUsageError: 'failed' })
+      expect(wrapper.get('[role="alert"]').text()).toBe('admin.accounts.oauth.siwc.refreshFailed')
+      expect(wrapper.text()).not.toContain('0')
+      expect(getUsage).not.toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
   })
 
   it('shows small nonzero Antigravity quota usage', async () => {
@@ -277,7 +324,7 @@ describe('AccountUsageCell', () => {
     wrapper.unmount()
   })
 
-  it.each(['anthropic', 'gemini'] as const)('defers mobile %s snapshot refresh until visible', async (platform) => {
+  it.each(['anthropic', 'gemini', 'siwc'] as const)('defers mobile %s snapshot refresh until visible', async (platform) => {
     vi.mocked(window.matchMedia).mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() } as unknown as MediaQueryList)
     let notify: IntersectionObserverCallback = () => {}
     vi.stubGlobal('IntersectionObserver', class {
@@ -285,7 +332,10 @@ describe('AccountUsageCell', () => {
       observe() {}
       disconnect() {}
     })
-    const account = makeAccount({ id: 98401, platform, extra: {} })
+    const account = makeAccount({
+      id: 98401, extra: {},
+      ...(platform === 'siwc' ? { platform: 'openai' as const, credentials: { oauth_client: 'siwc' } } : { platform })
+    })
     getUsage.mockResolvedValue({ five_hour: { utilization: 44 }, gemini_shared_daily: { utilization: 44 } })
     const wrapper = mount(AccountUsageCell, { props: { account } })
     try {
@@ -295,7 +345,7 @@ describe('AccountUsageCell', () => {
       notify([{ isIntersecting: true }] as IntersectionObserverEntry[], {} as IntersectionObserver)
       await flushPromises()
       expect(getUsage).toHaveBeenCalledTimes(1)
-      expect(getUsage).toHaveBeenLastCalledWith(...(platform === 'anthropic' ? [account.id, 'passive', false] : [account.id]))
+      expect(getUsage).toHaveBeenLastCalledWith(...(platform === 'gemini' ? [account.id] : [account.id, 'passive', false]))
       await wrapper.setProps({ account: { ...account, last_used_at: '2026-11-16T10:01:00Z' } })
       await flushPromises()
       expect(getUsage).toHaveBeenCalledTimes(2)

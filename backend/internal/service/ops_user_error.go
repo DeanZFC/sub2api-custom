@@ -56,7 +56,7 @@ func toUserErrorRequestDetailForContext(ctx context.Context, e *OpsErrorLogDetai
 		return out
 	}
 	if isLocalUserBillingFailure(&e.OpsErrorLog) {
-		out.Message, out.StatusCode, out.ErrorBody = e.Message, e.StatusCode, e.ErrorBody
+		out.Message, out.StatusCode, out.ErrorBody = e.Message, e.StatusCode, userErrorBody(e.ErrorBody)
 		return out
 	}
 	if hasUserErrorUpstreamEvidence(&e.OpsErrorLog) || e.UpstreamStatusCode != nil || strings.TrimSpace(e.UpstreamErrorMessage) != "" {
@@ -176,12 +176,12 @@ func ToUserErrorRequest(e *OpsErrorLog) *UserErrorRequest {
 	return &UserErrorRequest{
 		ID:              e.ID,
 		CreatedAt:       e.CreatedAt,
-		Model:           model,
+		Model:           OpenAIClientText(model),
 		InboundEndpoint: e.InboundEndpoint,
 		StatusCode:      statusCode,
 		Category:        MapUserErrorCategory(e.Phase, e.Type),
 		Platform:        e.Platform,
-		Message:         message,
+		Message:         OpenAIClientText(message),
 		KeyName:         e.APIKeyName,
 		KeyDeleted:      e.APIKeyDeleted,
 		ClientIP:        clientIP,
@@ -219,6 +219,15 @@ type UserErrorRequestDetail struct {
 	UpstreamStatusCode *int   `json:"upstream_status_code,omitempty"`
 }
 
+// Historical bodies may repeat internal identifiers in nested fields or
+// machine-readable codes. Omit those bodies rather than rewriting their JSON.
+func userErrorBody(body string) string {
+	if siwcPrivateMarker.MatchString(body) {
+		return ""
+	}
+	return body
+}
+
 // ToUserErrorRequestDetail 把内部 OpsErrorLogDetail 裁剪为用户安全详情视图。
 func ToUserErrorRequestDetail(e *OpsErrorLogDetail) *UserErrorRequestDetail {
 	if e == nil {
@@ -241,7 +250,7 @@ func ToUserErrorRequestDetail(e *OpsErrorLogDetail) *UserErrorRequestDetail {
 	}
 	return &UserErrorRequestDetail{
 		UserErrorRequest:   *base,
-		ErrorBody:          errorBody,
+		ErrorBody:          userErrorBody(errorBody),
 		UpstreamStatusCode: upstreamStatusCode,
 	}
 }

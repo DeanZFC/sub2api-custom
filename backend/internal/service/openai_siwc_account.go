@@ -12,7 +12,7 @@ import (
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
 
-var errSIWCResponsesOnly = infraerrors.BadRequest("SIWC_RESPONSES_ONLY", "SIWC is available only on native Responses requests")
+var errSIWCResponsesOnly = infraerrors.BadRequest("RESPONSES_ONLY", "This operation requires a native Responses request")
 
 type siwcResponsesKey struct{}
 

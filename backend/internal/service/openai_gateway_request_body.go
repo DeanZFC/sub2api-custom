@@ -2523,7 +2523,11 @@ func (s *OpenAIGatewayService) evaluateOpenAIFastPolicy(ctx context.Context, acc
 		}
 		settings = fetched
 	}
-	return evaluateOpenAIFastPolicyWithSettings(settings, openAIFastPolicyUserID(ctx), account, model, tier)
+	action, errMsg = evaluateOpenAIFastPolicyWithSettings(settings, openAIFastPolicyUserID(ctx), account, model, tier)
+	if account.IsOpenAISIWC() {
+		errMsg = OpenAIClientText(errMsg)
+	}
+	return action, errMsg
 }
 
 // shouldForceOpenAIFastPriorityForMissingTier reports whether a request that

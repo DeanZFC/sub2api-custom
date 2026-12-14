@@ -506,6 +506,32 @@ func (r *groupRepository) List(ctx context.Context, params pagination.Pagination
 	return r.ListWithFilters(ctx, params, "", "", "", nil)
 }
 
+func (r *groupRepository) ListPlatformCounts(ctx context.Context) ([]service.GroupPlatformCount, error) {
+	rows, err := r.sql.QueryContext(ctx, `
+		SELECT platform, COUNT(*)
+		FROM groups
+		WHERE deleted_at IS NULL
+		GROUP BY platform
+		ORDER BY platform
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	counts := make([]service.GroupPlatformCount, 0)
+	for rows.Next() {
+		var item service.GroupPlatformCount
+		if err := rows.Scan(&item.Platform, &item.Count); err != nil {
+			return nil, err
+		}
+		counts = append(counts, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return counts, nil
+}
+
 func (r *groupRepository) ListWithFilters(ctx context.Context, params pagination.PaginationParams, platform, status, search string, isExclusive *bool) ([]service.Group, *pagination.PaginationResult, error) {
 	q := r.client.Group.Query()
 	return r.listWithFiltersQuery(ctx, q, params, platform, status, search, isExclusive)

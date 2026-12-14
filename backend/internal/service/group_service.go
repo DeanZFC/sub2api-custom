@@ -38,6 +38,16 @@ type GroupRepository interface {
 	UpdateSortOrders(ctx context.Context, updates []GroupSortOrderUpdate) error
 }
 
+// GroupPlatformCount includes both active and inactive groups on a platform.
+type GroupPlatformCount struct {
+	Platform string `json:"platform"`
+	Count    int64  `json:"count"`
+}
+
+type GroupPlatformCountRepository interface {
+	ListPlatformCounts(ctx context.Context) ([]GroupPlatformCount, error)
+}
+
 type GroupDuplicateRepository interface {
 	// FindByDuplicateOperationID performs the read-only recovery lookup used
 	// after an ambiguous idempotency-store failure.
@@ -51,6 +61,7 @@ type GroupDuplicateRepository interface {
 // admin-service dependency without widening gateway-only group test doubles.
 type AdminGroupRepository interface {
 	GroupRepository
+	GroupPlatformCountRepository
 	GroupDuplicateRepository
 	EmptyGroupDeleteRepository
 }

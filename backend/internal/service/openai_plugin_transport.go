@@ -26,7 +26,7 @@ func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL 
 		// Both SIWC transports use the fixed public endpoint, without Codex
 		// plugins, tickets or the shared Codex connection pool.
 		if !account.SIWCAllowed(request.Context()) || request.Method != http.MethodPost || request.URL == nil || request.URL.String() != openaiPlatformAPIURL {
-			return nil, errors.New("invalid SIWC Responses target")
+			return nil, errors.New("invalid Responses target")
 		}
 		if err := validateManagedAccountProxy(account, account.Proxy); err != nil {
 			return nil, err

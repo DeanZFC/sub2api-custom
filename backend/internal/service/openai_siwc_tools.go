@@ -7,24 +7,24 @@ import (
 	"strings"
 )
 
-const siwcSearchHint = "Disable tool_search and declare tools explicitly."
+const siwcSearchHint = "Use client tool_search or declare tools explicitly."
 
-// SIWC has no tool discovery. Materialize only declarations supplied by the
-// caller. Never mine past search results for tools or rewrite call history.
+// Client discovery has already been lowered by lowerSIWCClientSearch.
+// Materialize explicit declarations and handle legacy static search markers.
 func normalizeSIWCTools(request map[string]any) error {
 	if siwcSearchChoice(request["tool_choice"]) {
-		return errors.New("SIWC tool_choice cannot select tool_search. " + siwcSearchHint)
+		return errors.New("tool_choice cannot select tool_search. " + siwcSearchHint)
 	}
 	var state siwcToolDeclarations
 	var kept, moved []any
 	tools, ok := request["tools"].([]any)
 	if !ok && request["tools"] != nil {
-		return errors.New("SIWC tools must be an array")
+		return errors.New("tools must be an array")
 	}
 	for i, raw := range tools {
 		tool, err := state.explicit(raw)
 		if err != nil {
-			return fmt.Errorf("SIWC tools[%d] %w", i, err)
+			return fmt.Errorf("tools[%d] %w", i, err)
 		}
 		if tool == nil {
 			continue
@@ -49,7 +49,7 @@ func normalizeSIWCTools(request map[string]any) error {
 		}
 		declarations, ok := item["tools"].([]any)
 		if !ok {
-			return fmt.Errorf("SIWC input[%d] additional_tools.tools must be an array", i)
+			return fmt.Errorf("input[%d] additional_tools.tools must be an array", i)
 		}
 		if !cloned {
 			input = append([]any(nil), input...)
@@ -59,7 +59,7 @@ func normalizeSIWCTools(request map[string]any) error {
 		for j, declaration := range declarations {
 			tool, err := state.explicit(declaration)
 			if err != nil {
-				return fmt.Errorf("SIWC input[%d].tools[%d] %w", i, j, err)
+				return fmt.Errorf("input[%d].tools[%d] %w", i, j, err)
 			}
 			if tool != nil {
 				explicit = append(explicit, tool)
@@ -73,7 +73,7 @@ func normalizeSIWCTools(request map[string]any) error {
 		}
 	}
 	if state.search && !state.static {
-		return errors.New("SIWC cannot resolve tool_search without explicit tools. " + siwcSearchHint)
+		return errors.New("Cannot resolve tool_search without explicit tools. " + siwcSearchHint)
 	}
 	if len(moved) > 0 || cloned {
 		var err error
@@ -84,7 +84,7 @@ func normalizeSIWCTools(request map[string]any) error {
 		input, err = appendOpenAIResponsesLiteAdditionalTools(source, moved)
 		if err != nil {
 			// The shared helper includes caller-provided tool names in errors.
-			return errors.New("SIWC has conflicting tool declarations. Supply a single definition per tool.")
+			return errors.New("The request has conflicting tool declarations. Supply a single definition per tool.")
 		}
 		// A former search-only carrier may now contain merged functions.
 		// Remove only empty groups without an ID or other metadata.
@@ -96,7 +96,7 @@ func normalizeSIWCTools(request map[string]any) error {
 			}
 			for key := range item {
 				if key != "tools" && key != "type" && !(key == "role" && item[key] == "developer") {
-					return fmt.Errorf("SIWC input[%d] cannot remove a referenced tool_search group. Start a new session.", i)
+					return fmt.Errorf("input[%d] cannot remove a referenced tool_search group. Start a new session.", i)
 				}
 			}
 			keptInput = append(keptInput, input[start:i]...)

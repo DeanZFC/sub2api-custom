@@ -274,6 +274,39 @@ func TestRelay_BasicRelayAndUsage(t *testing.T) {
 	require.JSONEq(t, `{"type":"response.completed","response":{"id":"resp_123","usage":{"input_tokens":7,"output_tokens":3,"input_tokens_details":{"cached_tokens":2}}}}`, string(clientWrites[0].payload))
 }
 
+func TestRelay_ConsumedFramesDoNotMarkDownstreamWrites(t *testing.T) {
+	t.Parallel()
+	client := newPassthroughTestFrameConn(nil, false)
+	const terminal = `{"type":"response.completed","response":{"id":"resp_1","usage":{"input_tokens":3,"output_tokens":4}}}`
+	upstream := newPassthroughTestFrameConn([]passthroughTestFrame{
+		{msgType: coderws.MessageText, payload: []byte(`{"type":"response.function_call_arguments.delta","delta":"{}"}`)},
+		{msgType: coderws.MessageText, payload: []byte(terminal)},
+	}, true)
+
+	var seen []bool
+	var before, after []string
+	result, exit := Relay(context.Background(), client, upstream, []byte(`{"type":"response.create"}`), RelayOptions{
+		StartClientAfterFirstDownstream: true,
+		TransformClientPayload: func(_ coderws.MessageType, payload []byte, wrote bool) []byte {
+			seen = append(seen, wrote)
+			if len(seen) == 1 {
+				return nil
+			}
+			return payload
+		},
+		BeforeClientWrite: func(_ coderws.MessageType, payload []byte) { before = append(before, string(payload)) },
+		AfterClientWrite:  func(_ coderws.MessageType, payload []byte, _ error) { after = append(after, string(payload)) },
+	})
+	require.Nil(t, exit)
+	require.Equal(t, []bool{false, false}, seen)
+	require.Equal(t, []string{terminal}, before)
+	require.Equal(t, before, after)
+	require.Equal(t, []passthroughTestFrame{{msgType: coderws.MessageText, payload: []byte(terminal)}}, client.Writes())
+	require.EqualValues(t, 1, result.UpstreamToClientFrames)
+	require.Zero(t, result.DroppedDownstreamFrames, "consumed events were not dropped due to disconnect")
+	require.Equal(t, 3, result.Usage.InputTokens)
+}
+
 func TestRelay_FunctionCallOutputBytesPreserved(t *testing.T) {
 	t.Parallel()
 

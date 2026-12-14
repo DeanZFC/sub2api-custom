@@ -28,6 +28,10 @@ type siwcHTTPClient struct {
 	session, previous string
 	prewarm           bool
 	lease             *siwcSocketLease
+	registry          *siwcSocketRegistry
+	searchEnabled     bool
+	searchCalls       siwcSearchCalls
+	searchSource      siwcSearchSource
 	terminalID        atomic.Pointer[string]
 	reused            bool
 }
@@ -38,7 +42,7 @@ func (client *siwcHTTPClient) fallback(req *http.Request) (*http.Response, bool,
 	if client == nil || (!client.prewarm && client.previous == "") {
 		return nil, false, nil
 	}
-	code, message := "unsupported_prewarm", "SIWC prewarming requires an available WebSocket V2 connection."
+	code, message := "unsupported_prewarm", "Prewarming requires an available WebSocket V2 connection."
 	if client.previous != "" {
 		code, message = "previous_response_not_found", errSIWCContinuation.Error()
 	}
@@ -103,7 +107,7 @@ func (s *OpenAIGatewayService) trySIWCHTTPWebSocket(req *http.Request, proxyURL 
 		drain = time.Duration(s.cfg.Gateway.StreamDataIntervalTimeout) * time.Second
 	}
 	upstream, cancel := httputil.NewUpstreamAttemptContext(WithHTTPUpstreamRedirectsDisabled(ctx), drain)
-	lease, err := s.siwcSockets.take(client.scope, client.session, client.previous, len(frame))
+	lease, err := s.siwcSockets.take(client.scope, client.session, client.previous, len(frame), client.searchSource)
 	if err != nil {
 		cancel()
 		if errors.Is(err, errSIWCFrameTooLarge) && (client.previous != "" || client.prewarm) {
@@ -267,11 +271,11 @@ func (b *siwcHTTPEventBody) Read(dst []byte) (int, error) {
 	frame, err := b.conn.ReadMessage(ctx)
 	cancel()
 	if err != nil {
-		return 0, errors.New("SIWC upstream WebSocket closed before a terminal event")
+		return 0, errors.New("upstream WebSocket closed before a terminal event")
 	}
 	kind := gjson.GetBytes(frame, "type").Str
 	if !siwcEventType.MatchString(kind) {
-		return 0, errors.New("invalid SIWC upstream event type")
+		return 0, errors.New("invalid upstream event type")
 	}
 	b.event.Reset()
 	b.event.WriteString("event: ")
@@ -279,12 +283,15 @@ func (b *siwcHTTPEventBody) Read(dst []byte) (int, error) {
 	b.event.WriteString("\ndata: ")
 	if err := json.Compact(&b.event, frame); err != nil {
 		b.event.Reset()
-		return 0, errors.New("invalid SIWC upstream event")
+		return 0, errors.New("invalid upstream event")
 	}
 	b.event.WriteString("\n\n")
 	b.done = openAIStreamEventTypeIsTerminal(kind)
 	if b.done && b.client != nil && b.client.lease != nil {
 		if id := siwcContinuationResponseID(frame); id != "" {
+			if b.client.searchEnabled {
+				b.client.lease.stageSearchCalls(siwcTerminalSearchCalls(frame))
+			}
 			b.client.terminalID.Store(&id)
 		}
 	}

@@ -1308,7 +1308,7 @@ func (s *OpenAIGatewayService) GetAccessToken(ctx context.Context, account *Acco
 			return "", "", err
 		}
 		if credAccount.IsOpenAISIWC() {
-			return "", "", errors.New("SIWC does not support credential shadows")
+			return "", "", errors.New("credential shadows are unsupported for this account")
 		}
 		account = credAccount
 	}

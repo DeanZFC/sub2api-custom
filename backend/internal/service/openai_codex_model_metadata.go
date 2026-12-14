@@ -128,10 +128,10 @@ func accountCodexToolCapabilities(account *Account, modelID string) map[string]j
 			capabilities["use_responses_lite"] = json.RawMessage("false")
 		}
 	}
-	// The SIWC preview rejects tool_search even with client-side execution.
-	// Override stale catalog capabilities so Codex declares its tools up front.
+	// The gateway bridges client-executed discovery to ordinary function calls.
+	// The upstream catalog describes only native discovery.
 	if account.IsOpenAISIWC() {
-		capabilities["supports_search_tool"] = json.RawMessage("false")
+		capabilities["supports_search_tool"] = json.RawMessage("true")
 	}
 	// Preserve declared tiers (including their provider-specific fields). An older
 	// OAuth snapshot can list only Fast even for a newly entitled subscription.

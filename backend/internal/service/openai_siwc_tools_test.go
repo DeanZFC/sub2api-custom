@@ -1,6 +1,7 @@
 package service
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -108,6 +109,7 @@ func TestSIWCToolsRejectsUnresolvedDiscoveryAndConflicts(t *testing.T) {
 			require.NoError(t, decodeOpenAIJSONUseNumber([]byte(tc.body), &request))
 			err := normalizeSIWCTools(request)
 			require.ErrorContains(t, err, tc.want)
+			require.NotContains(t, strings.ToLower(err.Error()), "siwc")
 			require.NotContains(t, err.Error(), "private")
 			require.LessOrEqual(t, len(err.Error()), 120)
 			after, err := marshalOpenAIUpstreamJSON(request)

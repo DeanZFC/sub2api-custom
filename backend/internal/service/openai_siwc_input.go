@@ -12,7 +12,7 @@ type siwcInputError struct {
 }
 
 func (e *siwcInputError) Error() string {
-	return "SIWC " + e.param + " " + e.hint
+	return e.param + " " + e.hint
 }
 
 func siwcInputProblem(i int, code, hint string) error {
@@ -32,15 +32,16 @@ func normalizeSIWCInput(request map[string]any, continuation bool) error {
 	case nil:
 		input = []any{}
 	default:
-		return &siwcInputError{"input", "siwc_invalid_input", "must be a string or an array"}
+		return &siwcInputError{"input", "invalid_input", "must be a string or an array"}
 	}
 	request["input"] = input
 	ids := make(map[string]bool)
 	calls := make(map[string]string)
+	var agentIDs map[string]bool
 	for i, raw := range input {
 		item, ok := raw.(map[string]any)
 		if !ok {
-			return siwcInputProblem(i, "siwc_invalid_input", "must be a Responses input item")
+			return siwcInputProblem(i, "invalid_input", "must be a Responses input item")
 		}
 		kind, _ := item["type"].(string)
 		if kind != "item_reference" {
@@ -52,7 +53,7 @@ func normalizeSIWCInput(request map[string]any, continuation bool) error {
 		switch kind {
 		case "", "message":
 			if kind == "" && item["type"] != nil {
-				return siwcInputProblem(i, "siwc_invalid_input", "requires a valid type")
+				return siwcInputProblem(i, "invalid_input", "requires a valid type")
 			}
 			role, _ := item["role"].(string)
 			switch role {
@@ -60,7 +61,7 @@ func normalizeSIWCInput(request map[string]any, continuation bool) error {
 				item["role"] = "developer"
 			case "developer", "user", "assistant":
 			default:
-				return siwcInputProblem(i, "siwc_invalid_message", "requires a user, assistant or developer role")
+				return siwcInputProblem(i, "invalid_message", "requires a user, assistant or developer role")
 			}
 			if err := normalizeSIWCContent(i, item["content"], role == "assistant", "content"); err != nil {
 				return err
@@ -73,7 +74,7 @@ func normalizeSIWCInput(request map[string]any, continuation bool) error {
 				role = "assistant"
 			}
 			if item["role"] != nil || item["id"] != nil || item["encrypted_content"] != nil {
-				return siwcInputProblem(i, "siwc_invalid_message", "has ambiguous content. Supply a complete message")
+				return siwcInputProblem(i, "invalid_message", "has ambiguous content. Supply a complete message")
 			}
 			parts := []any{item}
 			if err := normalizeSIWCContent(i, parts, role == "assistant", "content"); err != nil {
@@ -81,11 +82,11 @@ func normalizeSIWCInput(request map[string]any, continuation bool) error {
 			}
 			input[i] = map[string]any{"type": "message", "role": role, "content": parts}
 		case "tool_search_call", "tool_search_output", "tool_search_call_output":
-			return siwcInputProblem(i, "siwc_tool_search_history", "contains tool_search history. Disable discovery and start a new thread")
+			return siwcInputProblem(i, "tool_search_history", "requires a client tool_search declaration and paired calls and results")
 		case "item_reference":
 			id, _ := item["id"].(string)
 			if strings.TrimSpace(id) == "" || (!ids[id] && !continuation) {
-				return siwcInputProblem(i, "siwc_unresolved_reference", "cannot resolve item_reference. Resend the original item")
+				return siwcInputProblem(i, "unresolved_reference", "cannot resolve item_reference. Resend the original item")
 			}
 		case "function_call", "custom_tool_call", "function_call_output", "custom_tool_call_output":
 			id, _ := item["call_id"].(string)
@@ -100,24 +101,24 @@ func normalizeSIWCInput(request map[string]any, continuation bool) error {
 				}
 			}
 			if strings.TrimSpace(id) == "" {
-				return siwcInputProblem(i, "siwc_invalid_tool_pair", "requires the original call_id")
+				return siwcInputProblem(i, "invalid_tool_pair", "requires the original call_id")
 			}
 			call, seen := calls[id]
 			if output {
 				if (!seen && !continuation) || (seen && kind != call+"_output") {
-					return siwcInputProblem(i, "siwc_invalid_tool_pair", "requires the matching earlier tool call and call_id")
+					return siwcInputProblem(i, "invalid_tool_pair", "requires the matching earlier tool call and call_id")
 				}
 				calls[id] = "" // disallow a second output for the same call
 			} else {
 				if seen {
-					return siwcInputProblem(i, "siwc_invalid_tool_pair", "duplicates a tool call_id")
+					return siwcInputProblem(i, "invalid_tool_pair", "duplicates a tool call_id")
 				}
 				if kind == "function_call" {
 					if args, ok := item["arguments"].(map[string]any); ok {
 						// Preserve json.Number values, including integers beyond 2^53.
 						encoded, err := marshalOpenAIUpstreamJSON(args)
 						if err != nil {
-							return siwcInputProblem(i, "siwc_invalid_tool_pair", "requires valid JSON arguments")
+							return siwcInputProblem(i, "invalid_tool_pair", "requires valid JSON arguments")
 						}
 						item["arguments"] = string(encoded)
 					}
@@ -127,13 +128,38 @@ func normalizeSIWCInput(request map[string]any, continuation bool) error {
 		case "reasoning", "compaction", "compaction_summary", "additional_tools", "web_search_call",
 			"programmatic_tool_call", "programmatic_tool_call_output":
 			// Preserve native items including valid encrypted reasoning and summaries.
-		case "agent_message", "encrypted_content":
-			return siwcInputProblem(i, "siwc_opaque_history", "has agent or encrypted history. Start a new thread with a text summary")
+		case "agent_message":
+			if text, ok := siwcAgentMessageText(item); ok {
+				if id, _ := item["id"].(string); id != "" {
+					if agentIDs == nil {
+						agentIDs = make(map[string]bool)
+					}
+					agentIDs[id] = true
+				}
+				// Neither role nor routing metadata can grant additional authority.
+				input[i] = map[string]any{"type": "message", "role": "user", "content": text}
+				continue
+			}
+			fallthrough
+		case "encrypted_content":
+			return siwcInputProblem(i, "opaque_history", "has agent or encrypted history. Start a new thread with a text summary")
 		default:
 			if item["encrypted_content"] != nil || item["encrypted_function_args"] != nil {
-				return siwcInputProblem(i, "siwc_opaque_history", "has unknown encrypted history. Start a new thread with a text summary")
+				return siwcInputProblem(i, "opaque_history", "has unknown encrypted history. Start a new thread with a text summary")
 			}
-			return siwcInputProblem(i, "siwc_unsupported_input", "has an unsupported type. Provide native Responses items")
+			return siwcInputProblem(i, "unsupported_input", "has an unsupported type. Provide native Responses items")
+		}
+	}
+	// A converted message has no upstream agent ID. Check the whole frame
+	// because a continuation can also contain an earlier remote reference.
+	if len(agentIDs) != 0 {
+		for i, raw := range input {
+			item := raw.(map[string]any)
+			if item["type"] == "item_reference" {
+				if id, _ := item["id"].(string); agentIDs[id] {
+					return siwcInputProblem(i, "unresolved_reference", "cannot resolve item_reference. Resend the original item")
+				}
+			}
 		}
 	}
 	return nil
@@ -145,7 +171,7 @@ func normalizeSIWCContent(index int, value any, assistant bool, field string) er
 	}
 	parts, ok := value.([]any)
 	if !ok {
-		return siwcInputProblem(index, "siwc_invalid_content", "requires text or a content array in "+field)
+		return siwcInputProblem(index, "invalid_content", "requires text or a content array in "+field)
 	}
 	for j, raw := range parts {
 		part, _ := raw.(map[string]any)
@@ -167,9 +193,9 @@ func normalizeSIWCContent(index int, value any, assistant bool, field string) er
 				continue
 			}
 		case "encrypted_content":
-			return &siwcInputError{fmt.Sprintf("input[%d].%s[%d]", index, field, j), "siwc_opaque_history", "is encrypted. Resend the original text or start a new thread"}
+			return &siwcInputError{fmt.Sprintf("input[%d].%s[%d]", index, field, j), "opaque_history", "is encrypted. Resend the original text or start a new thread"}
 		}
-		return &siwcInputError{fmt.Sprintf("input[%d].%s[%d]", index, field, j), "siwc_invalid_content", "requires a supported text, image or file part"}
+		return &siwcInputError{fmt.Sprintf("input[%d].%s[%d]", index, field, j), "invalid_content", "requires a supported text, image or file part"}
 	}
 	return nil
 }

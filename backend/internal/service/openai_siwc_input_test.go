@@ -23,16 +23,16 @@ import (
 
 func TestSIWCInputPreflight(t *testing.T) {
 	for _, tc := range []struct{ name, items, code, path string }{
-		{"call", `{"type":"tool_search_call","call_id":"secret"}`, "siwc_tool_search_history", "input[1]"},
-		{"output", `{"type":"tool_search_output","tools":[]}`, "siwc_tool_search_history", "input[1]"},
-		{"unknown", `{"type":"secret","id":"secret"}`, "siwc_unsupported_input", "input[1]"},
-		{"unknown with cipher", `{"type":"secret","encrypted_content":"secret"}`, "siwc_opaque_history", "input[1]"},
-		{"agent", `{"type":"agent_message","content":[{"type":"encrypted_content","encrypted_content":"secret"}]}`, "siwc_opaque_history", "input[1]"},
-		{"part", `{"role":"user","content":[{"type":"input_text","text":"a"},{"type":"input_audio"}]}`, "siwc_invalid_content", "input[1].content[1]"},
-		{"reference", `{"type":"item_reference","id":"secret"}`, "siwc_unresolved_reference", "input[1]"},
-		{"unpaired", `{"type":"function_call_output","call_id":"secret","output":"secret"}`, "siwc_invalid_tool_pair", "input[1]"},
-		{"wrong kind", `{"type":"function_call","name":"f","arguments":"{}","call_id":"secret"},{"type":"custom_tool_call_output","call_id":"secret","output":"ok"}`, "siwc_invalid_tool_pair", "input[2]"},
-		{"duplicate result", `{"type":"custom_tool_call","call_id":"secret","input":"x","name":"f"},{"type":"custom_tool_call_output","call_id":"secret","output":"a"},{"type":"custom_tool_call_output","call_id":"secret","output":"b"}`, "siwc_invalid_tool_pair", "input[3]"},
+		{"call", `{"type":"tool_search_call","call_id":"secret"}`, "tool_search_history", "input[1]"},
+		{"output", `{"type":"tool_search_output","tools":[]}`, "tool_search_history", "input[1]"},
+		{"unknown", `{"type":"secret","id":"secret"}`, "unsupported_input", "input[1]"},
+		{"unknown with cipher", `{"type":"secret","encrypted_content":"secret"}`, "opaque_history", "input[1]"},
+		{"agent", `{"type":"agent_message","content":[{"type":"encrypted_content","encrypted_content":"secret"}]}`, "opaque_history", "input[1]"},
+		{"part", `{"role":"user","content":[{"type":"input_text","text":"a"},{"type":"input_audio"}]}`, "invalid_content", "input[1].content[1]"},
+		{"reference", `{"type":"item_reference","id":"secret"}`, "unresolved_reference", "input[1]"},
+		{"unpaired", `{"type":"function_call_output","call_id":"secret","output":"secret"}`, "invalid_tool_pair", "input[1]"},
+		{"wrong kind", `{"type":"function_call","name":"f","arguments":"{}","call_id":"secret"},{"type":"custom_tool_call_output","call_id":"secret","output":"ok"}`, "invalid_tool_pair", "input[2]"},
+		{"duplicate result", `{"type":"custom_tool_call","call_id":"secret","input":"x","name":"f"},{"type":"custom_tool_call_output","call_id":"secret","output":"a"},{"type":"custom_tool_call_output","call_id":"secret","output":"b"}`, "invalid_tool_pair", "input[3]"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, prefix := range []string{`{`, `{"type":"response.create",`} {
@@ -40,6 +40,7 @@ func TestSIWCInputPreflight(t *testing.T) {
 				original := []byte(body)
 				sent, err := normalizeSIWCRequest(original, len(prefix) > 1, "")
 				require.ErrorContains(t, err, tc.path)
+				require.NotContains(t, strings.ToLower(err.Error()), "siwc")
 				require.NotContains(t, err.Error(), "secret")
 				require.Nil(t, sent)
 				require.Equal(t, body, string(original))
@@ -112,11 +113,13 @@ func TestSIWCForwardRejectionAndDiagnostics(t *testing.T) {
 			require.Len(t, upstream.requests, tc.sent)
 			require.Equal(t, http.StatusBadRequest, rec.Code)
 			require.NotContains(t, rec.Body.String(), "secret")
+			require.NotContains(t, strings.ToLower(rec.Body.String()), "siwc")
 			require.NotContains(t, logs.String(), "secret")
 			require.Contains(t, logs.String(), "req_test")
 			require.Contains(t, logs.String(), `"encrypted_count":1`)
 			if tc.sent == 0 {
-				require.Equal(t, "siwc_opaque_history", gjson.Get(rec.Body.String(), "error.code").Str)
+				require.Contains(t, logs.String(), "siwc_opaque_history")
+				require.Equal(t, "opaque_history", gjson.Get(rec.Body.String(), "error.code").Str)
 				require.Equal(t, "input[1]", gjson.Get(rec.Body.String(), "error.param").Str)
 				return
 			}
@@ -126,6 +129,37 @@ func TestSIWCForwardRejectionAndDiagnostics(t *testing.T) {
 			require.Equal(t, "secret_tool", gjson.GetBytes(upstream.lastBody, "input.2.tools.0.name").Str)
 			require.NotContains(t, string(upstream.lastBody), "tool_search")
 		})
+	}
+}
+
+func TestSIWCWebSocketFirstFrameRejection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(WithSIWCResponses(context.WithValue(context.Background(), ctxkey.UserID, int64(42))), 5*time.Second)
+	defer cancel()
+	cfg := passthroughLifecycleConfig()
+	cfg.Gateway.OpenAIWS.OAuthEnabled = true
+	upstream := newStagedPassthroughConn()
+	svc := newPassthroughLifecycleService(cfg, upstream)
+	server, serverErr := startPassthroughLifecycleServer(t, ctx, svc, siwcTransportTestAccount())
+	defer server.Close()
+	payload := `{"type":"response.create","model":"gpt-5.1","input":[` +
+		strings.Repeat(`{"role":"user","content":"hello"},`, 26) +
+		`{"type":"agent_message","encrypted_content":"secret"}]}`
+	client := dialPassthroughLifecycleClientWithPayload(t, server, payload)
+	defer client.CloseNow()
+
+	// On the first frame the handler sends the close reason returned by the proxy.
+	select {
+	case err := <-serverErr:
+		var rejected *OpenAIWSClientCloseError
+		require.ErrorAs(t, err, &rejected)
+		require.Equal(t, coderws.StatusPolicyViolation, rejected.StatusCode())
+		require.Contains(t, rejected.Reason(), "input[26]")
+		require.Contains(t, rejected.Reason(), "text summary")
+		require.NotContains(t, strings.ToLower(rejected.Reason()), "siwc")
+		require.NotContains(t, rejected.Reason(), "secret")
+		require.Empty(t, upstream.writes)
+	case <-ctx.Done():
+		t.Fatal("first frame was not rejected")
 	}
 }
 
@@ -165,6 +199,7 @@ func TestSIWCTransportTextContinuation(t *testing.T) {
 	_, err = readPassthroughLifecycleFrame(t, client, time.Second)
 	require.Equal(t, coderws.StatusPolicyViolation, coderws.CloseStatus(err))
 	require.ErrorContains(t, err, "input[0]")
+	require.NotContains(t, strings.ToLower(err.Error()), "siwc")
 	require.NotContains(t, err.Error(), "secret")
 	require.Empty(t, upstream.writes)
 }
@@ -201,7 +236,7 @@ func TestSIWCModelToolCapabilities(t *testing.T) {
 		require.NoError(t, err)
 		manifest := gjson.ParseBytes(body).Get("models.0")
 		require.Equal(t, "public-model", manifest.Get("slug").Str)
-		require.Equal(t, !siwc, manifest.Get("supports_search_tool").Bool())
+		require.True(t, manifest.Get("supports_search_tool").Bool())
 		require.True(t, manifest.Get("use_responses_lite").Bool())
 		require.Equal(t, !siwc, strings.Contains(manifest.Get("input_modalities").Raw, "audio"))
 	}

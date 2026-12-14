@@ -13,6 +13,8 @@ type stubAdminService struct {
 	users                               []service.User
 	apiKeys                             []service.APIKey
 	groups                              []service.Group
+	groupPlatformCounts                 []service.GroupPlatformCount
+	groupPlatformCountsErr              error
 	accounts                            []service.Account
 	accountSchedulerScoreFilterAccounts []service.Account
 	openAISchedulerScorePoolAccounts    []service.Account
@@ -279,6 +281,10 @@ func (s *stubAdminService) BindUserAuthIdentity(ctx context.Context, userID int6
 		}
 	}
 	return result, nil
+}
+
+func (s *stubAdminService) ListGroupPlatformCounts(context.Context) ([]service.GroupPlatformCount, error) {
+	return s.groupPlatformCounts, s.groupPlatformCountsErr
 }
 
 func (s *stubAdminService) ListGroups(ctx context.Context, page, pageSize int, platform, status, search string, isExclusive *bool, sortBy, sortOrder string) ([]service.Group, int64, error) {

@@ -22,18 +22,11 @@
               />
             </div>
             <Select
-              v-model="filters.platform"
-              :options="platformFilterOptions"
-              :placeholder="t('admin.groups.allPlatforms')"
-              class="w-44"
-              @change="loadGroups"
-            />
-            <Select
               v-model="filters.status"
               :options="statusOptions"
               :placeholder="t('admin.groups.allStatus')"
               class="w-40"
-              @change="loadGroups"
+              @change="applyFilters"
             />
             <Select
               v-if="!authStore.isSimpleMode"
@@ -41,7 +34,7 @@
               :options="exclusiveOptions"
               :placeholder="t('admin.groups.allGroups')"
               class="w-44"
-              @change="loadGroups"
+              @change="applyFilters"
             />
           </div>
 
@@ -50,7 +43,7 @@
             class="flex w-full flex-shrink-0 flex-wrap items-center justify-end gap-3 lg:w-auto"
           >
             <button
-              @click="loadGroups"
+              @click="refreshGroups"
               :disabled="loading"
               class="btn btn-secondary"
               :title="t('common.refresh')"
@@ -112,10 +105,24 @@
             </button>
           </div>
         </div>
+        <PlatformTabs
+          scope="group"
+          class="mt-4"
+          :model-value="filters.platform"
+          :counts="platformCounts"
+          :loading="platformCountsLoading"
+          :error="platformCountsError"
+          @update:model-value="handlePlatformChange"
+          @retry="refreshPlatformCounts"
+        />
       </template>
 
       <template #table>
         <DataTable
+          id="group-platform-panel"
+          role="tabpanel"
+          :aria-labelledby="`group-platform-tab-${filters.platform || 'all'}`"
+          :aria-busy="loading"
           :columns="columns"
           :data="groups"
           :loading="loading"
@@ -456,6 +463,18 @@
 
           <template #empty>
             <EmptyState
+              v-if="listLoadFailed"
+              :title="t('admin.groups.failedToLoad')"
+              :action-text="t('common.retry')"
+              :action-icon="false"
+              @action="loadGroups"
+            />
+            <EmptyState
+              v-else-if="filters.platform || filters.status || filters.is_exclusive || searchQuery.trim()"
+              :title="t('admin.groups.noMatchingGroups')"
+            />
+            <EmptyState
+              v-else
               :title="t('admin.groups.noGroupsYet')"
               :description="t('admin.groups.createFirstGroup')"
               :action-text="t('admin.groups.createGroup')"
@@ -4275,6 +4294,8 @@ import {
 import type { Column } from "@/components/common/types";
 import AppLayout from "@/components/layout/AppLayout.vue";
 import TablePageLayout from "@/components/layout/TablePageLayout.vue";
+import PlatformTabs from "@/components/admin/PlatformTabs.vue";
+import { usePlatformCounts } from "@/composables/usePlatformCounts";
 import DataTable from "@/components/common/DataTable.vue";
 import Pagination from "@/components/common/Pagination.vue";
 import Toggle from "@/components/common/Toggle.vue";
@@ -4625,11 +4646,6 @@ const openAIServiceTierOptions = computed(() => [
   { value: "ultrafast_with_fast_fallback", label: t("admin.groups.openaiFast.ultrafastWithFastFallback") },
 ]);
 
-const platformFilterOptions = computed(() => [
-  { value: "", label: t("admin.groups.allPlatforms") },
-  ...GROUP_PLATFORM_OPTIONS,
-]);
-
 const compositeRoutePlatformOptions = computed(() => [
   ...CONCRETE_PLATFORM_OPTIONS,
 ]);
@@ -4788,6 +4804,9 @@ const copyAccountsGroupOptionsForEdit = computed(() => {
 
 const groups = ref<AdminGroup[]>([]);
 const loading = ref(false);
+const listLoadFailed = ref(false);
+const { platformCounts, platformCountsLoading, platformCountsError, refreshPlatformCounts } =
+  usePlatformCounts(adminAPI.groups.getPlatformCounts);
 type GroupUsageSummary = {
   today_cost: number;
   yesterday_cost: number;
@@ -5650,6 +5669,7 @@ const loadGroups = async () => {
       { signal },
     );
     if (signal.aborted) return;
+    listLoadFailed.value = false;
     groups.value = response.items;
     pagination.total = response.total;
     pagination.pages = response.pages;
@@ -5669,6 +5689,11 @@ const loadGroups = async () => {
     ) {
       return;
     }
+    // The last result may belong to a different platform.
+    groups.value = [];
+    pagination.total = 0;
+    pagination.pages = 0;
+    listLoadFailed.value = true;
     appStore.showError(t("admin.groups.failedToLoad"));
     console.error("Error loading groups:", error);
   } finally {
@@ -5761,13 +5786,27 @@ const loadCapacitySummary = async () => {
   }
 };
 
+const refreshGroups = () => {
+  void refreshPlatformCounts();
+  return loadGroups();
+};
+
 let searchTimeout: ReturnType<typeof setTimeout>;
+const applyFilters = () => {
+  clearTimeout(searchTimeout);
+  pagination.page = 1;
+  loadGroups();
+};
+
+const handlePlatformChange = (platform: string) => {
+  if (filters.platform === platform) return;
+  filters.platform = platform;
+  applyFilters();
+};
+
 const handleSearch = () => {
   clearTimeout(searchTimeout);
-  searchTimeout = setTimeout(() => {
-    pagination.page = 1;
-    loadGroups();
-  }, 300);
+  searchTimeout = setTimeout(applyFilters, 300);
 };
 
 const handlePageChange = (page: number) => {
@@ -6078,7 +6117,7 @@ const handleCreateGroup = async () => {
     await adminAPI.groups.create(payload);
     appStore.showSuccess(t("admin.groups.groupCreated"));
     closeCreateModal();
-    loadGroups();
+    refreshGroups();
     // Only advance tour if active, on submit step, and creation succeeded
     if (onboardingStore.isCurrentStep('[data-tour="group-form-submit"]')) {
       onboardingStore.nextStep(500);
@@ -6523,7 +6562,7 @@ const handleDuplicate = async (group: AdminGroup) => {
     appStore.showSuccess(
       t("admin.groups.duplicateSuccess", { name: duplicate.name }),
     );
-    await loadGroups();
+    await refreshGroups();
   } catch (error: unknown) {
     appStore.showError(
       extractApiErrorMessage(error, t("admin.groups.duplicateFailed")),
@@ -6736,7 +6775,7 @@ const confirmDelete = async () => {
     appStore.showSuccess(t("admin.groups.groupDeleted"));
     showDeleteDialog.value = false;
     deletingGroup.value = null;
-    loadGroups();
+    refreshGroups();
   } catch (error: any) {
     appStore.showError(
       error.response?.data?.detail || t("admin.groups.failedToDelete"),
@@ -6974,7 +7013,7 @@ const saveSortOrder = async () => {
 };
 
 onMounted(() => {
-  loadGroups();
+  refreshGroups();
   if (!authStore.isSimpleMode) {
     void loadLiveCapability();
     loadModelAllowlistCandidates("create", 0, createForm.platform);
@@ -6983,6 +7022,8 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  clearTimeout(searchTimeout);
+  abortController?.abort();
   document.removeEventListener("click", handleClickOutside);
   accountSearchRunner.clearAll();
   clearAllAccountSearchState();

@@ -863,6 +863,10 @@ export default {
       sortOrderUpdated: 'Sort order updated',
       failedToUpdateSortOrder: 'Failed to update sort order',
       allPlatforms: 'All Platforms',
+      platformTabs: {
+        label: 'Groups by platform',
+        loadFailed: 'Failed to load platforms. Please retry.'
+      },
       allStatus: 'All Status',
       allGroups: 'All Groups',
       exclusiveFilter: 'Exclusive',
@@ -1001,6 +1005,7 @@ export default {
         exampleContent: 'Public group rate is 0.8. Create an exclusive group with 0.7 rate, manually assign VIP users to give them better pricing.'
       },
       noGroupsYet: 'No groups yet',
+      noMatchingGroups: 'No groups match the current filters',
       createFirstGroup: 'Create your first group to organize API keys.',
       creating: 'Creating...',
       updating: 'Updating...',

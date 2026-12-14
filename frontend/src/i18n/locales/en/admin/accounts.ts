@@ -349,7 +349,7 @@ export default {
         unknownError: 'Unknown error',
         errorPrefix: 'HTTP {status}'
       },
-      usageWindowsHint: '"5h / 7d" are the upstream account\'s official rolling usage windows (e.g. OpenAI ChatGPT, Claude). They are imposed by the upstream provider on the account itself — not configured by sub2api, and unrelated to the models you map. Usage resets automatically once each window rolls over, and the limit cannot be lifted from within sub2api.',
+      usageWindowsHint: '5h and 7d mean five hours and seven days. Providers set plan limits and reset times independently of model mappings. SIWC counts only requests and tokens on this site over the last five hours and seven days. Its countdown shows when you can retry.',
       ollamaCloud: {
         title: 'Ollama Cloud usage',
         accountMode: {
@@ -1438,7 +1438,9 @@ export default {
           authCodeHint: 'This URL contains temporary authorization data. Keep it private.',
           invalidCallback: 'Paste the full callback URL for this sign-in. If you generated a new link, sign in again.',
           manage: 'Manage ChatGPT plan usage and access',
-          today: 'Today · {requests} requests · {tokens} tokens',
+          local: 'Local',
+          refreshFailed: 'Could not refresh local usage',
+          retryIn: 'Rate limited. Retry in {time}',
           wsHint: 'When both the instance and account enable WebSocket, HTTP requests prefer it upstream and support prewarming. HTTP and WebSocket clients can resume on the original upstream socket using its latest response ID. Send the full history without an ID if the socket expires or the upstream uses SSE.',
           revoke: 'After deleting a local account, revoke access in ChatGPT settings if needed.'
         },

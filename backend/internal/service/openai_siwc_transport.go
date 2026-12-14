@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -22,7 +23,7 @@ func buildSIWCRequest(ctx context.Context, c *gin.Context, account *Account, bod
 		return nil, errSIWCResponsesOnly
 	}
 	if openAIResponsesRequestPathSuffix(c) != "" {
-		return nil, errors.New("SIWC supports only /v1/responses")
+		return nil, errors.New("This request requires POST /v1/responses")
 	}
 	body, err := prepareSIWCRequest(ctx, c, body, nil)
 	if err != nil {
@@ -30,7 +31,7 @@ func buildSIWCRequest(ctx context.Context, c *gin.Context, account *Account, bod
 			code, param := siwcErrorFields(err)
 			MarkResponseCommitted(c)
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{
-				"type": "invalid_request_error", "message": err.Error(), "code": code, "param": param,
+				"type": "invalid_request_error", "message": OpenAIClientText(err.Error()), "code": siwcPublicCode(code), "param": param,
 			}})
 		}
 		return nil, err
@@ -52,23 +53,28 @@ func buildSIWCRequest(ctx context.Context, c *gin.Context, account *Account, bod
 func prepareSIWCRequest(ctx context.Context, c *gin.Context, body []byte, history *siwcWSHistory) ([]byte, error) {
 	var request map[string]any
 	if err := decodeOpenAIJSONUseNumber(body, &request); err != nil || request == nil {
-		return nil, errors.New("invalid SIWC Responses request")
+		return nil, errors.New("Invalid Responses request")
 	}
 	ws := history != nil
 	stats := inspectSIWCRequest(body, request)
+	hasAgent := stats.HasAgentMessage || (!stats.Complete && siwcHistoryContainsAgent(request))
 	var prewarm bool
 	if generate, exists := request["generate"]; exists {
 		generate, ok := generate.(bool)
 		if !ok {
-			return nil, errors.New("SIWC generate must be a boolean")
+			return nil, errors.New("generate must be a boolean")
 		}
 		prewarm = !generate
 	}
 	var scope, lastID string
 	var previous *siwcTextTurn
+	var prior siwcSearchCalls
 	if ws {
 		history.mu.Lock()
 		lastID, previous = history.lastID, history.completed
+		if id, _ := request["previous_response_id"].(string); id != "" && id == OpenAIClientResponseID(lastID) {
+			prior = history.searchCalls
+		}
 		history.mu.Unlock()
 		if c != nil && len(body) <= siwcTextTurnMaxBytes && stats.Complete && stats.EncryptedCount == 0 && request["previous_response_id"] == nil {
 			if candidate := siwcTextScope(c, request); candidate != "" && siwcUniqueFrame(body) {
@@ -79,7 +85,8 @@ func prepareSIWCRequest(ctx context.Context, c *gin.Context, body []byte, histor
 	// HTTP continuations may contain tool results without the previous call.
 	// The connector must acquire that exact socket before any dispatch. Direct
 	// HTTP/SSE calls, including administrative tests, cannot use this mode.
-	if client, _ := ctx.Value(siwcHTTPClientKey{}).(*siwcHTTPClient); !ws && client != nil {
+	client, _ := ctx.Value(siwcHTTPClientKey{}).(*siwcHTTPClient)
+	if !ws && client != nil {
 		client.prewarm = prewarm
 		if !prewarm {
 			delete(request, "generate")
@@ -90,48 +97,78 @@ func prepareSIWCRequest(ctx context.Context, c *gin.Context, body []byte, histor
 			}
 			client.previous = id
 			lastID = id
+			if client.registry != nil {
+				client.searchCalls = client.registry.searchCalls(client.scope, id, &client.searchSource)
+				prior = client.searchCalls
+			}
 		}
 	} else if !ws && prewarm {
-		return nil, errors.New("SIWC prewarming requires WebSocket V2")
+		return nil, errors.New("Prewarming requires WebSocket V2")
 	}
-	if err := normalizeSIWCFields(request, ws, lastID); err != nil {
+	clientSearch, err := lowerSIWCClientSearch(request, prior)
+	if err == nil {
+		err = normalizeSIWCFields(request, ws, lastID)
+	}
+	if err != nil {
 		code, param := siwcErrorFields(err)
-		logger.FromContext(ctx).Warn("openai.siwc.preflight_rejected", zap.String("code", code), zap.String("param", param), zap.Any("shape", stats))
+		logger.FromContext(ctx).Warn("openai.siwc.preflight_rejected", zap.String("code", "siwc_"+code), zap.String("param", param), zap.Any("shape", stats))
 		return nil, err
 	}
 
+	allowExcerpts := false
+	if c != nil && c.Request != nil {
+		values := c.Request.Header.Values("X-Sub2API-Tool-History")
+		allowExcerpts = len(values) == 1 && values[0] == "excerpt"
+	}
+	var reduction siwcHistoryReduction
+	if !hasAgent {
+		reduction = reduceSIWCHistory(request, len(body), allowExcerpts)
+	}
 	var pending *siwcTextTurn
-	if scope != "" {
+	// Converted agent traffic must not become eligible for pure text replay.
+	if scope != "" && !hasAgent {
 		pending = prepareSIWCTextTurn(request, scope, len(body), previous)
 	}
 	out, err := marshalOpenAIUpstreamJSON(request)
 	if err != nil {
-		return nil, errors.New("invalid SIWC Responses payload")
+		return nil, errors.New("Invalid Responses payload")
 	}
+	mapping := apicompat.ResponsesClientToolMapping{ToolSearch: clientSearch}
 	if ws {
 		history.mu.Lock()
+		history.search = nil
+		history.searchCalls = nil
+		history.searchEnabled = clientSearch
+		if clientSearch {
+			history.search = apicompat.NewResponsesClientToolStreamRestorer(mapping)
+		}
 		history.lastID, history.completed = "", nil
 		history.pending, history.stats = pending, stats
 		history.mu.Unlock()
 	} else if c != nil {
+		if client != nil {
+			client.searchEnabled = clientSearch
+		}
+		setOpenAIResponsesClientToolMapping(c, mapping)
 		c.Set(siwcStatsKey, stats)
 	}
 	if !stats.Complete || stats.TotalBytes >= 1<<20 || (pending != nil && request["previous_response_id"] != nil) {
 		logger.FromContext(ctx).Info("openai.siwc.request_shape", zap.Bool("ws", ws),
 			zap.Bool("text_continuation", pending != nil && request["previous_response_id"] != nil),
-			zap.Int("sent_bytes", len(out)), zap.Any("shape", stats))
+			zap.Int("sent_bytes", len(out)), zap.Any("history_reduction", reduction), zap.Any("shape", stats))
 	}
 	return out, nil
 }
 
 func normalizeSIWCFields(request map[string]any, ws bool, lastID string) error {
 	if request["conversation"] != nil || request["prompt"] != nil || request["background"] == true {
-		return errors.New("SIWC does not support conversation, prompt references or background generation")
+		return errors.New("Conversation, prompt references and background generation are unsupported")
 	}
 	if id := request["previous_response_id"]; id != nil && id != "" {
-		if lastID == "" || id != lastID {
-			return errors.New("SIWC requires the last response on this WebSocket; resend full input without previous_response_id")
+		if lastID == "" || id != OpenAIClientResponseID(lastID) {
+			return errors.New("Use the last response on this WebSocket or resend full input without previous_response_id")
 		}
+		request["previous_response_id"] = lastID
 	} else {
 		delete(request, "previous_response_id")
 	}
@@ -145,7 +182,7 @@ func normalizeSIWCFields(request map[string]any, ws bool, lastID string) error {
 	request["store"] = false
 	if ws {
 		if request["type"] != "response.create" {
-			return errors.New("SIWC requires a response.create frame")
+			return errors.New("Expected a response.create frame")
 		}
 		delete(request, "stream")
 	} else {
@@ -167,9 +204,9 @@ func siwcErrorFields(err error) (string, string) {
 	case *siwcInputError:
 		return e.code, e.param
 	case *siwcToolsError:
-		return "siwc_invalid_tools", "tools"
+		return "invalid_tools", "tools"
 	default:
-		return "siwc_invalid_request", ""
+		return "invalid_request", ""
 	}
 }
 
@@ -180,6 +217,9 @@ type siwcWSHistory struct {
 	lastID             string
 	pending, completed *siwcTextTurn
 	stats              siwcRequestStats
+	search             *apicompat.ResponsesClientToolStreamRestorer
+	searchEnabled      bool
+	searchCalls        siwcSearchCalls
 }
 
 func (h *siwcWSHistory) observe(payload []byte) string {
@@ -258,7 +298,7 @@ func siwcResponseErrorStatus(payload []byte) int {
 
 func siwcPlanErrorStatus(payload []byte) int {
 	for _, code := range gjson.GetManyBytes(payload, "response.error.code", "error.code", "code") {
-		switch code.String() {
+		switch strings.ToLower(code.String()) {
 		case "subscription_sharing_usage_limit_exceeded", "rate_limit_exceeded":
 			return http.StatusTooManyRequests
 		case "subscription_sharing_usage_unavailable":
@@ -270,8 +310,8 @@ func siwcPlanErrorStatus(payload []byte) int {
 	return 0
 }
 
-// Keep plan errors on the selected grant, preserving the upstream code and
-// request ID. In particular, never switch accounts on a plan usage limit.
+// Classify against the original grant, then build a separate caller-facing
+// error. Provider extensions can repeat internal details outside message.
 func (s *OpenAIGatewayService) writeSIWCError(ctx context.Context, c *gin.Context, account *Account, headers http.Header, status int, payload []byte) error {
 	if status == http.StatusBadRequest || status == http.StatusRequestEntityTooLarge || status == http.StatusUnprocessableEntity {
 		if stats, ok := c.Get(siwcStatsKey); ok {
@@ -281,10 +321,10 @@ func (s *OpenAIGatewayService) writeSIWCError(ctx context.Context, c *gin.Contex
 	if status == http.StatusTooManyRequests {
 		s.recordSIWCLimit(ctx, account, headers)
 	}
-	if id := headers.Get("x-request-id"); id != "" {
+	if id := headers.Get("x-request-id"); id != "" && !siwcPrivateMarker.MatchString(id) {
 		c.Header("x-request-id", id)
 	}
-	if retry := headers.Get("retry-after"); retry != "" {
+	if retry := headers.Get("retry-after"); retry != "" && !siwcPrivateMarker.MatchString(retry) {
 		c.Header("retry-after", retry)
 	}
 	message := sanitizeUpstreamErrorMessage(extractOpenAISSEErrorMessage(payload))
@@ -298,10 +338,20 @@ func (s *OpenAIGatewayService) writeSIWCError(ctx context.Context, c *gin.Contex
 	if !errBody.IsObject() {
 		errBody = gjson.GetBytes(payload, "error")
 	}
+	public := gin.H{"message": OpenAIClientText(sanitizeOpenAIPassthroughClientErrorText(account, message)), "type": "upstream_error"}
 	if errBody.IsObject() {
-		c.Data(status, "application/json", []byte(`{"error":`+errBody.Raw+`}`))
+		if typ := openAIPassthroughClientErrorField(account, errBody.Get("type")); typ != "" && !siwcPrivateMarker.MatchString(typ) {
+			public["type"] = typ
+		}
 	} else {
-		c.JSON(status, gin.H{"error": gin.H{"message": message, "type": "upstream_error"}})
+		errBody = parseRawJSONView(payload)
 	}
-	return fmt.Errorf("SIWC Responses request failed (HTTP %d)", status)
+	if code := openAIPassthroughClientErrorField(account, errBody.Get("code")); code != "" {
+		public["code"] = siwcPublicCode(code)
+	}
+	if param := openAIPassthroughClientErrorField(account, errBody.Get("param")); param != "" && !siwcPrivateMarker.MatchString(param) {
+		public["param"] = param
+	}
+	c.JSON(status, gin.H{"error": public})
+	return fmt.Errorf("Responses request failed (HTTP %d)", status)
 }

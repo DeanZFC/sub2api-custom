@@ -18,6 +18,7 @@ type siwcInputStats struct {
 // values, excluding keys, escaping and JSON syntax. Complete covers aggregate
 // counts; only the first siwcDetailLimit items are listed individually.
 type siwcRequestStats struct {
+	HasAgentMessage  bool             `json:"has_agent_message,omitempty"`
 	TotalBytes       int              `json:"total_bytes"`
 	Complete         bool             `json:"complete"`
 	InputCount       int              `json:"input_count"`
@@ -81,6 +82,7 @@ func inspectSIWCRequest(body []byte, request map[string]any) siwcRequestStats {
 				break
 			}
 			item := siwcInputStats{Index: i, Type: siwcDiagnosticType(raw)}
+			d.HasAgentMessage = d.HasAgentMessage || item.Type == "agent_message"
 			item.Bytes = d.measure(raw, 0, nil, &item)
 			d.InputBytes += item.Bytes
 			if item.Encrypted {

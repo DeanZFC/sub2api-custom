@@ -158,7 +158,7 @@ export default {
         unknownError: '未知错误',
         errorPrefix: 'HTTP {status}'
       },
-      usageWindowsHint: '“5h / 7d”是上游账号（如 OpenAI ChatGPT、Claude）官方的滚动用量窗口限制，由上游对账号设定，并非 sub2api 配置，也与你映射的模型无关。窗口滚动到期后用量会自动重置，无法在 sub2api 端解除该限制。',
+      usageWindowsHint: '5h 和 7d 分别表示 5 小时和 7 天。上游套餐的额度和重置时间由服务商设定，与模型映射无关。SIWC 仅统计本站最近 5 小时和 7 天的请求数及 Token 用量，倒计时表示距可重试还有多久。',
       ollamaCloud: {
         title: 'Ollama Cloud 用量',
         accountMode: {
@@ -1547,7 +1547,9 @@ export default {
           authCodeHint: '回调地址包含临时授权信息，请勿分享。',
           invalidCallback: '请粘贴本次授权的完整回调地址。如已重新生成链接，请重新授权。',
           manage: '管理 ChatGPT 套餐用量与授权',
-          today: '今日 {requests} 次 · {tokens} tokens',
+          local: '本站',
+          refreshFailed: '本站用量刷新失败',
+          retryIn: '限流中，{time} 后可重试',
           wsHint: '实例和账号均启用 WebSocket 后，HTTP 请求优先走上游 WebSocket，支持预热。HTTP 与原生 WebSocket 可用最近的响应 ID 在原上游连接续接。未带 ID、上游使用 SSE 或原连接失效时，请提交完整历史。',
           revoke: '删除本地账号后，如需撤销授权，请前往 ChatGPT 设置。'
         },
