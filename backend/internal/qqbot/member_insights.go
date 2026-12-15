@@ -42,7 +42,17 @@ func (s *Service) sendModelPrice(ctx context.Context, c Config, j Job, arg strin
 	}
 	queryCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	result := s.querySiteModelPrice(queryCtx, c, j, siteQuery{Kind: "model_price", Model: parts[0]}, time.Now())
+	q := siteQuery{Kind: "model_price", Model: parts[0], Page: 1}
+	started := time.Now()
+	result := s.querySiteModelPrice(queryCtx, c, j, q, started)
+	// Preserve the original card/text rendering. Only persist a successful
+	// public model selector, never the price sheet or command arguments.
+	if j.ID != "" && c.HistoryMessages > 0 && len(result.blocks) > 0 && q.validate() == nil && assistantModelToken.MatchString(q.Model) {
+		d := SiteQueryDecision{Kind: q.Kind, Model: q.Model, Page: 1, Status: "succeeded", DurationMS: time.Since(started).Milliseconds()}
+		if err := s.recordSiteQuery(ctx, &j, d); err != nil {
+			return err
+		}
+	}
 	if len(result.blocks) == 0 {
 		return s.send(ctx, c, j, result.Text, nil, 1)
 	}

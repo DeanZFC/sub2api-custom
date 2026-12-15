@@ -30,6 +30,7 @@
         <p v-if="job.site_query.error_code">{{ t('qqbot.siteQuery.code') }}: {{ job.site_query.error_code }}</p>
         <p class="text-gray-500">{{ t('qqbot.siteQuery.help') }}</p>
       </div>
+      <QQAssistantTrace v-if="job.chat_execution" :execution="job.chat_execution" />
       <div v-if="job.chat_execution?.attempts" class="space-y-1 text-xs" data-testid="qq-job-chat-execution">
         <p>{{ t('qqbot.chatExecution.attempts', { attempts: job.chat_execution.attempts, retries: job.chat_execution.retries }) }}</p>
         <p v-if="job.chat_execution.last_error_code">{{ t('qqbot.chatExecution.lastError') }}: {{ job.chat_execution.last_error_code }}</p>
@@ -44,6 +45,7 @@
   </section>
 </template>
 <script setup lang="ts">
+import QQAssistantTrace from './QQAssistantTrace.vue'
 import { useQQRecordGroupNames } from '@/composables/useQQGroupNames'
 import { useQQIdentityLabels } from '@/composables/useQQIdentityLabels'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
@@ -61,7 +63,7 @@ function search() { applied = { ...filters }; void load(1) }
 const kinds = ['chat', 'image', 'ambient_chat', 'spam_report', 'notifications', 'price_notification', 'health_notification', 'ranking_notification', 'announcement']
 function kindLabel(kind: string) { const key = `qqbot.workspace.jobKinds.${kind}`; return te(key) ? t(key) : kind }
 const statuses = ['queued', 'running', 'completed', 'skipped', 'failed', 'delivery_failed', 'expired', 'interrupted', 'cancelled']
-const queryKinds: QQSiteQueryKind[] = ['model_price', 'channel_status', 'activity_rules', 'account_balance', 'today_usage', 'lottery_chances']
+const queryKinds: QQSiteQueryKind[] = ['model_price', 'channel_status', 'activity_rules', 'account_balance', 'today_usage', 'lottery_chances', 'recent_orders', 'binding_status', 'checkin_status', 'cost_analysis', 'reward_summary', 'growth_progress', 'invite_progress', 'stable_models', 'coding_options']
 const queryStatuses = ['succeeded', 'not_found', 'unavailable', 'failed']
 function queryLabel(group: 'kinds' | 'statuses', value: string) { const key = `qqbot.siteQuery.${group}.${value}`; return te(key) ? t(key) : value }
 const loading = ref(false), error = ref('')

@@ -13,7 +13,9 @@ import (
 	"unicode/utf8"
 )
 
-const maxSiteKnowledgeChars = 12000
+const maxSiteKnowledgeChars = 120000
+const maxKnowledgeEntries = 160
+const maxKnowledgeMatches = 6
 
 // SiteKnowledgeConfig contains operator-maintained information safe to use in
 // group replies. Disabling it retains the draft without sending it to models.
@@ -53,10 +55,13 @@ func siteKnowledgeCharCount(c SiteKnowledgeConfig) int {
 
 func validateSiteKnowledge(c SiteKnowledgeConfig) error {
 	if siteKnowledgeCharCount(c) > maxSiteKnowledgeChars {
-		return errors.New("站点知识最多 12000 字")
+		return errors.New("站点知识最多 120000 字")
 	}
-	if len(c.Entries) > 40 {
-		return errors.New("站点知识最多 40 个条目")
+	if utf8.RuneCountInString(c.Content) > 12000 {
+		return errors.New("通用说明最多 12000 字，更多内容请拆成条目")
+	}
+	if len(c.Entries) > maxKnowledgeEntries {
+		return errors.New("站点知识最多 160 个条目")
 	}
 	active := strings.TrimSpace(c.Content) != ""
 	seen := make(map[string]bool)
@@ -144,7 +149,7 @@ func siteKnowledgeMessageWithEntries(c SiteKnowledgeConfig, entries []SiteKnowle
 	raw, _ := json.Marshal(struct {
 		Content string               `json:"content"`
 		Entries []SiteKnowledgeEntry `json:"entries,omitempty"`
-	}{Content: c.Content, Entries: entries})
+	}{Content: limitText(c.Content, 12000), Entries: boundedKnowledgeEntries(entries, "")})
 	return Message{Role: "system", Content: siteKnowledgeInstructions + string(raw)}, true
 }
 
@@ -174,6 +179,7 @@ func selectSiteKnowledgeEntries(c SiteKnowledgeConfig, question string, general 
 		if general {
 			score = 1
 		} else {
+			score = knowledgeBodyScore(question, entry)
 			terms := append([]string{entry.Title, entry.Category}, entry.Keywords...)
 			for _, term := range terms {
 				term = strings.ToLower(strings.TrimSpace(term))
@@ -213,7 +219,7 @@ func selectSiteKnowledgeEntries(c SiteKnowledgeConfig, question string, general 
 	selected := []SiteKnowledgeEntry{}
 	for _, m := range matches {
 		selected = append(selected, m.entry)
-		if len(selected) == 3 {
+		if len(selected) == maxKnowledgeMatches {
 			break
 		}
 	}

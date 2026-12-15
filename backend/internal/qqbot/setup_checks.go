@@ -44,8 +44,17 @@ func (s *Service) SetupChecks(ctx context.Context, owner int64) (SetupReadiness,
 		add("chat", status(c.BaseURL != "" && c.APIKey != "" && c.ChatModel != "" && c.DailyChatLimit > 0 && c.TotalDailyChatLimit > 0), "聊天连接、模型与次数额度", "/admin/qqbot/config?tab=chat")
 	}
 	if c.ImageEnabled {
-		base, key := imageConnection(c)
-		add("images", status(base != "" && key != "" && c.ImageModel != "" && c.DailyImageLimit > 0 && c.TotalDailyImageLimit > 0), "图片连接、模型与次数额度", "/admin/qqbot/config?tab=images")
+		ready := imageConnectionReady(c) && c.ImageModel != "" && c.DailyImageLimit > 0 && c.TotalDailyImageLimit > 0
+		message := "图片连接、模型与次数额度"
+		if c.usesSiteImageGateway() {
+			// A prior successful probe may outlive the owner's group access.
+			provider, ok := s.siteAI.(SiteImageAIProvider)
+			if !ok || s.getSiteImageGateway() == nil || provider.ValidateImageGroup(ctx, c.ImageSiteOwnerID, c.ImageSiteGroupID) != nil {
+				ready = false
+				message = "本站生图分组不可用，请检查计费账号、分组权限及生图开关"
+			}
+		}
+		add("images", status(ready), message, "/admin/qqbot/config?tab=images")
 	}
 	var last sql.NullTime
 	if err = s.db.QueryRowContext(ctx, `SELECT MAX(last_seen_at) FROM qq_bot_groups WHERE app_id=$1`, c.AppID).Scan(&last); err != nil {
@@ -64,6 +73,15 @@ func (s *Service) SetupChecks(ctx context.Context, owner int64) (SetupReadiness,
 		if e != nil {
 			add("site", "warning", "站点依赖暂时无法读取", "/admin/settings")
 		} else {
+			if !c.ChatDisabled && c.AIConnection == "site" && opts.ChatKeyStatus != "" {
+				level, message := "ready", "本站聊天连接状态正常，实际模型可用性以试问为准。"
+				if opts.ChatKeyStatus == "unknown" {
+					level, message = "warning", "暂时无法核实聊天连接状态。"
+				} else if opts.ChatKeyStatus != "ready" {
+					level, message = "blocked", "本站聊天连接不可用，请核对分组、状态和额度。重建连接前请先确认预算。"
+				}
+				add("chat_key", level, message, "/admin/qqbot/config?tab=chat")
+			}
 			u, e := url.Parse(opts.FrontendURL)
 			valid := e == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil
 			if !valid {

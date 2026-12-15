@@ -76,8 +76,18 @@ func (r *apiKeyRepository) Create(ctx context.Context, key *service.APIKey) erro
 }
 
 func (r *apiKeyRepository) GetByID(ctx context.Context, id int64) (*service.APIKey, error) {
+	return r.keyByManagement(ctx, id, false)
+}
+
+// GetQQBotKeyByID is only used by the robot's configuration provider.
+// Public ID lookups and panel operations deliberately use the opposite scope.
+func (r *apiKeyRepository) GetQQBotKeyByID(ctx context.Context, id int64) (*service.APIKey, error) {
+	return r.keyByManagement(ctx, id, true)
+}
+
+func (r *apiKeyRepository) keyByManagement(ctx context.Context, id int64, managed bool) (*service.APIKey, error) {
 	m, err := r.activeQuery().
-		Where(apikey.IDEQ(id)).
+		Where(apikey.IDEQ(id), apikey.QqBotManaged(managed)).
 		WithUser().
 		WithGroup().
 		WithFallbackGroup().
@@ -98,7 +108,7 @@ func (r *apiKeyRepository) GetByID(ctx context.Context, id int64) (*service.APIK
 //   - 适用于删除等只需 key 与用户 ID 的场景
 func (r *apiKeyRepository) GetKeyAndOwnerID(ctx context.Context, id int64) (string, int64, error) {
 	m, err := r.activeQuery().
-		Where(apikey.IDEQ(id)).
+		Where(apikey.IDEQ(id), apikey.QqBotManaged(false)).
 		Select(apikey.FieldKey, apikey.FieldUserID).
 		Only(ctx)
 	if err != nil {
@@ -135,7 +145,7 @@ func (r *apiKeyRepository) GetByKeyForAuth(ctx context.Context, key string) (*se
 }
 
 func (r *apiKeyRepository) GetByIDForAuth(ctx context.Context, id int64) (*service.APIKey, error) {
-	return r.getForAuth(ctx, r.activeQuery().Where(apikey.IDEQ(id)))
+	return r.getForAuth(ctx, r.activeQuery().Where(apikey.IDEQ(id), apikey.QqBotManaged(false)))
 }
 
 func (r *apiKeyRepository) getForAuth(ctx context.Context, query *dbent.APIKeyQuery) (*service.APIKey, error) {
@@ -279,7 +289,7 @@ func (r *apiKeyRepository) Update(ctx context.Context, key *service.APIKey, fiel
 	client := clientFromContext(ctx, r.client)
 	now := time.Now()
 	builder := client.APIKey.Update().
-		Where(apikey.IDEQ(key.ID), apikey.DeletedAtIsNil()).
+		Where(apikey.IDEQ(key.ID), apikey.DeletedAtIsNil(), apikey.QqBotManaged(false)).
 		SetUpdatedAt(now)
 	if fields.Name {
 		builder.SetName(key.Name)
@@ -379,7 +389,7 @@ func (r *apiKeyRepository) Delete(ctx context.Context, id int64) error {
 	tombstoneKey := fmt.Sprintf("__deleted__%d__%d", id, time.Now().UnixNano())
 	// 显式软删除：避免依赖 Hook 行为，确保 deleted_at 一定被设置。
 	affected, err := r.client.APIKey.Update().
-		Where(apikey.IDEQ(id), apikey.DeletedAtIsNil()).
+		Where(apikey.IDEQ(id), apikey.DeletedAtIsNil(), apikey.QqBotManaged(false)).
 		SetKey(tombstoneKey).
 		SetDeletedAt(time.Now()).
 		Save(ctx)
@@ -391,7 +401,7 @@ func (r *apiKeyRepository) Delete(ctx context.Context, id int64) error {
 	}
 	if affected == 0 {
 		exists, err := r.client.APIKey.Query().
-			Where(apikey.IDEQ(id)).
+			Where(apikey.IDEQ(id), apikey.QqBotManaged(false)).
 			Exist(mixins.SkipSoftDelete(ctx))
 		if err != nil {
 			return err
@@ -438,7 +448,7 @@ func (r *apiKeyRepository) deleteWithTombstone(ctx context.Context, exec *dbent.
 	res, err := exec.ExecContext(ctx, `
 		UPDATE api_keys
 		SET key = $1, deleted_at = NOW(), updated_at = NOW()
-		WHERE id = $2 AND deleted_at IS NULL`, tombstoneKey, id)
+		WHERE id = $2 AND deleted_at IS NULL AND NOT qq_bot_managed`, tombstoneKey, id)
 	if err != nil {
 		return err
 	}
@@ -449,7 +459,7 @@ func (r *apiKeyRepository) deleteWithTombstone(ctx context.Context, exec *dbent.
 	if affected == 0 {
 		// 并发/重复删除:记录已存在(已软删)则幂等返回 nil(defer 回滚空事务),否则 NotFound。
 		exists, existErr := r.client.APIKey.Query().
-			Where(apikey.IDEQ(id)).
+			Where(apikey.IDEQ(id), apikey.QqBotManaged(false)).
 			Exist(mixins.SkipSoftDelete(ctx))
 		if existErr != nil {
 			return existErr
@@ -463,7 +473,7 @@ func (r *apiKeyRepository) deleteWithTombstone(ctx context.Context, exec *dbent.
 }
 
 func (r *apiKeyRepository) apiKeyListByUserIDQuery(userID int64, filters service.APIKeyListFilters) *dbent.APIKeyQuery {
-	q := r.activeQuery().Where(apikey.UserIDEQ(userID))
+	q := r.activeQuery().Where(apikey.UserIDEQ(userID), apikey.QqBotManaged(false))
 
 	if filters.Search != "" {
 		q = q.Where(apikey.Or(
@@ -639,7 +649,7 @@ func (r *apiKeyRepository) VerifyOwnership(ctx context.Context, userID int64, ap
 	}
 
 	ids, err := r.client.APIKey.Query().
-		Where(apikey.UserIDEQ(userID), apikey.IDIn(apiKeyIDs...), apikey.DeletedAtIsNil()).
+		Where(apikey.UserIDEQ(userID), apikey.IDIn(apiKeyIDs...), apikey.DeletedAtIsNil(), apikey.QqBotManaged(false)).
 		IDs(ctx)
 	if err != nil {
 		return nil, err
@@ -658,7 +668,7 @@ func (r *apiKeyRepository) ExistsByKey(ctx context.Context, key string) (bool, e
 }
 
 func (r *apiKeyRepository) ListByGroupID(ctx context.Context, groupID int64, params pagination.PaginationParams) ([]service.APIKey, *pagination.PaginationResult, error) {
-	q := r.activeQuery().Where(apikey.GroupIDEQ(groupID))
+	q := r.activeQuery().Where(apikey.GroupIDEQ(groupID), apikey.QqBotManaged(false))
 
 	total, err := q.Count(ctx)
 	if err != nil {
@@ -735,7 +745,7 @@ func apiKeyListOrder(params pagination.PaginationParams) []func(*entsql.Selector
 
 // SearchAPIKeys searches API keys by user ID and/or keyword (name)
 func (r *apiKeyRepository) SearchAPIKeys(ctx context.Context, userID int64, keyword string, limit int) ([]service.APIKey, error) {
-	q := r.activeQuery()
+	q := r.activeQuery().Where(apikey.QqBotManaged(false))
 	if userID > 0 {
 		q = q.Where(apikey.UserIDEQ(userID))
 	}
@@ -769,7 +779,7 @@ func (r *apiKeyRepository) ClearGroupIDByGroupID(ctx context.Context, groupID in
 func (r *apiKeyRepository) UpdateGroupIDByUserAndGroup(ctx context.Context, userID, oldGroupID, newGroupID int64) (int64, error) {
 	client := clientFromContext(ctx, r.client)
 	n, err := client.APIKey.Update().
-		Where(apikey.UserIDEQ(userID), apikey.GroupIDEQ(oldGroupID), apikey.DeletedAtIsNil()).
+		Where(apikey.UserIDEQ(userID), apikey.GroupIDEQ(oldGroupID), apikey.DeletedAtIsNil(), apikey.QqBotManaged(false)).
 		SetGroupID(newGroupID).
 		Save(ctx)
 	return int64(n), err

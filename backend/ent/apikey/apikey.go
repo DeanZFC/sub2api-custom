@@ -23,6 +23,8 @@ const (
 	FieldDeletedAt = "deleted_at"
 	// FieldUserID holds the string denoting the user_id field in the database.
 	FieldUserID = "user_id"
+	// FieldQqBotManaged holds the string denoting the qq_bot_managed field in the database.
+	FieldQqBotManaged = "qq_bot_managed"
 	// FieldKey holds the string denoting the key field in the database.
 	FieldKey = "key"
 	// FieldName holds the string denoting the name field in the database.
@@ -110,6 +112,7 @@ var Columns = []string{
 	FieldUpdatedAt,
 	FieldDeletedAt,
 	FieldUserID,
+	FieldQqBotManaged,
 	FieldKey,
 	FieldName,
 	FieldGroupID,
@@ -156,6 +159,8 @@ var (
 	DefaultUpdatedAt func() time.Time
 	// UpdateDefaultUpdatedAt holds the default value on update for the "updated_at" field.
 	UpdateDefaultUpdatedAt func() time.Time
+	// DefaultQqBotManaged holds the default value on creation for the "qq_bot_managed" field.
+	DefaultQqBotManaged bool
 	// KeyValidator is a validator for the "key" field. It is called by the builders before save.
 	KeyValidator func(string) error
 	// NameValidator is a validator for the "name" field. It is called by the builders before save.
@@ -208,6 +213,11 @@ func ByDeletedAt(opts ...sql.OrderTermOption) OrderOption {
 // ByUserID orders the results by the user_id field.
 func ByUserID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldUserID, opts...).ToFunc()
+}
+
+// ByQqBotManaged orders the results by the qq_bot_managed field.
+func ByQqBotManaged(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldQqBotManaged, opts...).ToFunc()
 }
 
 // ByKey orders the results by the key field.

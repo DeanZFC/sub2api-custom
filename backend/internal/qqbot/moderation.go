@@ -313,7 +313,7 @@ func (s *Service) moderateIncoming(ctx context.Context, snapshot Config, e Event
 		return false, err
 	}
 	// Cancel model/command work that has not started for the recalled messages.
-	if _, err = tx.ExecContext(ctx, `UPDATE qq_bot_jobs SET status='skipped',error='防刷屏拦截',finished_at=NOW(),payload='{}' WHERE app_id=$1 AND group_id=$2 AND message_id=ANY($3) AND status='queued'`, c.AppID, e.GroupID, pq.Array(ids)); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE qq_bot_jobs SET status='skipped',error='防刷屏拦截',finished_at=NOW(),payload='{}' WHERE app_id=$1 AND group_id=$2 AND (message_id=ANY($3) OR id IN (SELECT job_id FROM qq_bot_autonomous_seen WHERE app_id=$1 AND group_id=$2 AND message_id=ANY($3))) AND status='queued'`, c.AppID, e.GroupID, pq.Array(ids)); err != nil {
 		return false, err
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE qq_bot_moderation_members SET cooldown_until=$5,updated_at=$6,active_incident_id=$7 WHERE app_id=$1 AND sandbox=$2 AND group_id=$3 AND member_id=$4`, append(args, now.Add(time.Minute), now, id)...); err != nil {
@@ -342,7 +342,7 @@ func (s *Service) moderationBlocked(ctx context.Context, c Config, group, messag
 		return false, nil
 	}
 	var blocked bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM qq_bot_moderation_events WHERE app_id=$1 AND sandbox=$2 AND group_id=$3 AND message_id=$4 AND blocked)`, c.AppID, c.Sandbox, group, message).Scan(&blocked)
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM qq_bot_moderation_events WHERE app_id=$1 AND sandbox=$2 AND group_id=$3 AND blocked AND (message_id=$4 OR message_id IN (SELECT x.message_id FROM qq_bot_autonomous_seen x JOIN qq_bot_jobs j ON j.id=x.job_id WHERE x.app_id=$1 AND x.group_id=$3 AND j.app_id=$1 AND j.group_id=$3 AND j.message_id=$4)))`, c.AppID, c.Sandbox, group, message).Scan(&blocked)
 	return blocked, err
 }
 

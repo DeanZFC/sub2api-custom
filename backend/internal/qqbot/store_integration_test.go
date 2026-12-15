@@ -60,6 +60,12 @@ func testDB(t *testing.T) *sql.DB {
 	require.NoError(t, err)
 	_, err = db.Exec(string(raw))
 	require.NoError(t, err)
+	prefsSQL, err := migrations.FS.ReadFile("391_qq_bot_assistant_preferences.sql")
+	require.NoError(t, err)
+	for range 2 {
+		_, err = db.Exec(string(prefsSQL))
+		require.NoError(t, err)
+	}
 	countingSQL, err := migrations.FS.ReadFile("378_qq_bot_checkin_counting.sql")
 	require.NoError(t, err)
 	for range 2 {
@@ -256,6 +262,12 @@ func testDB(t *testing.T) *sql.DB {
 	require.NoError(t, err)
 	_, err = db.Exec(string(raw))
 	require.NoError(t, err)
+	raw, err = migrations.FS.ReadFile("393_qq_bot_answer_quality.sql")
+	require.NoError(t, err)
+	for range 2 {
+		_, err = db.Exec(string(raw))
+		require.NoError(t, err)
+	}
 	return db
 }
 func savedBot(t *testing.T, db *sql.DB) *Service {
@@ -273,6 +285,7 @@ func savedBot(t *testing.T, db *sql.DB) *Service {
 	c.InviteReward = 1
 	c.InviteEnabled = true
 	c.CooldownSeconds = 0
+	c.Assistant.DirectMergeSeconds = 0 // Synchronous worker fixture. Batch tests opt in.
 	_, err := s.SaveConfig(context.Background(), c)
 	require.NoError(t, err)
 	return s

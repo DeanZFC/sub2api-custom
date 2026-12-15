@@ -26,6 +26,11 @@ func (s *Service) myOrders(ctx context.Context, c Config, j *Job, arg string) (s
 	if err != nil {
 		return "", err
 	}
+	return s.ordersForUser(ctx, userID, page)
+}
+
+func (s *Service) ordersForUser(ctx context.Context, userID int64, page int) (string, error) {
+	var err error
 	var total int
 	if err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM payment_orders WHERE user_id=$1`, userID).Scan(&total); err != nil {
 		return "", err

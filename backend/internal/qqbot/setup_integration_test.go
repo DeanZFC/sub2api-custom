@@ -25,7 +25,7 @@ type setupSiteFake struct {
 func (p *setupSiteFake) Options(context.Context, int64, Config) (SiteAIOptions, error) {
 	return SiteAIOptions{}, nil
 }
-func (p *setupSiteFake) Prepare(_ context.Context, _ *sql.Tx, owner, group int64, _ float64, old Config) (SiteAIConnection, error) {
+func (p *setupSiteFake) Prepare(_ context.Context, _ *sql.Tx, owner, group int64, _ float64, old Config, _ *float64) (SiteAIConnection, error) {
 	p.prepared++
 	p.chatProtocol = old.ChatProtocol
 	if old.AIConnection == "site" && old.SiteGroupID == group && old.SiteAPIKeyID > 0 {
@@ -337,6 +337,60 @@ func TestActivityTemplateAtomicVersionAndConfirmation(t *testing.T) {
 	require.False(t, current["current"].Lottery.Enabled)
 }
 
+func TestSetupDisableChatPreservesUnreachableManagedConnection(t *testing.T) {
+	ctx := context.Background()
+	s := savedBot(t, testDB(t))
+	provider := &setupSiteFake{keyID: 100}
+	s.SetSiteAIProvider(provider)
+	c, err := s.Config(ctx)
+	require.NoError(t, err)
+	req := setupRequest(c, "chat")
+	req.Config.AIConnection = "site"
+	req.Config.SiteGroupID = 2
+	req.Config.Assistant.FallbackModel = "spare"
+	req.Config.Assistant.FallbackURL = "https://backup.example.invalid/v1"
+	req.Config.FallbackAPIKey = "test-backup"
+	_, err = s.SaveSetup(ctx, 7, req)
+	require.NoError(t, err)
+	c, err = s.Config(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, provider.prepared)
+
+	// Editing the persona and other local preferences uses the normal
+	// versioned chat section, independently of the connection provider.
+	s.SetSiteAIProvider(nil)
+	draft := c.Public()
+	draft.SystemPrompt = "请直接回答群友的问题"
+	_, err = s.SaveConfigSection(ctx, "chat", draft.SectionVersions["chat"], draft)
+	require.NoError(t, err)
+	c, err = s.Config(ctx)
+	require.NoError(t, err)
+	require.Equal(t, draft.SystemPrompt, c.SystemPrompt)
+
+	req = setupRequest(c, "chat", "limits")
+	req.Config.ChatDisabled = true
+	req.Config.DailyChatLimit = 1
+	req.Config.SiteGroupID++
+	_, err = s.SaveSetup(ctx, 7, req)
+	require.Error(t, err)
+	req.Config.SiteGroupID = c.SiteGroupID
+	req.RegenerateSiteKey = true
+	_, err = s.SaveSetup(ctx, 7, req)
+	require.Error(t, err)
+	req.RegenerateSiteKey = false
+	saved, err := s.SaveSetup(ctx, 7, req)
+	require.NoError(t, err)
+	require.True(t, saved.ChatDisabled)
+	require.Equal(t, 1, saved.DailyChatLimit)
+	require.Empty(t, saved.APIKey)
+	require.Empty(t, saved.FallbackAPIKey)
+	after, err := s.Config(ctx)
+	require.NoError(t, err)
+	require.Equal(t, c.SiteAPIKeyID, after.SiteAPIKeyID)
+	require.Equal(t, c.APIKey, after.APIKey)
+	require.Equal(t, c.FallbackAPIKey, after.FallbackAPIKey)
+}
+
 func TestSetupExplicitDedicatedKeyReplacement(t *testing.T) {
 	ctx := context.Background()
 	db := testDB(t)
@@ -358,6 +412,42 @@ func TestSetupExplicitDedicatedKeyReplacement(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(102), saved.SiteAPIKeyID)
 	require.Equal(t, 1, provider.revoked)
+}
+
+func TestSetupManagedBudgetCannotRoundToUnlimitedOrProvisionMissingLink(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	s := savedBot(t, db)
+	provider := &setupSiteFake{keyID: 100}
+	s.SetSiteAIProvider(provider)
+	c, err := s.Config(ctx)
+	require.NoError(t, err)
+	req := setupRequest(c, "chat")
+	req.Config.AIConnection, req.Config.SiteGroupID = "site", 2
+	for _, v := range []float64{1e-9, .0000000011, .123456789, 42.000000001} {
+		req.SiteQuota = v
+		_, err = s.SaveSetup(ctx, 7, req)
+		require.ErrorContains(t, err, "8 位小数")
+	}
+	require.Zero(t, provider.prepared)
+	req.SiteQuota = 1e-8
+	_, err = s.SaveSetup(ctx, 7, req)
+	require.NoError(t, err)
+	// An incomplete stored connection is not a request to open a new one.
+	_, err = db.Exec(`UPDATE settings SET value=(value::jsonb-'site_api_key_id'-'api_key')::text WHERE key=$1`, configKey)
+	require.NoError(t, err)
+	c, err = s.Config(ctx)
+	require.NoError(t, err)
+	req = setupRequest(c, "chat")
+	req.Config.ChatProtocol = "responses"
+	_, err = s.SaveSetup(ctx, 7, req)
+	require.ErrorContains(t, err, "连接维护")
+	require.Equal(t, 1, provider.prepared)
+	req.RegenerateSiteKey = true
+	saved, err := s.SaveSetup(ctx, 7, req)
+	require.NoError(t, err)
+	require.Empty(t, saved.APIKey)
+	require.EqualValues(t, 102, saved.SiteAPIKeyID)
 }
 
 func TestLegacyLimitsClientCannotClearDailyBudgetByOmission(t *testing.T) {
@@ -385,4 +475,38 @@ func TestLegacyLimitsClientCannotClearDailyBudgetByOmission(t *testing.T) {
 	c, err = s.Config(ctx)
 	require.NoError(t, err)
 	require.Nil(t, c.RewardBudgetDaily)
+}
+
+func TestSetupManagedBudgetRequiresExistingOwnerAndConnection(t *testing.T) {
+	ctx := context.Background()
+	s := savedBot(t, testDB(t))
+	provider := &setupSiteFake{keyID: 100}
+	s.SetSiteAIProvider(provider)
+	c, err := s.Config(ctx)
+	require.NoError(t, err)
+	req := setupRequest(c, "chat")
+	req.Config.AIConnection, req.Config.SiteGroupID = "site", 2
+	_, err = s.SaveSetup(ctx, 7, req)
+	require.NoError(t, err)
+	c, err = s.Config(ctx)
+	require.NoError(t, err)
+	before := 10.0
+	for _, tc := range []struct {
+		owner, group int64
+		section      string
+		regenerate   bool
+	}{
+		{8, 2, "chat", false}, {7, 3, "chat", false}, {7, 2, "images", false}, {7, 2, "chat", true},
+	} {
+		req = setupRequest(c, tc.section)
+		req.SiteQuota, req.ExpectedSiteQuota, req.RegenerateSiteKey = 15, &before, tc.regenerate
+		req.Config.SiteGroupID = tc.group
+		_, err = s.SaveSetup(ctx, tc.owner, req)
+		require.ErrorContains(t, err, "计费管理员")
+	}
+	require.Equal(t, 1, provider.prepared)
+	require.Zero(t, provider.revoked)
+	after, err := s.Config(ctx)
+	require.NoError(t, err)
+	require.Equal(t, c.SiteAPIKeyID, after.SiteAPIKeyID)
 }

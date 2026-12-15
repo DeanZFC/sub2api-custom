@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -19,6 +20,10 @@ import (
 
 type Service struct {
 	siteAI                SiteAIProvider
+	knowledgeIndex        assistantVectorIndex
+	assistantSearch       AssistantSearch
+	assistantReader       func(context.Context, string) (AssistantSource, error)
+	siteImageGateway      atomic.Pointer[SiteImageGateway]
 	recharge              RechargeProvider
 	db                    *sql.DB
 	encryptor             Encryptor
@@ -102,6 +107,7 @@ func (s *Service) Stop() {
 	s.wg.Wait()
 }
 func (s *Service) maintenance(ctx context.Context) {
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM qq_bot_assistant_preferences WHERE updated_at<NOW()-INTERVAL '90 days'`)
 	_, _ = s.db.ExecContext(ctx, `DELETE FROM qq_bot_pending_image_plans WHERE expires_at<NOW() OR EXISTS(SELECT 1 FROM qq_bot_jobs j WHERE j.id=job_id AND j.status NOT IN ('running','completed'))`)
 	s.maintainModeration(ctx)
 	s.maintainSpamReports(ctx)
@@ -141,6 +147,11 @@ func (s *Service) runOne(parent context.Context) {
 	if err != nil {
 		logMembershipEvent(ctx, j, nil, "process", "failed", "config_unavailable")
 		s.finish(j, "failed", err.Error())
+		return
+	}
+	// A callback can finish enqueuing just after the environment changed.
+	if j.ConversationSandbox != nil && *j.ConversationSandbox != c.Sandbox {
+		s.finish(j, "cancelled", "QQ 运行环境已变更")
 		return
 	}
 	if !c.Enabled || c.AppID != j.AppID || !c.allows(j.GroupID) {
@@ -437,6 +448,7 @@ func command(content string, customCommands ...CustomCommand) (string, string) {
 	return name, arg
 }
 func (s *Service) message(ctx context.Context, c Config, j *Job, e Event) error {
+	c = c.forConversation(j.GroupID)
 	ref, err := s.referencedMessage(ctx, c, j.GroupID, e.referenceID())
 	if err != nil {
 		return err
@@ -468,21 +480,39 @@ func (s *Service) message(ctx context.Context, c Config, j *Job, e Event) error 
 	parts, attachments := eventParts(e)
 	hasImages := len(imageAttachments(attachments)) > 0
 	cmd, arg := command(e.Content, c.CustomCommands...)
-	if cmd == "" && (addressed || named || ref != nil) && !hasImages && parts == "" && len(attachments) == 0 && naturalHelpRequest(e.Content) {
-		cmd = "帮助"
+	if reason := feedbackKind(e.Content); cmd == "" && reason != "" && ref != nil && !hasImages {
+		return s.rateAssistantAnswer(ctx, c, *j, e.referenceID(), reason)
 	}
-	// Common personal queries are read-only and need neither a model call nor
-	// chat quota. Match only this member's current, explicitly addressed text.
-	if cmd == "" && addressed && !hasImages && parts == "" && len(attachments) == 0 && e.referenceID() == "" {
-		cmd = naturalAccountCommand(e.Content)
-		if cmd == "" {
-			if argument, ok := naturalErrorArgument(e.Content); ok {
-				cmd, arg = "报错", argument
-			} else if topic, ok := naturalTutorialRequest(e.Content); ok {
-				cmd, arg = "教程", topic
-			} else if topic, ok := naturalRecommendationRequest(e.Content); ok {
-				cmd, arg = "推荐", topic
+	direct := addressed && e.referenceID() == "" && e.MessageType != 103 && len(e.MsgElements) == 0 && len(attachments) == 0 && parts == ""
+	summary := cmd == "" && direct && summaryRequest(e.Content)
+	// Never override explicit commands. Only a plain, directly addressed
+	// request can go to an action. A quote can still ask for safe guidance.
+	if cmd == "" && (addressed || named || ref != nil) && parts == "" && len(attachments) == 0 {
+		question := e.Content
+		if named {
+			question = assistantQuestion(question, c.Autonomous.Names)
+		}
+		if summary && (!c.Assistant.GroupSummary || c.HistoryMessages == 0) {
+			return s.send(ctx, c, *j, "这个群暂未开启群聊总结。你也可以把需要整理的内容发给我。", nil, 1)
+		}
+		if action, pref := memoryRequest(question); direct && action != "" {
+			reply, memErr := s.assistantMemory(ctx, c, *j, action, pref)
+			if memErr != nil {
+				return s.send(ctx, c, *j, "偏好操作未完成，请稍后重试。", nil, 1)
 			}
+			if action == "show" {
+				return s.sendPrivateAnswer(ctx, c, *j, reply.answer)
+			}
+			return s.sendFormattedWithKeyboard(ctx, c, *j, reply.answer, nil, 1, reply.button())
+		}
+		r := s.conversationRoute(ctx, c, *j, question, direct, ref)
+		switch {
+		case r.answer != "":
+			return s.sendFormattedWithKeyboard(ctx, c, *j, r.answer, nil, 1, r.button())
+		case r.query != "":
+			return s.sendAssistantQuery(ctx, c, j, siteQuery{Kind: r.query, Model: r.model, Page: 1})
+		case r.command != "":
+			cmd, arg = r.command, r.arg
 		}
 	}
 	if strings.TrimSpace(mentionPrefix.ReplaceAllString(strings.TrimSpace(e.Content), "")) == "" && !hasImages && parts == "" && e.referenceID() == "" {
@@ -510,6 +540,7 @@ func (s *Service) message(ctx context.Context, c Config, j *Job, e Event) error 
 	privateAnswer := false
 	var usageCard *todayUsageReport
 	var queryResult SiteQueryResult
+	var suggestion *assistantRoute
 	seq := 1
 	progressAttempted := false
 	sendImageProgress := func(notice string) {
@@ -660,7 +691,7 @@ func (s *Service) message(ctx context.Context, c Config, j *Job, e Event) error 
 		return s.sendRecommendations(ctx, c, *j, arg)
 	case "绑定":
 		if arg == "" {
-			text = "用法：绑定 邮箱或绑定码"
+			text = bindingSteps
 			break
 		}
 		var bound bool
@@ -737,17 +768,52 @@ func (s *Service) message(ctx context.Context, c Config, j *Job, e Event) error 
 			text = "内容长度须为 1～6000 字。"
 			break
 		}
-		if err := s.reserveUsage(ctx, c, *j, kind); err != nil {
-			if errors.Is(err, errReplyWindow) || errors.Is(err, context.DeadlineExceeded) {
-				return err
+		// A confirmed query refresh uses fresh data and binding, without
+		// consuming chat requests, cooldown, knowledge or model capacity.
+		var followup *siteQuery
+		if kind == "chat" && direct && !summary {
+			followup, err = s.resolveSiteQueryFollowup(ctx, c, *j, prompt)
+			if err != nil {
+				return s.send(ctx, c, *j, "查询上下文读取失败，请发送完整查询问题。", nil, 1)
 			}
-			text = "服务暂时不可用，请稍后重试。"
-			if errors.Is(err, errFeatureUnavailable) || errors.Is(err, errUsageCooldown) || errors.Is(err, errUsageLimit) {
-				text = err.Error()
-			}
-			break
 		}
-		j.Kind = kind
+		// Don't reserve a paid chat turn when a local prerequisite is missing.
+		webKind, webQuery := "", ""
+		var editInput Message
+		if kind == "chat" && direct && !summary && followup == nil {
+			webKind, webQuery = assistantWebIntent(prompt)
+			if code := assistantWebCheck(c.Assistant, webKind, webQuery); code != "" {
+				j.ChatExecution, _ = json.Marshal(ChatExecution{WebStatus: code, Route: "web", UsageComplete: true})
+				if _, err = s.db.ExecContext(ctx, "UPDATE qq_bot_jobs SET chat_execution=$2 WHERE id=$1", j.ID, string(j.ChatExecution)); err != nil {
+					return err
+				}
+				return s.send(ctx, c, *j, assistantWebFailure(code), nil, 1)
+			}
+			if webKind == "" && c.ImageEnabled && !c.groupPolicy(j.GroupID).DisableImages && imageEditFollowup(prompt) {
+				if c.HistoryMessages > 0 {
+					editInput, err = s.withLastAssistantImage(ctx, c, *j, Message{Role: "user", Content: prompt})
+					if err != nil {
+						return s.send(ctx, c, *j, "上一张图片读取失败，请重新发送原图。", nil, 1)
+					}
+				}
+				if len(editInput.Images) == 0 {
+					return s.send(ctx, c, *j, "请引用要修改的图片，或重新发送原图并告诉我怎么改。", nil, 1)
+				}
+			}
+		}
+		if followup == nil {
+			if err := s.reserveUsage(ctx, c, *j, kind); err != nil {
+				if errors.Is(err, errReplyWindow) || errors.Is(err, context.DeadlineExceeded) {
+					return err
+				}
+				text = "服务暂时不可用，请稍后重试。"
+				if errors.Is(err, errFeatureUnavailable) || errors.Is(err, errUsageCooldown) || errors.Is(err, errUsageLimit) {
+					text = err.Error()
+				}
+				break
+			}
+			j.Kind = kind
+		}
 		var err error
 		if kind == "image" {
 			err = s.clearPendingImagePlan(ctx, c, *j)
@@ -766,15 +832,30 @@ func (s *Service) message(ctx context.Context, c Config, j *Job, e Event) error 
 				}
 			}
 		} else {
-			messages := s.historyForQuestion(ctx, c, *j, prompt)
-			messages = withChatCapabilities(messages, c, *j)
+			var messages []Message
+			var sources []KnowledgeSource
+			var retrieval string
+			needsContext := !summary && followup == nil && webKind == ""
+			if needsContext {
+				messages, sources, retrieval = s.assistantContext(ctx, c, *j, prompt, nil)
+				beforePreferences := len(messages)
+				messages = s.withAssistantPreferences(ctx, c, *j, messages)
+				j.Personalized = len(messages) > beforePreferences
+				if direct {
+					messages = s.withRecentModel(ctx, c, *j, prompt, messages)
+				}
+				messages = withChatCapabilities(messages, c, *j)
+			}
 			var input Message
 			input, err = s.chatMessageWithImageProgress(ctx, c, e, prompt, ref, func() {
 				sendImageProgress("正在处理图片，请稍候。")
 			})
+			if len(editInput.Images) > 0 {
+				input = editInput
+			}
 			if err == nil {
 				var pending *pendingImagePlan
-				if c.ImageEnabled && !c.groupPolicy(j.GroupID).DisableImages {
+				if needsContext && c.ImageEnabled && !c.groupPolicy(j.GroupID).DisableImages {
 					pending, err = s.pendingImagePlan(ctx, c, *j)
 				}
 				messages = withPendingImagePlan(messages, pending)
@@ -784,14 +865,30 @@ func (s *Service) message(ctx context.Context, c Config, j *Job, e Event) error 
 				turnConfig := c
 				turnConfig.ImageEnabled = c.ImageEnabled && !c.groupPolicy(j.GroupID).DisableImages
 				if err == nil {
-					var followup *siteQuery
-					if ref == nil && e.referenceID() == "" && !hasImages && parts == "" && len(attachments) == 0 {
-						followup, err = s.resolveSiteQueryFollowup(ctx, c, *j, prompt)
-					}
-					if err == nil && followup != nil {
+					switch {
+					case followup != nil:
 						turn.SiteQuery = followup
-					} else if err == nil {
+					case summary:
+						j.ShareHistory = false
+						turn, err = s.groupSummaryTurn(ctx, c, *j, prompt)
+					case webKind != "":
+						turn, err = s.assistantWebTurn(ctx, turnConfig, prompt, webKind, webQuery)
+					default:
 						turn, err = s.siteChatTurn(ctx, turnConfig, messages)
+						if turn.SiteQuery == nil {
+							turn.ChatExecution.KnowledgeHits, turn.ChatExecution.Retrieval = len(sources), retrieval
+							for _, source := range sources {
+								turn.ChatExecution.KnowledgeTitles = append(turn.ChatExecution.KnowledgeTitles, qualityText(source.Title, 120))
+							}
+						}
+					}
+				}
+				if err == nil && turn.Suggestion != nil {
+					j.ShareHistory = false
+					if direct {
+						suggestion = turn.Suggestion
+					} else {
+						turn.Text = "需要本人操作时，请直接 @我 说明具体需求。"
 					}
 				}
 				if err == nil && turn.SiteQuery != nil {
@@ -800,7 +897,7 @@ func (s *Service) message(ctx context.Context, c Config, j *Job, e Event) error 
 					j.ShareHistory = false
 					// Decide the delivery boundary before reading personal data so
 					// failures in later bookkeeping cannot fall back to group text.
-					privateAnswer = turn.SiteQuery.Kind == "account_balance" || turn.SiteQuery.Kind == "today_usage"
+					privateAnswer = turn.SiteQuery.private()
 					queryResult, err = s.querySiteInfoDetailed(ctx, c, *j, *turn.SiteQuery)
 					if err == nil {
 						turn.Text = queryResult.Text
@@ -816,7 +913,7 @@ func (s *Service) message(ctx context.Context, c Config, j *Job, e Event) error 
 					err = s.clearPendingImagePlan(ctx, c, *j)
 				}
 				text, j.InputTokens, j.OutputTokens = turn.Text, turn.InputTokens, turn.OutputTokens
-				if turn.ChatExecution.Attempts > 0 {
+				if turn.ChatExecution.Attempts > 0 || turn.ChatExecution.WebStatus != "" {
 					j.ChatExecution, _ = json.Marshal(turn.ChatExecution)
 				}
 				if err == nil && turn.ImagePrompt != "" {
@@ -864,7 +961,8 @@ func (s *Service) message(ctx context.Context, c Config, j *Job, e Event) error 
 		if err != nil {
 			// Record upstream failure distinctly from delivery failures. Never expose raw upstream bodies.
 			if text == "" {
-				text = "回复生成失败，请稍后重试。"
+				code, _, _ := chatRetryDecision(err, time.Now())
+				text = chatFailureText(code, false)
 			}
 			if kind == "image" {
 				text = "图片生成失败，请稍后重试。"
@@ -888,9 +986,16 @@ func (s *Service) message(ctx context.Context, c Config, j *Job, e Event) error 
 			return fmt.Errorf("模型调用失败：%w", err)
 		}
 		// Persist before sending to QQ. Delivery retries only reuse this saved result.
-		if _, err = s.db.ExecContext(ctx, `UPDATE qq_bot_jobs SET result_text=$2,result_image=$3,image_type=$4,input_tokens=$5,output_tokens=$6,chat_execution=$7 WHERE id=$1`, j.ID, text, img, generatedImageType(img), j.InputTokens, j.OutputTokens, nullableChatExecution(j.ChatExecution)); err != nil {
+		storedText := text
+		if privateAnswer {
+			storedText = ""
+		}
+		if _, err = s.db.ExecContext(ctx, `UPDATE qq_bot_jobs SET result_text=$2,result_image=$3,image_type=$4,input_tokens=$5,output_tokens=$6,chat_execution=$7 WHERE id=$1`, j.ID, storedText, img, generatedImageType(img), j.InputTokens, j.OutputTokens, nullableChatExecution(j.ChatExecution)); err != nil {
 			return errors.New("生成成功但结果保存失败；未自动重新生成")
 		}
+	}
+	if suggestion != nil {
+		return s.sendFormattedWithKeyboard(ctx, c, *j, text, nil, seq, suggestion.button())
 	}
 	if len(queryResult.blocks) > 0 {
 		hint := channelOverflowHint

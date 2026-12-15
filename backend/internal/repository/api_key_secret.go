@@ -11,7 +11,7 @@ import (
 
 func (r *apiKeyRepository) RotateSecret(ctx context.Context, id, userID int64, previous, raw string) error {
 	n, err := r.client.APIKey.Update().
-		Where(apikey.IDEQ(id), apikey.UserIDEQ(userID), apikey.KeyEQ(previous), apikey.DeletedAtIsNil()).
+		Where(apikey.IDEQ(id), apikey.UserIDEQ(userID), apikey.KeyEQ(previous), apikey.DeletedAtIsNil(), apikey.QqBotManaged(false)).
 		SetKey(service.APIKeyStoredValue(raw)).SetUpdatedAt(time.Now()).Save(ctx)
 	if err != nil {
 		return translatePersistenceError(err, nil, service.ErrAPIKeyExists)

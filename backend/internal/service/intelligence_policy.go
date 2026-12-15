@@ -3,7 +3,12 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/domain"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 )
 
 // The policy is embedded in the existing plan JSON. An absent policy retains the legacy execution contract.
@@ -27,6 +32,10 @@ type IntelligenceTarget struct {
 }
 type IntelligenceRetestRepository interface {
 	DueIntelligenceTargets(context.Context, int64, time.Time) ([]IntelligenceTarget, error)
+}
+
+type intelligenceGroupPlatformReader interface {
+	IntelligenceGroupPlatform(context.Context, int64) (string, error)
 }
 
 // The standard preset owns the definition and scheduling defaults so API clients need only select groups and models.
@@ -82,6 +91,17 @@ func (s *ScheduledTestService) prepareIntelligencePolicy(ctx context.Context, p 
 	p.Protection = ScheduledTestProtectionConfig{Intelligence: cfg}
 	p.AutoRecover = false
 	cfg.ModelDefaultEffort = p.ReasoningEffort == "default" || (p.ReasoningEffort == "" && cfg.ModelDefaultEffort)
+	// Keep the historical OpenAI preset for API clients omitting effort. Other
+	// providers use their native defaults, even when the group has no accounts.
+	if p.ReasoningEffort == "" && !cfg.ModelDefaultEffort && len(p.GroupIDs) > 0 {
+		if reader, ok := s.planRepo.(intelligenceGroupPlatformReader); ok {
+			platform, err := reader.IntelligenceGroupPlatform(ctx, p.GroupIDs[0])
+			if err != nil {
+				return fmt.Errorf("无法读取检测分组平台")
+			}
+			cfg.ModelDefaultEffort = platform != PlatformOpenAI
+		}
+	}
 	if cfg.ModelDefaultEffort {
 		p.ReasoningEffort = ""
 	} else if p.ReasoningEffort == "" {
@@ -171,13 +191,37 @@ func (s *ScheduledTestService) ReleaseIntelligenceHold(ctx context.Context, plan
 	return r.ReleaseIntelligenceHold(ctx, plan, account, model, admin)
 }
 
+// SupportsIntelligenceMonitoring excludes route-only composite groups and
+// TypeSafe's classification endpoint, which cannot answer free-form questions.
+func SupportsIntelligenceMonitoring(platform string) bool {
+	return domain.IsConcretePlatform(platform) && platform != PlatformTypeSafe
+}
+
+func (a *Account) supportsIntelligencePlatform(platform string) bool {
+	mixed := platform == PlatformAnthropic || platform == PlatformGemini
+	return SupportsIntelligenceMonitoring(platform) && !isPlatformFilteredForSelection(a, platform, mixed)
+}
+
 // Quality isolation still permits a targeted check. Separately disabled or
 // expired accounts should never acquire an upstream monitoring request.
-func (a *Account) IntelligenceMonitoringEligible(now time.Time) bool {
-	return a != nil && a.Platform == PlatformOpenAI && a.Schedulable &&
-		a.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityChatCompletions) &&
-		(a.Status == StatusActive || a.Status == StatusQualityPaused) &&
-		(!a.AutoPauseOnExpired || a.ExpiresAt == nil || now.Before(*a.ExpiresAt))
+func (a *Account) IntelligenceMonitoringEligible(now time.Time, groups ...int64) bool {
+	if a == nil || !SupportsIntelligenceMonitoring(a.Platform) || a.IsSyntheticUITest() || !a.Schedulable ||
+		(a.Status != StatusActive && a.Status != StatusQualityPaused) ||
+		(a.AutoPauseOnExpired && a.ExpiresAt != nil && !now.Before(*a.ExpiresAt)) ||
+		(a.IsOpenAI() && !a.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityChatCompletions)) {
+		return false
+	}
+	// Account loaders already constrain membership. When group details are
+	// present also enforce platform compatibility, including mixed Antigravity.
+	if len(groups) == 0 || len(a.Groups) == 0 {
+		return true
+	}
+	for _, g := range a.Groups {
+		if g != nil && slices.Contains(groups, g.ID) && g.Status == StatusActive && a.supportsIntelligencePlatform(g.Platform) {
+			return true
+		}
+	}
+	return false
 }
 
 // SupportsIntelligenceModel checks the upstream target that would receive the
@@ -187,17 +231,51 @@ func (a *Account) SupportsIntelligenceModel(model string) bool {
 }
 
 func (a *Account) intelligenceTargetModel(model string) string {
-	if a == nil || !intelligenceTextModel(model) || !a.IsModelSupported(model) {
+	if a == nil || !SupportsIntelligenceMonitoring(a.Platform) || !IsIntelligenceTextModel(model) {
 		return ""
 	}
-	target := resolveOpenAIAccountUpstreamModelForRequest(a, model, false)
-	if !intelligenceTextModel(target) {
+	// The Antigravity gateway resolves bare Gemini names to a concrete
+	// thinking variant before applying the account's mapping.
+	var target string
+	switch {
+	case a.Platform == PlatformAntigravity && a.Type != AccountTypeAPIKey:
+		target = mapAntigravityModelForThinkingLevel(a, model, "")
+	case !a.IsModelSupported(model):
+		return ""
+	case a.IsOpenAI():
+		target = resolveOpenAIAccountUpstreamModelForRequest(a, model, false)
+	case a.IsBedrock():
+		target, _ = ResolveBedrockModelID(a, model)
+	case a.Platform == PlatformAnthropic && a.Type == AccountTypeServiceAccount:
+		var matched bool
+		target, matched = a.ResolveMappedModel(model)
+		if !matched {
+			target = normalizeVertexAnthropicModelID(claude.NormalizeModelID(model))
+		}
+	default:
+		target = a.GetMappedModel(model)
+	}
+	if !IsIntelligenceTextModel(target) || (a.IsOpenCodeGo() && IsOpenCodeUnsupportedModel(target)) {
 		return ""
 	}
 	return target
 }
 
-func intelligenceTextModel(model string) bool {
-	id := codexProviderQualifiedModelID(model)
-	return id != "" && !isCodexDedicatedMediaModel(model) && !isGeminiCompatibleImageModel(id)
+// IsIntelligenceTextModel applies to both public names and resolved targets.
+func IsIntelligenceTextModel(model string) bool {
+	id := strings.ToLower(codexProviderQualifiedModelID(model))
+	if id == "" || strings.Contains(model, "*") || isCodexDedicatedMediaModel(id) ||
+		isGeminiCompatibleImageModel(id) || (strings.HasPrefix(id, "grok-") && isGrokMediaFamilyModel(id)) {
+		return false
+	}
+	for _, prefix := range []string{
+		"imagen-", "veo-", "cogview", "cogvideo", "dall-e-", "sora-", "tts-", "whisper-",
+		"gpt-audio", "grok-voice", "grok-stt", "omni-moderation-",
+	} {
+		if strings.HasPrefix(id, prefix) {
+			return false
+		}
+	}
+	return !strings.Contains(id, "embedding") && !strings.Contains(id, "-tts") &&
+		!strings.Contains(id, "-transcribe") && !strings.Contains(id, "-realtime")
 }

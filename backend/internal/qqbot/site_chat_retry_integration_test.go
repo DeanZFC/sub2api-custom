@@ -153,7 +153,11 @@ func TestQQSiteChatRetryFailureStopsAndRepliesOnce(t *testing.T) {
 				h.s.runOne(context.Background())
 				j, execution := h.result(t)
 				require.Equal(t, "failed", j.Status)
-				require.Equal(t, "回复生成失败，请稍后重试。", h.sentText())
+				if failure.status == http.StatusUnauthorized {
+					require.Contains(t, h.sentText(), "管理员检查")
+				} else {
+					require.Equal(t, "回复生成失败，请稍后重试。", h.sentText())
+				}
 				require.NotContains(t, j.Error, "private provider")
 				require.EqualValues(t, failure.attempts, h.calls.Load())
 				require.EqualValues(t, 1, h.deliveries.Load())

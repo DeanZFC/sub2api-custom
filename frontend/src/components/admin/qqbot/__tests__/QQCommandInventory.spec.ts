@@ -31,4 +31,22 @@ describe('QQ command inventory', () => {
     expect(wrapper.find('img').exists()).toBe(false)
     expect(commands).toHaveBeenCalledOnce()
   })
+
+  it('filters saved commands locally by type, syntax and description', async () => {
+    const wrapper = mount(QQCommandInventory, {
+      global: { plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh } })] }
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+    const search = wrapper.get('[data-testid="qq-command-search"]')
+    const filter = wrapper.get('[data-testid="qq-command-filter"]')
+    await search.setValue('每日')
+    expect(wrapper.get('code').text()).toBe('签到')
+    await filter.setValue('custom')
+    expect(wrapper.find('code').exists()).toBe(false)
+    await search.setValue('/FAQ')
+    expect(wrapper.get('code').text()).toBe('faq')
+    expect(commands).toHaveBeenCalledOnce()
+  })
+
 })

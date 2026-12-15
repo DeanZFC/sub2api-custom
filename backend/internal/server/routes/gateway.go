@@ -107,6 +107,13 @@ func RegisterGatewayRoutes(
 			})
 		}
 	}
+	if h.QQBot != nil {
+		h.QQBot.SetSiteImageGateway(newQQBotImageGateway(apiKeyService, subscriptionService, cfg,
+			gin.HandlersChain{bodyLimit, clientRequestID, upstreamErrorMessage, opsErrorLogger, endpointNorm, upstreamErrorRetry},
+			gin.HandlersChain{requestModelFields, groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroupAnthropic},
+			imagesHandler,
+		))
+	}
 	videoGenerationHandler := func(c *gin.Context) {
 		// Video status/content lookups below already allow Composite groups; keep
 		// task creation aligned so composite keys that route to Grok accounts can

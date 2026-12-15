@@ -180,7 +180,7 @@ func (s *Service) Enqueue(ctx context.Context, c Config, p Payload) (err error) 
 	}
 	// Disabled/unapproved ambient streams do not touch storage. Enabled groups
 	// record their bounded shared context below without creating model jobs.
-	if e.Author.Bot || (p.Type == groupMessageCreate && !shouldQueueGroupMessage(p.Type, e, c.CustomCommands...) && (!c.Enabled || !c.allows(e.GroupID) || (c.HistoryMessages == 0 && !c.autonomousGroup(e.GroupID) && !c.ImageEnabled))) {
+	if e.Author.Bot || (p.Type == groupMessageCreate && !shouldQueueGroupMessage(p.Type, e, c.CustomCommands...) && (!c.Enabled || !c.allows(e.GroupID) || (c.HistoryMessages == 0 && !c.autonomousGroup(e.GroupID) && !c.ImageEnabled && c.Assistant.DirectMergeSeconds == 0))) {
 		outcome, reason = "ignored", "bot_or_ambient_message"
 		return nil
 	}
@@ -228,7 +228,17 @@ func (s *Service) Enqueue(ctx context.Context, c Config, p Payload) (err error) 
 		if err = s.rememberIncomingImages(ctx, c, e); err != nil {
 			return err
 		}
-		if !petCommand && p.Type == groupMessageCreate && c.autonomousGroup(e.GroupID) && botNameCall(c.Autonomous, e) {
+		if !petCommand && (p.Type == groupAtMessageCreate || len(groupMentionIDs(e)) == 0) {
+			merged, mergeErr := s.coalesceDirect(ctx, c, e, p.Type == groupAtMessageCreate)
+			if mergeErr != nil {
+				return mergeErr
+			}
+			if merged {
+				outcome, reason = "queued", "merged_direct"
+				return nil
+			}
+		}
+		if !petCommand && p.Type == groupMessageCreate && c.autonomousGroup(e.GroupID) && botNameCall(c.forConversation(e.GroupID).Autonomous, e) && !isBuiltinOrCustomCommand(e, c.CustomCommands) {
 			return s.routeAutonomous(ctx, c, p, e, true)
 		}
 		if p.Type == groupMessageCreate && !unmentionedGroupCommand(e, c.CustomCommands...) && len(groupMentionIDs(e)) == 0 {
@@ -295,14 +305,24 @@ func (s *Service) Enqueue(ctx context.Context, c Config, p Payload) (err error) 
 	if isGroupMessageEvent(p.Type) {
 		nickname, preview = groupMemberHint(e, c.CustomCommands...)
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO qq_bot_jobs(id,app_id,event_key,event_type,group_id,member_id,message_id,payload,member_nickname,message_preview) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(app_id,event_key) DO UPDATE SET event_type=EXCLUDED.event_type,payload=EXCLUDED.payload,member_nickname=EXCLUDED.member_nickname,message_preview=EXCLUDED.message_preview,kind='event',trigger_reason='',decision_reason=''
- WHERE EXCLUDED.event_type='GROUP_AT_MESSAGE_CREATE' AND qq_bot_jobs.kind='ambient_chat' AND qq_bot_jobs.status='queued' AND qq_bot_jobs.model_reserved_at IS NULL`, jobID, c.AppID, eventKey, p.Type, e.GroupID, member, e.ID, string(p.Data), nickname, preview)
+	openBatch := p.Type == groupAtMessageCreate && !petCommand && directFragment(c, e, true)
+	res, err := tx.ExecContext(ctx, `INSERT INTO qq_bot_jobs(id,app_id,event_key,event_type,group_id,member_id,message_id,payload,member_nickname,message_preview,conversation_sandbox) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(app_id,event_key) DO UPDATE SET event_type=EXCLUDED.event_type,payload=EXCLUDED.payload,member_nickname=EXCLUDED.member_nickname,message_preview=EXCLUDED.message_preview,kind='event',trigger_reason='',decision_reason=''
+ WHERE EXCLUDED.event_type='GROUP_AT_MESSAGE_CREATE' AND qq_bot_jobs.status='queued' AND qq_bot_jobs.model_reserved_at IS NULL
+ AND qq_bot_jobs.conversation_sandbox=EXCLUDED.conversation_sandbox
+ AND (qq_bot_jobs.kind='ambient_chat' OR ($12::boolean AND qq_bot_jobs.kind='event' AND qq_bot_jobs.event_type='GROUP_MESSAGE_CREATE' AND qq_bot_jobs.trigger_reason=''))`, jobID, c.AppID, eventKey, p.Type, e.GroupID, member, e.ID, string(p.Data), nickname, preview, c.Sandbox, openBatch)
 	if err != nil {
 		return err
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
 		return err
+	}
+	if n > 0 && openBatch {
+		if _, err = tx.ExecContext(ctx, `UPDATE qq_bot_jobs SET autonomous_ready_at=created_at+($3*INTERVAL '1 second'),
+			autonomous_data=jsonb_build_object('mode','direct','batch_messages',1) WHERE app_id=$1 AND event_key=$2 AND status='queued'`,
+			c.AppID, eventKey, c.Assistant.DirectMergeSeconds); err != nil {
+			return err
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return err
@@ -316,7 +336,7 @@ func (s *Service) Enqueue(ctx context.Context, c Config, p Payload) (err error) 
 	return nil
 }
 
-const jobColumns = `id,app_id,event_type,group_id,member_id,message_id,payload,kind,status,result_text,result_image,image_type,error,input_tokens,output_tokens,created_at,finished_at,trigger_reason,decision_reason,image_decision,site_query,chat_execution,autonomous_data`
+const jobColumns = `id,app_id,event_type,group_id,member_id,message_id,payload,kind,status,result_text,result_image,image_type,error,input_tokens,output_tokens,created_at,finished_at,trigger_reason,decision_reason,image_decision,site_query,chat_execution,autonomous_data,conversation_sandbox`
 
 type scanner interface{ Scan(...any) error }
 
@@ -330,7 +350,7 @@ func nullableChatExecution(raw json.RawMessage) any {
 func scanJob(r scanner) (Job, error) {
 	var j Job
 	var chatExecution []byte
-	err := r.Scan(&j.ID, &j.AppID, &j.EventType, &j.GroupID, &j.MemberID, &j.MessageID, &j.Payload, &j.Kind, &j.Status, &j.ResultText, &j.Image, &j.ImageType, &j.Error, &j.InputTokens, &j.OutputTokens, &j.CreatedAt, &j.FinishedAt, &j.TriggerReason, &j.DecisionReason, &j.ImageDecision, &j.SiteQuery, &chatExecution, &j.AutonomousData)
+	err := r.Scan(&j.ID, &j.AppID, &j.EventType, &j.GroupID, &j.MemberID, &j.MessageID, &j.Payload, &j.Kind, &j.Status, &j.ResultText, &j.Image, &j.ImageType, &j.Error, &j.InputTokens, &j.OutputTokens, &j.CreatedAt, &j.FinishedAt, &j.TriggerReason, &j.DecisionReason, &j.ImageDecision, &j.SiteQuery, &chatExecution, &j.AutonomousData, &j.ConversationSandbox)
 	j.ChatExecution = json.RawMessage(chatExecution)
 	return j, err
 }
@@ -358,6 +378,7 @@ func (s *Service) claimJob(ctx context.Context) (Job, error) {
    NOT EXISTS(SELECT 1 FROM qq_bot_jobs p WHERE p.app_id=q.app_id AND p.event_type IN ('PRICE_CHANGE_NOTIFICATION','HEALTH_CHANGE_NOTIFICATION','RANKING_REWARD_NOTIFICATION','MANUAL_ANNOUNCEMENT') AND p.status='running')
    AND NOT EXISTS(SELECT 1 FROM qq_bot_jobs p WHERE p.app_id=q.app_id AND p.event_type IN ('PRICE_CHANGE_NOTIFICATION','HEALTH_CHANGE_NOTIFICATION','RANKING_REWARD_NOTIFICATION','MANUAL_ANNOUNCEMENT') AND p.started_at>NOW()-INTERVAL '3100 milliseconds')
  ))
+ AND (q.kind<>'event' OR q.autonomous_data->>'mode' IS DISTINCT FROM 'direct' OR q.autonomous_ready_at<=clock_timestamp())
  AND (q.kind<>'ambient_chat' OR ((q.autonomous_ready_at IS NULL OR q.autonomous_ready_at<=clock_timestamp() OR q.created_at<clock_timestamp()-INTERVAL '2 minutes')
    AND NOT EXISTS(SELECT 1 FROM qq_bot_jobs p WHERE p.app_id=q.app_id AND p.group_id=q.group_id AND p.kind='ambient_chat' AND p.status='running')
    AND NOT EXISTS(SELECT 1 FROM qq_bot_jobs p WHERE p.app_id=q.app_id AND p.group_id=q.group_id AND p.kind='ambient_chat' AND p.status='queued' AND (p.created_at,p.id)<(q.created_at,q.id))))
@@ -397,7 +418,7 @@ func (s *Service) reserveUsage(ctx context.Context, c Config, j Job, kind string
 	if err != nil {
 		return err
 	}
-	if !current.Enabled || current.AppID != c.AppID || !current.allows(j.GroupID) {
+	if !current.Enabled || current.AppID != c.AppID || current.Sandbox != c.Sandbox || !current.allows(j.GroupID) {
 		return errFeatureUnavailable
 	}
 	if j.PetReply && !current.petAvailable(c, j.GroupID) {

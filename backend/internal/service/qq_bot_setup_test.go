@@ -61,7 +61,7 @@ type qqSetupKeys struct {
 	keys map[int64]*APIKey
 }
 
-func (r qqSetupKeys) GetByID(_ context.Context, id int64) (*APIKey, error) {
+func (r qqSetupKeys) GetQQBotKeyByID(_ context.Context, id int64) (*APIKey, error) {
 	if r.keys != nil {
 		if key := r.keys[id]; key != nil {
 			return key, nil
@@ -84,21 +84,21 @@ func TestQQBotManagedKeyReuseNeverResetsSpending(t *testing.T) {
 	key := &APIKey{ID: 11, UserID: 7, GroupID: &group, Key: APIKeyStoredValue("raw-secret"), Status: StatusActive, Quota: 20, QuotaUsed: 5}
 	p := setupProvider(key)
 	old := qqbot.Config{AIConnection: "site", SiteGroupID: 2, SiteAPIKeyID: 11, SiteOwnerID: 7, APIKey: "raw-secret"}
-	conn, err := p.Prepare(context.Background(), nil, 7, 2, 20, old)
+	conn, err := p.Prepare(context.Background(), nil, 7, 2, 20, old, nil)
 	require.NoError(t, err)
 	require.Equal(t, "raw-secret", conn.Key)
 	require.Equal(t, int64(11), conn.KeyID)
 	require.False(t, conn.Created)
 	require.Equal(t, float64(5), key.QuotaUsed)
-	_, err = p.Prepare(context.Background(), nil, 7, 2, 21, old)
+	_, err = p.Prepare(context.Background(), nil, 7, 2, 21, old, nil)
 	require.Error(t, err)
 	expired := time.Now().Add(-time.Hour)
 	key.ExpiresAt = &expired
-	_, err = p.Prepare(context.Background(), nil, 7, 2, 20, old)
+	_, err = p.Prepare(context.Background(), nil, 7, 2, 20, old, nil)
 	require.Error(t, err)
 	key.ExpiresAt = nil
 	key.Key = APIKeyStoredValue("rotated")
-	_, err = p.Prepare(context.Background(), nil, 7, 2, 20, old)
+	_, err = p.Prepare(context.Background(), nil, 7, 2, 20, old, nil)
 	require.Error(t, err)
 }
 func TestQQBotManagedKeyCreatesInsideCallerTransaction(t *testing.T) {
@@ -108,9 +108,9 @@ func TestQQBotManagedKeyCreatesInsideCallerTransaction(t *testing.T) {
 	mock.ExpectBegin()
 	tx, err := db.BeginTx(context.Background(), &sql.TxOptions{})
 	require.NoError(t, err)
-	mock.ExpectQuery("INSERT INTO api_keys").WithArgs(int64(7), sqlmock.AnyArg(), "QQ bot app", int64(2), StatusActive, float64(20)).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(12))
+	mock.ExpectQuery("INSERT INTO api_keys.*qq_bot_managed.*TRUE").WithArgs(int64(7), sqlmock.AnyArg(), "QQ bot app", int64(2), StatusActive, float64(20)).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(12))
 	p := setupProvider(nil)
-	conn, err := p.Prepare(context.Background(), tx, 7, 2, 20, qqbot.Config{AppID: "app"})
+	conn, err := p.Prepare(context.Background(), tx, 7, 2, 20, qqbot.Config{AppID: "app"}, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, conn.Key)
 	require.Equal(t, int64(12), conn.KeyID)
@@ -202,7 +202,7 @@ func TestQQBotManagedKeyCompatibleProtocolsReuseExistingKey(t *testing.T) {
 				require.True(t, ok)
 				groups.group.Platform = platform
 				old := qqbot.Config{AIConnection: "site", SiteGroupID: groupID, SiteAPIKeyID: key.ID, SiteOwnerID: 7, APIKey: "raw-secret", ChatProtocol: protocol}
-				conn, err := p.Prepare(context.Background(), nil, 7, groupID, 20, old)
+				conn, err := p.Prepare(context.Background(), nil, 7, groupID, 20, old, nil)
 				require.NoError(t, err)
 				require.Equal(t, key.ID, conn.KeyID)
 				require.Equal(t, "raw-secret", conn.Key)
@@ -227,7 +227,7 @@ func TestQQBotManagedKeyRejectsUnsupportedProtocolBeforeProvisioning(t *testing.
 				old.AIConnection, old.SiteGroupID, old.SiteAPIKeyID, old.SiteOwnerID, old.APIKey = "site", groupID, key.ID, key.UserID, "raw-secret"
 			}
 			// No transaction is supplied: a rejected protocol must never reach key insertion.
-			conn, err := p.Prepare(context.Background(), nil, 7, groupID, 20, old)
+			conn, err := p.Prepare(context.Background(), nil, 7, groupID, 20, old, nil)
 			require.ErrorContains(t, err, "不支持聊天接口 responses")
 			require.Empty(t, conn.Key)
 			require.Zero(t, conn.KeyID)
@@ -258,7 +258,7 @@ func TestQQBotManagedKeyExpandedGroupsKeepAccessAndStatusChecks(t *testing.T) {
 			case "systemone-only":
 				group.Platform = PlatformTypeSafe
 			}
-			_, err := p.Prepare(context.Background(), nil, 7, group.ID, 20, qqbot.Config{ChatProtocol: "chat_completions"})
+			_, err := p.Prepare(context.Background(), nil, 7, group.ID, 20, qqbot.Config{ChatProtocol: "chat_completions"}, nil)
 			require.Error(t, err)
 		})
 	}

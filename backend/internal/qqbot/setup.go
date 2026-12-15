@@ -26,14 +26,14 @@ type SiteAIGroup struct {
 	ChatProtocols []string `json:"chat_protocols"`
 }
 type SiteAIOptions struct {
-	Groups            []SiteAIGroup `json:"groups"`
-	ImageGroups       []SiteAIGroup `json:"image_groups"`
-	FrontendURL       string        `json:"frontend_url"`
-	EmailConfigured   bool          `json:"email_configured"`
-	CurrentQuota      float64       `json:"current_quota"`
-	CurrentUsed       float64       `json:"current_used"`
-	CurrentImageQuota float64       `json:"current_image_quota"`
-	CurrentImageUsed  float64       `json:"current_image_used"`
+	CanEditQuota    bool          `json:"can_edit_quota"`
+	ChatKeyStatus   string        `json:"chat_key_status,omitempty"`
+	Groups          []SiteAIGroup `json:"groups"`
+	ImageGroups     []SiteAIGroup `json:"image_groups"`
+	FrontendURL     string        `json:"frontend_url"`
+	EmailConfigured bool          `json:"email_configured"`
+	CurrentQuota    float64       `json:"current_quota"`
+	CurrentUsed     float64       `json:"current_used"`
 }
 type SiteAIConnection struct {
 	BaseURL, Key            string
@@ -42,13 +42,25 @@ type SiteAIConnection struct {
 }
 type SiteAIProvider interface {
 	Options(context.Context, int64, Config) (SiteAIOptions, error)
-	Prepare(context.Context, *sql.Tx, int64, int64, float64, Config) (SiteAIConnection, error)
+	Prepare(context.Context, *sql.Tx, int64, int64, float64, Config, *float64) (SiteAIConnection, error)
+}
+
+// External providers may provision outside the SQL transaction and need
+// compensating cleanup. The built-in provider always uses the transaction.
+type externalSiteKeys interface {
 	Revoke(context.Context, int64, int64) error
+}
+
+// Local providers retire the old key in the same transaction as the new
+// configuration. A failed save must keep the old connection usable.
+type transactionalSiteKeys interface {
+	Retire(context.Context, *sql.Tx, int64, int64) error
+	Invalidate(context.Context, string)
 }
 
 // SiteImageAIProvider is optional so existing chat-only providers remain valid.
 type SiteImageAIProvider interface {
-	PrepareImage(context.Context, *sql.Tx, int64, int64, float64, Config) (SiteAIConnection, error)
+	ValidateImageGroup(ctx context.Context, owner, groupID int64) error
 }
 
 func imageConnectionMetadataOmitted(c Config) bool {
@@ -76,13 +88,24 @@ func (s *Service) SetupOptions(ctx context.Context, owner int64) (SiteAIOptions,
 }
 
 type SetupRequest struct {
-	Config                 Config            `json:"config"`
-	Versions               map[string]string `json:"versions"`
-	Sections               []string          `json:"sections"`
-	RegenerateSiteKey      bool              `json:"regenerate_site_key"`
-	SiteQuota              float64           `json:"site_quota"`
-	ImageSiteQuota         float64           `json:"image_site_quota"`
-	RegenerateImageSiteKey bool              `json:"regenerate_image_site_key"`
+	Config            Config            `json:"config"`
+	Versions          map[string]string `json:"versions"`
+	Sections          []string          `json:"sections"`
+	RegenerateSiteKey bool              `json:"regenerate_site_key"`
+	ExpectedSiteQuota *float64          `json:"expected_site_quota,omitempty"`
+	SiteQuota         float64           `json:"site_quota"`
+}
+
+// Turning off chat in the wizard must work even when its existing managed
+// key is unavailable. Keep the stored connection intact and do not provision
+// a replacement. Any other change still goes through normal setup validation.
+func onlyDisablesSiteChat(old, next Config, regenerate bool) bool {
+	if regenerate || old.AIConnection != "site" || old.ChatDisabled || !next.ChatDisabled {
+		return false
+	}
+	old.ChatDisabled = true
+	old.APIKey, old.FallbackAPIKey = "", ""
+	return sectionVersion(old, "chat") == sectionVersion(next, "chat")
 }
 
 // SaveSetup merges selected modules under the existing global configuration lock.
@@ -91,14 +114,17 @@ func (s *Service) SaveSetup(ctx context.Context, owner int64, req SetupRequest) 
 	if len(req.Sections) == 0 || len(req.Sections) > len(configSections) {
 		return Config{}, errors.New("请选择需要保存的配置模块")
 	}
-	for _, quota := range []float64{req.SiteQuota, req.ImageSiteQuota} {
-		if math.IsNaN(quota) || math.IsInf(quota, 0) || quota < 0 || quota > 1000000 {
-			return Config{}, errors.New("API Key 总额度须在 0～1000000 USD 之间")
-		}
+	// The database stores eight decimal places. A smaller positive cap could
+	// otherwise round down to zero, which means unlimited spending.
+	if math.IsNaN(req.SiteQuota) || math.IsInf(req.SiteQuota, 0) || req.SiteQuota < 0 || req.SiteQuota > 1000000 || math.Round(req.SiteQuota*1e8)/1e8 != req.SiteQuota {
+		return Config{}, errors.New("聊天预算须在 0～1000000 USD 之间，最多 8 位小数")
 	}
 	ctx = context.WithValue(ctx, setupContextKey{}, true)
 	var created []SiteAIConnection
 	var previous Config
+	managed, transactional := s.siteAI.(transactionalSiteKeys)
+	external, _ := s.siteAI.(externalSiteKeys)
+	var retired []SiteAIConnection
 	var needsActivation bool
 	result, err := s.saveConfigTransaction(ctx, func(tx *sql.Tx, old Config) (Config, error) {
 		previous = old
@@ -123,7 +149,13 @@ func (s *Service) SaveSetup(ctx context.Context, owner int64, req SetupRequest) 
 				return old, err
 			}
 		}
-		if seen["chat"] {
+		if req.ExpectedSiteQuota != nil {
+			if !seen["chat"] || old.AIConnection != "site" || next.AIConnection != "site" || old.SiteAPIKeyID <= 0 ||
+				req.RegenerateSiteKey || next.SiteGroupID != old.SiteGroupID || old.SiteOwnerID != owner {
+				return old, errors.New("只有当前连接的计费管理员可以直接修改聊天预算")
+			}
+		}
+		if seen["chat"] && (req.ExpectedSiteQuota != nil || !onlyDisablesSiteChat(old, next, req.RegenerateSiteKey)) {
 			if req.Config.AIConnection == "site" {
 				if s.siteAI == nil || owner <= 0 {
 					return old, errors.New("本站 AI 服务尚未就绪")
@@ -131,17 +163,20 @@ func (s *Service) SaveSetup(ctx context.Context, owner int64, req SetupRequest) 
 				if !s.encryptionReady {
 					return old, errors.New("请先配置固定 TOTP_ENCRYPTION_KEY")
 				}
+				if old.AIConnection == "site" && old.SiteGroupID == next.SiteGroupID && old.SiteGroupID > 0 && old.SiteAPIKeyID <= 0 && !req.RegenerateSiteKey {
+					return old, errors.New("聊天连接不存在，请在连接维护中选择重建并确认预算")
+				}
 				provision := old
 				provision.AppID = next.AppID
 				provision.ChatProtocol = next.ChatProtocol
 				if req.RegenerateSiteKey {
 					provision.SiteAPIKeyID = 0
 				}
-				conn, e := s.siteAI.Prepare(ctx, tx, owner, req.Config.SiteGroupID, req.SiteQuota, provision)
+				conn, e := s.siteAI.Prepare(ctx, tx, owner, req.Config.SiteGroupID, req.SiteQuota, provision, req.ExpectedSiteQuota)
 				if e != nil {
 					return old, e
 				}
-				if conn.Created {
+				if conn.Created && !transactional && external != nil {
 					created = append(created, conn)
 				}
 				next.BaseURL, next.APIKey = conn.BaseURL, conn.Key
@@ -161,8 +196,8 @@ func (s *Service) SaveSetup(ctx context.Context, owner int64, req SetupRequest) 
 		if seen["images"] {
 			switch next.ImageAIConnection {
 			case "site":
-				// Older clients can edit image settings without knowing the new
-				// managed metadata or quota. They cannot replace its credentials.
+				// Legacy clients that omit the source cannot change the billing
+				// identity or migrate an existing dedicated key.
 				if imageConnectionMetadataOmitted(req.Config) {
 					if managedImageCredentialsChanged(old, next) {
 						return old, errors.New("本站图片 AI 凭据由快速配置管理，请通过本站图片 AI 连接入口修改")
@@ -173,24 +208,14 @@ func (s *Service) SaveSetup(ctx context.Context, owner int64, req SetupRequest) 
 				if !ok || owner <= 0 {
 					return old, errors.New("本站图片 AI 服务尚未就绪")
 				}
-				if !s.encryptionReady {
-					return old, errors.New("请先配置固定 TOTP_ENCRYPTION_KEY")
-				}
-				provision := old
-				provision.AppID = next.AppID
-				if req.RegenerateImageSiteKey {
-					provision.ImageSiteAPIKeyID = 0
-				}
-				conn, e := provider.PrepareImage(ctx, tx, owner, next.ImageSiteGroupID, req.ImageSiteQuota, provision)
-				if e != nil {
+				if e := provider.ValidateImageGroup(ctx, owner, next.ImageSiteGroupID); e != nil {
 					return old, e
 				}
-				if conn.Created {
-					created = append(created, conn)
-				}
-				next.ImageBaseURL, next.ImageAPIKey = conn.BaseURL, conn.Key
-				next.ClearImageAPIKey = false
-				next.ImageSiteAPIKeyID, next.ImageSiteGroupID, next.ImageSiteOwnerID = conn.KeyID, conn.GroupID, conn.OwnerID
+				// Bind only the authenticated operator and selected group. Clear
+				// any previous secret before the generic config merge restores it.
+				next.ImageSiteOwnerID, next.ImageSiteAPIKeyID = owner, 0
+				next.ImageBaseURL, next.ImageAPIKey = "", ""
+				next.ClearImageAPIKey = true
 			case "reuse_chat":
 				next.ImageBaseURL, next.ImageAPIKey = "", ""
 				next.ClearImageAPIKey = true
@@ -201,6 +226,22 @@ func (s *Service) SaveSetup(ctx context.Context, owner int64, req SetupRequest) 
 				}
 				next.ImageSiteAPIKeyID, next.ImageSiteGroupID, next.ImageSiteOwnerID = 0, 0, 0
 			}
+		}
+		seenKeys := map[int64]bool{}
+		for _, conn := range []SiteAIConnection{{KeyID: old.SiteAPIKeyID, OwnerID: old.SiteOwnerID, Key: old.APIKey}, {KeyID: old.ImageSiteAPIKeyID, OwnerID: old.ImageSiteOwnerID, Key: old.ImageAPIKey}} {
+			if conn.KeyID <= 0 || seenKeys[conn.KeyID] || conn.KeyID == next.SiteAPIKeyID || conn.KeyID == next.ImageSiteAPIKeyID {
+				continue
+			}
+			seenKeys[conn.KeyID] = true
+			if !transactional && external == nil {
+				return old, errors.New("旧连接无法撤销，请核对机器人服务配置")
+			}
+			if transactional {
+				if err := managed.Retire(ctx, tx, conn.KeyID, conn.OwnerID); err != nil {
+					return old, errors.New("旧聊天或图片连接撤销失败，配置未更改")
+				}
+			}
+			retired = append(retired, conn)
 		}
 		if seen["groups"] {
 			reconcileRemovedGroups(&next)
@@ -236,22 +277,24 @@ func (s *Service) SaveSetup(ctx context.Context, owner int64, req SetupRequest) 
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		for _, conn := range created {
-			if e := s.siteAI.Revoke(cleanup, conn.KeyID, conn.OwnerID); e != nil {
-				err = fmt.Errorf("%w；新建专用 Key 清理失败，请在 API Key 管理撤销 ID %d", err, conn.KeyID)
+			if e := external.Revoke(cleanup, conn.KeyID, conn.OwnerID); e != nil {
+				err = fmt.Errorf("%w。新建连接清理失败，请联系管理员核对机器人连接", err)
 			}
 		}
 	}
 	if err == nil && s.siteAI != nil {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		seen := map[int64]bool{}
-		for _, conn := range []SiteAIConnection{{KeyID: previous.SiteAPIKeyID, OwnerID: previous.SiteOwnerID}, {KeyID: previous.ImageSiteAPIKeyID, OwnerID: previous.ImageSiteOwnerID}} {
-			if conn.KeyID <= 0 || seen[conn.KeyID] || conn.KeyID == result.SiteAPIKeyID || conn.KeyID == result.ImageSiteAPIKeyID {
+		if transactional && req.ExpectedSiteQuota != nil {
+			managed.Invalidate(cleanup, previous.APIKey)
+		}
+		for _, conn := range retired {
+			if transactional {
+				managed.Invalidate(cleanup, conn.Key)
 				continue
 			}
-			seen[conn.KeyID] = true
-			if e := s.siteAI.Revoke(cleanup, conn.KeyID, conn.OwnerID); e != nil {
-				warning := fmt.Sprintf("配置已保存，旧专用 Key 撤销失败，请在 API Key 管理撤销 ID %d", conn.KeyID)
+			if e := external.Revoke(cleanup, conn.KeyID, conn.OwnerID); e != nil {
+				warning := "配置已保存，旧连接撤销失败，请联系管理员核对机器人连接"
 				if result.SetupWarning != "" {
 					result.SetupWarning += "；"
 				}

@@ -126,7 +126,18 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 	}
 }
 
-// authenticateLoadedAPIKey shares gateway policy with the authenticated panel.
+// AuthenticateQQBotImage is called only by the private image engine. The
+// owner and group come from the bot configuration, never from HTTP input.
+func AuthenticateQQBotImage(c *gin.Context, keys *service.APIKeyService, subscriptions *service.SubscriptionService, cfg *config.Config, owner, groupID int64) {
+	access, err := keys.QQBotImageAccess(c.Request.Context(), owner, groupID)
+	if err != nil {
+		AbortWithError(c, http.StatusForbidden, "IMAGE_GROUP_UNAVAILABLE", "The configured image group is unavailable")
+		return
+	}
+	authenticateLoadedAPIKey(c, access, keys, subscriptions, cfg)
+}
+
+// authenticateLoadedAPIKey shares gateway policy with the authenticated panel and bot.
 func authenticateLoadedAPIKey(c *gin.Context, apiKey *service.APIKey, apiKeyService *service.APIKeyService, subscriptionService *service.SubscriptionService, cfg *config.Config) {
 	// apiKey 已加载（含 User/Group）。即便后续因分组停用/Key 停用/用户停用/
 	// IP 限制等早退中断，也让 Ops 错误日志能回退取到 user/group/platform。

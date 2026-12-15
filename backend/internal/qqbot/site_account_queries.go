@@ -44,6 +44,16 @@ func (s *Service) querySiteAccount(ctx context.Context, c Config, j Job, q siteQ
 		if err == nil {
 			return SiteQueryResult{usageCard: report, Decision: SiteQueryDecision{Status: "succeeded"}}
 		}
+	case "cost_analysis":
+		var report *todayUsageReport
+		report, err = s.todayUsage(ctx, current, j, at)
+		if err == nil {
+			text = assistantCostAnalysis(report)
+		}
+	case "invite_progress":
+		text, err = s.myInvites(ctx, current, j)
+	case "binding_status", "checkin_status", "growth_progress", "reward_summary", "recent_orders":
+		text, err = s.assistantAccountStatus(ctx, current, j, q.Kind, at)
 	case "lottery_chances":
 		if current.groupPolicy(j.GroupID).DisableActivities {
 			return siteQueryOutcome("当前群未开启活动。", "unavailable", "activities_disabled")
@@ -51,6 +61,9 @@ func (s *Service) querySiteAccount(ctx context.Context, c Config, j Job, q siteQ
 		var info activityReport
 		info, err = s.lotteryInfo(ctx, current, j, false)
 		text = info.text()
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return siteQueryOutcome(bindFirst, "unavailable", "binding_required")
 	}
 	if err != nil {
 		return siteQueryOutcome("账户查询失败，请稍后重试。", "failed", "account_query_failed")

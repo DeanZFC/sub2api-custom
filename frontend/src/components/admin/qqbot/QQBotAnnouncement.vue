@@ -15,6 +15,7 @@
     <p class="text-xs text-gray-500">{{ t('qqbot.announcement.permission') }}</p>
     <button type="button" class="btn btn-primary" data-testid="qq-announcement-send" :disabled="!canSend" @click="send">{{ t(busy ? 'qqbot.announcement.sending' : 'qqbot.announcement.send') }}</button>
     <p v-if="error" role="alert" class="text-sm text-red-600">{{ error }}</p>
+    <p v-if="unsent && !busy" class="text-xs text-amber-700 dark:text-amber-300">{{ t('qqbot.editor.unsent') }}</p>
     <p v-if="notice" role="status" class="text-sm text-green-700 dark:text-green-300">{{ notice }}</p>
     <p v-if="notice" class="text-xs text-gray-500">{{ t('qqbot.announcement.recordsHelp') }}</p>
   </fieldset>
@@ -25,6 +26,7 @@ import { useI18n } from 'vue-i18n'
 import { requestConfirmation } from '@/composables/useDialogRequest'
 import { qqbotAPI, type QQAnnouncementRequest, type QQBotConfig } from '@/api/qqbot'
 import QQGroupPicker from './QQGroupPicker.vue'
+import { useQQDirtyGuard } from './useQQDraft'
 
 const props = defineProps<{ config: QQBotConfig; names?: Record<string, string>; disabled?: boolean }>()
 const emit = defineEmits<{ queued: [] }>()
@@ -36,6 +38,8 @@ const length = computed(() => [...text.value.trim()].length)
 const payload = computed(() => ({ app_id: props.config.app_id, sandbox: props.config.sandbox, groups: [...groups.value].sort(), text: text.value.trim(), mention_all: mentionAll.value }))
 const fingerprint = computed(() => JSON.stringify(payload.value))
 const queuedFingerprint = ref('')
+const unsent = computed(() => length.value > 0 && queuedFingerprint.value !== fingerprint.value)
+useQQDirtyGuard(unsent)
 const canSend = computed(() => !busy.value && !props.disabled && props.config.enabled && !!props.config.app_id && groups.value.length > 0 && groups.value.every(group => availableGroups.value.includes(group)) && length.value > 0 && length.value <= 1600 && queuedFingerprint.value !== fingerprint.value)
 let requestID = '', requestFingerprint = '', revision = 0
 

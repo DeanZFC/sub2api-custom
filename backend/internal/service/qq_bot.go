@@ -5,6 +5,7 @@ import (
 	"database/sql"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/websearch"
 	"github.com/Wei-Shaw/sub2api/internal/qqbot"
 )
 
@@ -16,6 +17,21 @@ func ProvideQQBotService(db *sql.DB, encryptor SecretEncryptor, cfg *config.Conf
 		if billing != nil {
 			_ = billing.InvalidateUserBalance(ctx, user)
 		}
+	})
+	s.SetAssistantSearch(func(ctx context.Context, query string) ([]qqbot.AssistantSource, error) {
+		manager := getWebSearchManager()
+		if manager == nil || settings == nil || !settings.IsWebSearchEmulationEnabled(ctx) {
+			return nil, nil
+		}
+		resp, _, err := manager.SearchWithBestProvider(ctx, websearch.SearchRequest{Query: query, MaxResults: 5})
+		if err != nil || resp == nil {
+			return nil, err
+		}
+		var sources []qqbot.AssistantSource
+		for _, r := range resp.Results {
+			sources = append(sources, qqbot.AssistantSource{Title: r.Title, URL: r.URL, Text: r.Snippet, Age: r.PageAge})
+		}
+		return sources, nil
 	})
 	s.SetBindingEmailDelivery(&qqBotBindingEmail{email: email, settings: settings, users: users})
 	status := &qqBotChannelStatus{monitor: monitor, settings: settings, groups: groups}

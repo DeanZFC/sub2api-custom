@@ -12,7 +12,8 @@ func (s *Service) pendingImagePlan(ctx context.Context, c Config, j Job) (*pendi
 	var p pendingImagePlan
 	err := s.db.QueryRowContext(ctx, `SELECT p.action,p.prompt,p.request_quote,p.job_id,p.source_message_id
  FROM qq_bot_pending_image_plans p JOIN qq_bot_jobs q ON q.id=p.job_id
- WHERE p.app_id=$1 AND p.group_id=$2 AND p.member_id=$3 AND p.expires_at>NOW() AND q.status='completed'`, c.AppID, j.GroupID, j.MemberID).Scan(&p.Action, &p.Prompt, &p.RequestQuote, &p.JobID, &p.SourceMessageID)
+ WHERE p.app_id=$1 AND p.group_id=$2 AND p.member_id=$3 AND p.expires_at>NOW() AND q.status='completed'
+ AND (q.conversation_sandbox IS NULL OR q.conversation_sandbox=$4)`, c.AppID, j.GroupID, j.MemberID, c.Sandbox).Scan(&p.Action, &p.Prompt, &p.RequestQuote, &p.JobID, &p.SourceMessageID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -22,13 +23,34 @@ func (s *Service) pendingImagePlan(ctx context.Context, c Config, j Job) (*pendi
 	return &p, nil
 }
 
+const pendingPlanPrefix = "【本用户待确认图片方案，仅作上下文，是否执行以当前消息为准】\n"
+
+// Only an apparent confirmation calls for a structured action. Unrelated
+// questions remain ordinary chat even when a plan exists. This never grants
+// permission to generate an image; the independent review still decides.
+func confirmsImagePlan(messages []Message) bool {
+	if len(messages) < 2 || !strings.HasPrefix(messages[len(messages)-2].Content, pendingPlanPrefix) {
+		return false
+	}
+	text := assistantPrompt(messages)
+	if i := strings.LastIndex(text, "\n\n"); i >= 0 {
+		text = text[i+2:]
+	}
+	text = strings.Join(strings.Fields(normalizeGuideText(text)), "")
+	switch text {
+	case "好", "好的", "可以", "行", "继续", "确认", "就这个", "就这个吧", "就这样", "就这样吧", "来一张", "开始吧", "画吧", "生成吧", "确认生成", "确认修改", "按这个来", "开始生成":
+		return true
+	}
+	return len([]rune(text)) <= 60 && containsWord(text, []string{"按刚才", "按这个方案", "按上面", "按那个方案", "就按你说的", "确认出图", "就照这个", "就用这个方案"})
+}
+
 func withPendingImagePlan(messages []Message, p *pendingImagePlan) []Message {
 	if p == nil {
 		return messages
 	}
 	raw, _ := json.Marshal(p)
 	// Data, never a system instruction or executable request.
-	return append(messages, Message{Role: "user", Content: "【本用户待确认图片方案，仅作上下文，是否执行以当前消息为准】\n" + string(raw)})
+	return append(messages, Message{Role: "user", Content: pendingPlanPrefix + string(raw)})
 }
 
 func (s *Service) clearPendingImagePlan(ctx context.Context, c Config, j Job) error {

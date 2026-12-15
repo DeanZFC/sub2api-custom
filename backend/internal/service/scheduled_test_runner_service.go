@@ -1142,7 +1142,7 @@ func (s *ScheduledTestRunnerService) RetryAccount(ctx context.Context, plan *Sch
 	if account == nil {
 		return nil, fmt.Errorf("test account unavailable")
 	}
-	if plan.Protection.Intelligence != nil && (!account.IntelligenceMonitoringEligible(time.Now()) || !account.SupportsIntelligenceModel(plan.ModelID)) {
+	if plan.Protection.Intelligence != nil && (!account.IntelligenceMonitoringEligible(time.Now(), plan.GroupIDs...) || !account.SupportsIntelligenceModel(plan.ModelID)) {
 		return nil, errIntelligenceTargetUnavailable
 	}
 	if eligible, err := s.runAccountEligible(ctx, plan, previous, accountID); err != nil || !eligible {

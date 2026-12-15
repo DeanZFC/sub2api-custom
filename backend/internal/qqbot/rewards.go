@@ -40,7 +40,12 @@ func (s *Service) myRewards(ctx context.Context, c Config, j Job) (*rewardSummar
 	if err = s.settleInvites(ctx, c, j.MemberID); err != nil {
 		return nil, err
 	}
+	return s.readRewardSummary(ctx, uid)
+}
+
+func (s *Service) readRewardSummary(ctx context.Context, uid int64) (*rewardSummary, error) {
 	var summary rewardSummary
+	var err error
 	var lottery, invite, checkin, redemption, growth, streak, ranking float64
 	err = s.db.QueryRowContext(ctx, `SELECT
  COALESCE(SUM(amount) FILTER (WHERE kind='lottery'),0),

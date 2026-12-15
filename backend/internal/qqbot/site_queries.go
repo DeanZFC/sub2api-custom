@@ -36,14 +36,14 @@ func (q siteQuery) validate() error {
 		if q.Activity != "" {
 			return errors.New("价格查询不能指定活动类型")
 		}
-		if q.Model == "" || len(q.Model) > 200 || strings.IndexFunc(q.Model, unicode.IsSpace) >= 0 || strings.IndexFunc(q.Model, unicode.IsControl) >= 0 {
+		if q.Model == "" || sensitiveAssistantText(q.Model) || len(q.Model) > 200 || strings.IndexFunc(q.Model, unicode.IsSpace) >= 0 || strings.IndexFunc(q.Model, unicode.IsControl) >= 0 {
 			return errors.New("请提供准确的模型名称，最多 200 字节且不能包含空白")
 		}
-	case "channel_status":
-		if q.Model != "" || q.Activity != "" {
+	case "channel_status", "stable_models", "coding_options":
+		if q.Page > 1 || q.Model != "" || q.Activity != "" {
 			return errors.New("渠道状态查询不接受模型或活动参数")
 		}
-	case "account_balance", "today_usage", "lottery_chances":
+	case "account_balance", "today_usage", "lottery_chances", "recent_orders", "checkin_status", "binding_status", "cost_analysis", "reward_summary", "growth_progress", "invite_progress":
 		if q.Model != "" || q.Activity != "" || q.Page > 1 {
 			return errors.New("本人账户查询不接受模型或活动参数，页码须为1")
 		}
@@ -57,7 +57,7 @@ func (q siteQuery) validate() error {
 			return errors.New("活动类型仅支持签到、邀请、抽奖、成长任务或全部规则")
 		}
 	default:
-		return errors.New("仅支持模型价格、渠道状态、活动规则、本人余额、今日用量和抽奖次数查询")
+		return errors.New("不支持此查询类型")
 	}
 	return nil
 }
@@ -100,11 +100,13 @@ func (s *Service) querySiteInfoDetailed(ctx context.Context, c Config, j Job, q 
 	switch q.Kind {
 	case "model_price":
 		result = s.querySiteModelPrice(queryCtx, c, j, q, now)
+	case "stable_models", "coding_options":
+		result = s.assistantModelOptions(queryCtx, c, j, q.Kind, now)
 	case "channel_status":
 		result = s.querySiteChannelStatus(queryCtx)
 	case "activity_rules":
 		result = s.querySiteActivityRules(queryCtx, c, j, q)
-	case "account_balance", "today_usage", "lottery_chances":
+	case "account_balance", "today_usage", "lottery_chances", "recent_orders", "checkin_status", "binding_status", "cost_analysis", "reward_summary", "growth_progress", "invite_progress":
 		result = s.querySiteAccount(queryCtx, c, j, q, now)
 	}
 	result.Decision.Kind, result.Decision.Model, result.Decision.Activity, result.Decision.Page = q.Kind, q.Model, q.Activity, q.Page

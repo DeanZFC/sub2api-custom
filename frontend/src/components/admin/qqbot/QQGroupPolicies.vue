@@ -1,8 +1,16 @@
 <template>
   <div class="space-y-4">
+    <h3 class="border-t pt-4 text-base font-semibold">{{ t('qqbot.editor.policies') }}</h3>
     <p class="text-sm text-gray-500">{{ t('qqbot.workspace.groupPolicyHelp') }}</p>
+    <div v-if="groups.length > 1" class="grid gap-2" :class="{ 'sm:grid-cols-2': groups.length > 6 }">
+      <input v-if="groups.length > 6" v-model="search" type="search" class="input" :placeholder="t('qqbot.workspace.searchGroup')" :aria-label="t('qqbot.workspace.searchGroup')" @keydown.enter.prevent="pickFirst" />
+      <select :value="filtered.includes(current) ? current : ''" class="input" :aria-label="t('qqbot.editor.editGroup')" data-testid="qq-policy-group" @change="choose(($event.target as HTMLSelectElement).value)">
+        <option v-if="!filtered.includes(current)" value="" disabled>{{ t(filtered.length ? 'qqbot.editor.editGroup' : 'common.noData') }}</option>
+        <option v-for="id in filtered" :key="id" :value="id">{{ groupCaption(id, policy(id).label, names?.[id]) }}</option>
+      </select>
+    </div>
     <p class="text-xs text-gray-500">{{ t('qqbot.simplified.configPreview') }}</p>
-    <article v-for="group in groups" :key="group" class="space-y-3 rounded-lg border p-4 dark:border-dark-700">
+    <article v-for="group in visitedGroups" v-show="group === current" :key="group" :data-policy-group="group" class="space-y-3 rounded-lg border p-4 dark:border-dark-700">
       <p class="break-all font-medium">{{ groupName(group, policy(group).label, names?.[group]) }}</p>
       <code class="block break-all text-xs">{{ group }}</code>
       <label class="block text-sm">{{ t('qqbot.workspace.groupLabel') }}<input class="input" :value="policy(group).label" :placeholder="names?.[group]" maxlength="60" @input="update(group, { label: ($event.target as HTMLInputElement).value })" /></label>
@@ -22,6 +30,13 @@
         <RouterLink to="/admin/qqbot/config?tab=notifications" class="text-primary-600 dark:text-primary-400">{{ t('qqbot.simplified.notificationRules') }}</RouterLink>
         <RouterLink :to="{ path: '/admin/qqbot/overview', query: { group } }" class="text-primary-600 dark:text-primary-400">{{ t('qqbot.workspace.diagnose') }}</RouterLink>
       </div>
+      <QQGroupDialogue :policy="policy(group)" :config="config" @patch="update(group, $event)" />
+      <div v-if="saved" class="space-y-3">
+        <button type="button" class="text-sm font-medium text-primary-700 dark:text-primary-300" data-testid="qq-test-group" :aria-expanded="testGroup === group" @click="testGroup = testGroup === group ? '' : group">
+          {{ t(testGroup === group ? 'qqbot.dialogue.closeTest' : 'qqbot.dialogue.test') }}
+        </button>
+        <QQAssistantLab v-if="testGroup === group && group === current && active" :fixed-group="group" view="lab" :saved="saved" :draft="config" />
+      </div>
       <details :open="hasOverrides(group)"><summary class="cursor-pointer text-sm">{{ t(hasOverrides(group) ? 'qqbot.simple.groupCustom' : 'qqbot.simple.groupInherited') }}</summary>
       <button type="button" class="btn btn-secondary my-3" @click="restore(group)">{{ t('qqbot.simple.restoreInheritance') }}</button>
       <div class="flex flex-wrap gap-4">
@@ -36,14 +51,32 @@
 </template>
 <script setup lang="ts">
 import { useQQIdentityLabels } from '@/composables/useQQIdentityLabels'
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { QQBotConfig, QQGroupPolicy } from '@/api/qqbot'
 import { defaultGroupPolicy } from './configSections'
+import QQAssistantLab from './QQAssistantLab.vue'
+import QQGroupDialogue from './QQGroupDialogue.vue'
 import QQQuotaInput from './QQQuotaInput.vue'
 const model = defineModel<QQGroupPolicy[]>({ required: true })
-const props = defineProps<{ groups: string[]; names?: Record<string, string>; config: QQBotConfig }>()
-const { groupName } = useQQIdentityLabels()
+const props = defineProps<{ groups: string[]; names?: Record<string, string>; config: QQBotConfig; saved?: QQBotConfig; active?: boolean }>()
+const { groupName, groupCaption } = useQQIdentityLabels()
+const search = ref('')
+const selected = ref('')
+const testGroup = ref('')
+const visited = ref(new Set<string>())
+const current = computed(() => props.groups.includes(selected.value) ? selected.value : props.groups[0] || '')
+watch(current, id => { if (id) visited.value.add(id) }, { immediate: true })
+const visitedGroups = computed(() => props.groups.filter(group => visited.value.has(group)))
+const filtered = computed(() => props.groups.filter(id =>
+  [id, policy(id).label, props.names?.[id]].join(' ').toLowerCase().includes(search.value.trim().toLowerCase())))
+function choose(id: string) { selected.value = id; search.value = '' }
+function pickFirst(event: KeyboardEvent) { if (!event.isComposing && filtered.value.length) choose(filtered.value[0]!) }
+function revealGroup(field: HTMLElement) {
+  const id = field.closest<HTMLElement>('[data-policy-group]')?.dataset.policyGroup
+  if (id) choose(id)
+}
+defineExpose({ revealGroup })
 const { t } = useI18n()
 const switches = ['disable_chat', 'disable_images', 'disable_activities', 'disable_notifications', 'disable_autonomous', 'disable_moderation'] as const
 const quotas = ['chat_daily_limit', 'image_daily_limit'] as const

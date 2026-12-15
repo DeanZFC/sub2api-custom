@@ -25,9 +25,24 @@ func endsAutonomousConversation(text string) bool {
 	return false
 }
 
+func endsAssistantConversation(a AutonomousConfig, text string) bool {
+	if replyMode(a) != "always" {
+		switch normalizeGuideText(text) {
+		case "谢谢", "谢了", "感谢", "谢谢啦", "感谢解答", "多谢", "谢谢你", "好的谢谢", "收到谢谢", "解决了", "已解决", "搞定了", "没事了", "不用了", "不用管了", "ok谢谢", "thanks", "thank you":
+			return true
+		}
+	}
+	return endsAutonomousConversation(text)
+}
+
+func assistantHelpSignal(text string) bool {
+	text = strings.ToLower(text)
+	return questionText(text) || containsWord(text, []string{"求助", "求教", "请教", "谁会", "谁能", "帮忙", "请帮", "有人懂", "用不了", "报错", "出错", "失败了", "不生效", "卡住", "没反应", "无法使用", "配置不了", "有没有人", "请指教", "can anyone", "need help"})
+}
+
 func autonomousPolicyText(a AutonomousConfig, e Event, commands ...CustomCommand) (string, string) {
 	text, reason := autonomousText(e, commands...)
-	if endsAutonomousConversation(autonomousContentText(e)) && (reason == "" || reason == "low_information") {
+	if endsAssistantConversation(a, autonomousContentText(e)) && (reason == "" || reason == "low_information") {
 		return "", "conversation_ended"
 	}
 	if reason == "low_information" && (replyMode(a) == "always" || replyMode(a) == "active") {
@@ -44,6 +59,8 @@ func autonomousPolicyText(a AutonomousConfig, e Event, commands ...CustomCommand
 func autonomousPolicyInstructions(a AutonomousConfig, followup bool) string {
 	policy := "自然参与：有帮助或能自然接住话题时回复；对方结束话题、重复话题、已有人回答或无需插话时可沉默。"
 	switch replyMode(a) {
+	case "assistant":
+		policy = "助手模式：只回答需要帮助的提问或同一成员的追问。有人已经解答、互相聊天、转述、表示感谢或问题解决时跳过。涉及个人数据或实际办理时请本人直接点名机器人，不代办。"
 	case "quiet":
 		policy = "安静参与：只在明确求助或能补充必要信息时回复，其余可沉默。"
 	case "active":

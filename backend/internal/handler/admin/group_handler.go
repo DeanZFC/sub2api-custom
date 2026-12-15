@@ -659,6 +659,11 @@ func (h *GroupHandler) GetGroupModelAllowlistCandidates(c *gin.Context) {
 		return
 	}
 
+	if c.Query("intelligence") == "true" {
+		h.intelligenceModelCandidates(c, groupID)
+		return
+	}
+
 	models, err := h.adminService.GetGroupModelsListCandidates(
 		c.Request.Context(),
 		groupID,

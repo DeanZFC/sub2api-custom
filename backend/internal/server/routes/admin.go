@@ -85,6 +85,10 @@ func RegisterAdminRoutes(
 			bot.DELETE("/bindings/:user_id", h.QQBot.Unbind)
 			bot.POST("/test/:kind", h.QQBot.Probe)
 			bot.POST("/chat-preview", h.QQBot.PreviewChat)
+			bot.POST("/assistant-lab", h.QQBot.AssistantLab)
+			bot.GET("/answer-quality", h.QQBot.AnswerQuality)
+			bot.POST("/review-cases", h.QQBot.SaveReviewCase)
+			bot.DELETE("/review-cases/:id", h.QQBot.DeleteReviewCase)
 		}
 		// 部署与运营合规确认
 		registerAdminComplianceRoutes(admin, h)

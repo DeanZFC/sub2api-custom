@@ -16,7 +16,7 @@ var ErrConfigConflict = errors.New("此模块已被其他页面更新，请重�
 var configSections = map[string][]string{
 	"connection": {"enabled", "app_id", "app_secret", "sandbox", "clear_app_secret"},
 	"groups":     {"allowed_groups", "group_policies"},
-	"chat":       {"ai_connection", "site_api_key_id", "site_group_id", "site_owner_id", "chat_disabled", "base_url", "api_key", "chat_model", "chat_protocol", "system_prompt", "max_output_tokens", "history_messages", "clear_api_key"},
+	"chat":       {"ai_connection", "site_api_key_id", "site_group_id", "site_owner_id", "chat_disabled", "base_url", "api_key", "chat_model", "chat_protocol", "system_prompt", "max_output_tokens", "history_messages", "clear_api_key", "assistant", "fallback_api_key", "clear_fallback_api_key"},
 	"knowledge":  {"site_knowledge"},
 	"images":     {"image_ai_connection", "image_site_api_key_id", "image_site_group_id", "image_site_owner_id", "image_enabled", "image_base_url", "image_api_key", "image_model", "image_size", "image_output_format", "clear_image_api_key"},
 	"moderation": {"moderation"}, "autonomous": {"autonomous"},
@@ -109,7 +109,7 @@ const configHistoryKey = "qq_bot_config_history"
 
 func publicSection(c Config, section string) map[string]json.RawMessage {
 	out := sectionValues(c.Public(), section)
-	for _, key := range []string{"app_secret", "api_key", "image_api_key", "clear_app_secret", "clear_api_key", "clear_image_api_key", "site_api_key_id", "image_site_api_key_id"} {
+	for _, key := range []string{"fallback_api_key", "clear_fallback_api_key", "app_secret", "api_key", "image_api_key", "clear_app_secret", "clear_api_key", "clear_image_api_key", "site_api_key_id", "image_site_api_key_id"} {
 		delete(out, key)
 	}
 	return out
@@ -123,17 +123,24 @@ func (s *Service) ConfigHistory(ctx context.Context) ([]ConfigChange, error) {
 // Group policy is an additional restriction. Nil quotas inherit the global cap;
 // zero prohibits calls. Missing policies preserve existing installations.
 type GroupPolicy struct {
-	GroupID              string `json:"group_id"`
-	Label                string `json:"label"`
-	DisableAutonomous    bool   `json:"disable_autonomous"`
-	DisableModeration    bool   `json:"disable_moderation"`
-	DisableChat          bool   `json:"disable_chat"`
-	DisablePet           bool   `json:"disable_pet,omitempty"`
-	DisableImages        bool   `json:"disable_images"`
-	DisableActivities    bool   `json:"disable_activities"`
-	DisableNotifications bool   `json:"disable_notifications"`
-	ChatDailyLimit       *int   `json:"chat_daily_limit"`
-	ImageDailyLimit      *int   `json:"image_daily_limit"`
+	Persona              string   `json:"persona,omitempty"`
+	ReplyLength          string   `json:"reply_length,omitempty"`
+	EmojiStyle           string   `json:"emoji_style,omitempty"`
+	ReplyMode            string   `json:"reply_mode,omitempty"`
+	NamePolicy           string   `json:"name_policy,omitempty"`
+	KnowledgeScope       string   `json:"knowledge_scope,omitempty"`
+	KnowledgeCategories  []string `json:"knowledge_categories,omitempty"`
+	GroupID              string   `json:"group_id"`
+	Label                string   `json:"label"`
+	DisableAutonomous    bool     `json:"disable_autonomous"`
+	DisableModeration    bool     `json:"disable_moderation"`
+	DisableChat          bool     `json:"disable_chat"`
+	DisablePet           bool     `json:"disable_pet,omitempty"`
+	DisableImages        bool     `json:"disable_images"`
+	DisableActivities    bool     `json:"disable_activities"`
+	DisableNotifications bool     `json:"disable_notifications"`
+	ChatDailyLimit       *int     `json:"chat_daily_limit"`
+	ImageDailyLimit      *int     `json:"image_daily_limit"`
 }
 
 func (c Config) groupPolicy(group string) GroupPolicy {
@@ -171,6 +178,9 @@ func validateGroupPolicies(c Config) error {
 	for _, p := range c.GroupPolicies {
 		if !c.allows(p.GroupID) || seen[p.GroupID] || len([]rune(p.Label)) > 60 {
 			return errors.New("群策略须对应唯一的允许群，备注最多 60 字")
+		}
+		if err := p.validateConversation(); err != nil {
+			return err
 		}
 		seen[p.GroupID] = true
 		for _, n := range []*int{p.ChatDailyLimit, p.ImageDailyLimit} {

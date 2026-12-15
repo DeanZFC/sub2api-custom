@@ -3,6 +3,7 @@ package qqbot
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -20,7 +21,7 @@ type tutorialTopic struct {
 }
 
 var tutorialTopics = []tutorialTopic{
-	{id: "bind", title: "绑定账号", keyword: "绑定", aliases: []string{"绑定", "账号", "邮箱"}},
+	{id: "bind", title: "绑定账号", keyword: "绑定", aliases: []string{"绑定", "账号", "账户", "邮箱"}},
 	{id: "access", title: "接入调用", keyword: "接入", aliases: []string{"接入", "调用", "api", "key", "密钥", "获取密钥"}},
 	{id: "recharge", title: "充值", keyword: "充值", aliases: []string{"充值", "支付", "付款"}},
 	{id: "activity", title: "活动玩法", keyword: "活动", aliases: []string{"活动", "签到", "抽奖", "邀请", "成长"}},
@@ -76,11 +77,7 @@ func tutorialText(ctx context.Context, s *Service, c Config, arg string) string 
 	switch topic.id {
 	case "bind":
 		return renderReply("教程 · 绑定账号",
-			replySection{Title: "步骤", Lines: []string{
-				"1. 在群里发送「绑定 你的网站邮箱」",
-				"2. 查收邮件，10 分钟内点击确认链接",
-				"3. 回群发送「我的余额」验证绑定结果",
-			}},
+			replySection{Title: "任选一种方式", Lines: strings.Split(bindingSteps, "\n")},
 			replySection{Title: "说明", Lines: []string{
 				"绑定后余额、订单、用量等只私发给你。",
 				"一个 QQ 只能绑定一个账号，一个账号也只能绑定一个 QQ。",
@@ -405,7 +402,7 @@ func (s *Service) sendErrorGuide(ctx context.Context, c Config, j Job, arg strin
 var naturalTutorialPhrases = map[string]string{
 	"怎么绑定": "绑定", "如何绑定": "绑定", "怎么绑定账号": "绑定", "如何绑定账号": "绑定", "绑定教程": "绑定",
 	"怎么接入": "接入", "如何接入": "接入", "怎么调用": "接入", "如何调用": "接入",
-	"怎么使用": "接入", "如何使用": "接入", "怎么用": "接入", "如何用": "接入",
+	"api怎么使用": "接入", "如何使用api": "接入", "怎么用api": "接入", "如何用api": "接入",
 	"怎么获取key": "接入", "如何获取key": "接入", "怎么获取密钥": "接入", "如何获取密钥": "接入",
 	"怎么获取api密钥": "接入", "如何获取api密钥": "接入", "key怎么用": "接入", "api怎么用": "接入",
 	"怎么充值": "充值", "如何充值": "充值", "充值教程": "充值",
@@ -425,6 +422,9 @@ func normalizeGuideText(text string) string {
 
 func naturalTutorialRequest(text string) (string, bool) {
 	normalized := normalizeGuideText(text)
+	if bindingQuestion.MatchString(strings.Join(strings.Fields(normalized), "")) {
+		return "绑定", true
+	}
 	topic, ok := naturalTutorialPhrases[normalized]
 	return topic, ok
 }
@@ -476,11 +476,12 @@ func naturalRecommendationRequest(text string) (string, bool) {
 }
 
 var naturalErrorStrong = []string{
-	"invalid_api_key", "insufficient_quota", "insufficient balance", "rate_limit", "rate limit",
-	"context_length", "model_not_found", "overloaded", "no available channel", "无可用渠道",
+	"invalid_api_key", "insufficient_quota", "insufficient balance", "rate_limit", "rate limit exceeded",
+	"context_length", "model_not_found", "overloaded_error", "no available channel", "无可用渠道",
 	"接口报错", "调用报错", "请求报错", "api报错", "api 报错", "api错误", "api 错误", "余额不足",
-	"bad gateway", "unauthorized", "forbidden", "超时", "连不上", "连接失败",
 }
+var naturalErrorSymptoms = []string{"bad gateway", "unauthorized", "forbidden", "超时", "连不上", "连接失败", "overloaded", "rate limit"}
+var naturalErrorWriting = []string{"翻译", "译成", "帮我写", "怎么写", "写一个", "写个", "编写", "实现", "示例代码", "写一段", "用法", "造句"}
 
 var naturalErrorWeak = []string{"报错", "错误", "失败", "异常", "报错了", "出错"}
 
@@ -489,9 +490,9 @@ var naturalErrorAsk = []string{
 	"为什么会", "为什么", "为啥", "如何排查", "怎么排查", "帮我看看", "帮我看下", "诊断",
 }
 
-var naturalErrorAPIContext = []string{"调用", "接口", "api", "模型", "token", "密钥", "key", "请求"}
+var naturalErrorAPIContext = []string{"本站", "网站", "站点", "http", "调用", "接口", "api", "模型", "token", "密钥", "key", "请求"}
 
-var naturalErrorCodeContext = []string{"http", "status", "状态码", "错误码", "报错", "错误", "失败", "异常", "接口", "调用", "api", "模型", "token", "error"}
+var naturalErrorCodeContext = []string{"http", "status", "状态码", "错误码", "报错", "错误", "失败", "异常", "接口", "请求", "调用", "api", "模型", "token", "error"}
 
 var naturalErrorStatusOnly = regexp.MustCompile(`^(?:(?:http|状态码|错误码)\s*)?\d{3}$`)
 
@@ -505,7 +506,7 @@ func containsWord(text string, words []string) bool {
 }
 
 func looksLikePastedError(text string) bool {
-	return strings.Contains(text, `"error"`) || strings.Contains(text, "exception") ||
+	return strings.Contains(text, `"error"`) || strings.Contains(text, "error:") || strings.Contains(text, "exception") ||
 		strings.Contains(text, "traceback") || strings.Contains(text, "status code") ||
 		strings.Contains(text, `"code":`) || strings.Contains(text, "stack trace")
 }
@@ -517,21 +518,28 @@ func naturalErrorArgument(text string) (string, bool) {
 	if normalized == "" || utf8.RuneCountInString(normalized) > 4000 {
 		return "", false
 	}
-	if len(errorStatusCodes(normalized)) > 0 {
-		// A bare amount ("500 元") must stay chat. Require either a standalone
-		// status code or an error/API context around it.
-		if naturalErrorStatusOnly.MatchString(normalized) || containsWord(normalized, naturalErrorCodeContext) {
-			return text, true
-		}
-	}
-	if containsWord(normalized, naturalErrorStrong) {
-		return text, true
-	}
-	if !containsWord(normalized, naturalErrorWeak) {
+	// Preserve diagnostic handling of pasted errors. A translation, story,
+	// function or an unrelated device problem should get a normal answer.
+	symptom := containsWord(normalized, naturalErrorSymptoms)
+	strong := containsWord(normalized, naturalErrorStrong)
+	weak := containsWord(normalized, naturalErrorWeak)
+	status := len(errorStatusCodes(normalized)) > 0
+	// A stack trace or programming assignment needs an explanation of the
+	// actual code. Reserve canned responses for recognizable API incidents.
+	if !strong && !sensitiveAssistantText(normalized) && containsWord(normalized, []string{"traceback (most recent", "typeerror:", "syntaxerror:", "valueerror:", "referenceerror:", "nullpointerexception", "indexerror:", "panic:", "编译错误", "代码报错", "调试这段", "代码有问题", "代码哪里错", "帮我改这段", "帮我修复这段"}) {
 		return "", false
 	}
-	if looksLikePastedError(normalized) {
+	if containsWord(normalized, naturalErrorWriting) && !sensitiveAssistantText(normalized) {
+		return "", false
+	}
+	if (status || symptom || strong || weak) && (looksLikePastedError(normalized) || sensitiveAssistantText(normalized)) {
 		return text, true
 	}
-	return "", containsWord(normalized, naturalErrorAsk) && containsWord(normalized, naturalErrorAPIContext)
+	if status && (naturalErrorStatusOnly.MatchString(normalized) || containsWord(normalized, naturalErrorCodeContext) || symptom) {
+		return text, true
+	}
+	if strong || slices.Contains(naturalErrorSymptoms, normalized) || (containsWord(normalized, naturalErrorAPIContext) && (symptom || weak && containsWord(normalized, naturalErrorAsk))) {
+		return text, true
+	}
+	return "", false
 }

@@ -65,7 +65,7 @@ func (s *Service) ListJobs(ctx context.Context, f JobFilter) (JobPage, error) {
 		}
 	}
 	switch f.QueryKind {
-	case "", "model_price", "channel_status", "activity_rules", "account_balance", "today_usage", "lottery_chances":
+	case "", "model_price", "channel_status", "activity_rules", "account_balance", "today_usage", "lottery_chances", "recent_orders", "checkin_status", "binding_status", "cost_analysis", "reward_summary", "growth_progress", "invite_progress", "stable_models", "coding_options":
 	default:
 		return out, errors.New("查询类型不正确")
 	}
@@ -150,13 +150,41 @@ func configChecks(c Config, group string) []DiagnosticCheck {
 	}
 	return checks
 }
+
+// Use the existing read-only key lookup on managed connections only. Never
+// create a key, enumerate models or perform a paid health check here.
+func (s *Service) diagnosticChecks(ctx context.Context, c Config, group string) []DiagnosticCheck {
+	checks := configChecks(c, group)
+	if c.ChatDisabled || c.AIConnection != "site" {
+		return checks
+	}
+	provider, ok := s.siteAI.(interface {
+		ChatKeyStatus(context.Context, Config) string
+	})
+	if !ok {
+		return checks
+	}
+	status := provider.ChatKeyStatus(ctx, c)
+	message := map[string]string{
+		"ready":     "本站聊天连接状态正常",
+		"missing":   "本站聊天连接已失效，请在聊天设置中核对分组和预算",
+		"mismatch":  "本站聊天连接与已保存的账号、分组或密钥不匹配",
+		"expired":   "本站聊天连接已过期",
+		"exhausted": "本站聊天连接已用完额度",
+		"disabled":  "本站聊天连接已停用",
+	}[status]
+	if message == "" {
+		message = "暂时无法核实本站聊天连接状态"
+	}
+	return append(checks, DiagnosticCheck{"chat_key", status == "ready", message})
+}
 func (s *Service) Overview(ctx context.Context) (Overview, error) {
 	c, err := s.Config(ctx)
 	out := Overview{Day: day(time.Now())}
 	if err != nil {
 		return out, err
 	}
-	out.Checks = configChecks(c, "")
+	out.Checks = s.diagnosticChecks(ctx, c, "")
 	err = s.db.QueryRowContext(ctx, `SELECT MAX(last_seen_at) FROM qq_bot_groups WHERE app_id=$1`, c.AppID).Scan(&out.LastEvent)
 	if err != nil {
 		return out, err
@@ -194,7 +222,7 @@ func (s *Service) Diagnose(ctx context.Context, group, member string) (Diagnosis
 	if err != nil {
 		return out, err
 	}
-	out.Checks = configChecks(c, group)
+	out.Checks = s.diagnosticChecks(ctx, c, group)
 	var usage, global, personal int
 	err = s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(count) FILTER(WHERE scope=$2),0),COALESCE(SUM(count) FILTER(WHERE scope='all'),0),COALESCE(SUM(count) FILTER(WHERE scope=$3),0) FROM qq_bot_daily_usage WHERE app_id=$1 AND day=$4::date AND kind='chat'`, c.AppID, "group:"+group, "member:"+member, day(time.Now())).Scan(&usage, &global, &personal)
 	if err != nil {

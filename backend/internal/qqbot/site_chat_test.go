@@ -29,11 +29,7 @@ func TestSiteChatSelectsReadOnlyQueryAcrossProtocols(t *testing.T) {
 						calls++
 						var body map[string]any
 						require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
-						choice := "auto"
-						if images {
-							choice = "required"
-						}
-						require.Equal(t, choice, body["tool_choice"])
+						require.Equal(t, "auto", body["tool_choice"])
 						require.Equal(t, false, body["parallel_tool_calls"])
 						tools, err := json.Marshal(body["tools"])
 						require.NoError(t, err)

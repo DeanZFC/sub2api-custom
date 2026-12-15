@@ -18,7 +18,15 @@ import (
 
 type QQBotHandler struct{ bot *qqbot.Service }
 
+// Allow the full 120,000-character knowledge base, including multibyte text,
+// JSON escaping and the rest of a setup request. Field limits still apply.
+const qqBotConfigBodyLimit = 2 << 20
+
 func NewQQBotHandler(bot *qqbot.Service) *QQBotHandler { return &QQBotHandler{bot: bot} }
+
+func (h *QQBotHandler) SetSiteImageGateway(gateway qqbot.SiteImageGateway) {
+	h.bot.SetSiteImageGateway(gateway)
+}
 
 func (h *QQBotHandler) Webhook(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
@@ -81,7 +89,7 @@ func (h *QQBotHandler) SaveConfig(c *gin.Context) {
 	if !requireQQBotAdmin(c) {
 		return
 	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, qqBotConfigBodyLimit)
 	var cfg qqbot.Config
 	if c.ShouldBindJSON(&cfg) != nil {
 		response.BadRequest(c, "配置格式不正确")

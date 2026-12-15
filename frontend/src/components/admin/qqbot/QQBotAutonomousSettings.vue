@@ -1,12 +1,13 @@
 <template>
-  <section class="card space-y-4 p-6" :aria-label="t('qqbot.autonomous.title')">
+  <section class="card space-y-4 p-4 sm:p-5" :aria-label="t('qqbot.autonomous.title')">
     <h2 class="text-lg font-semibold">{{ t('qqbot.autonomous.title') }}</h2>
     <p class="text-sm text-gray-500">{{ t('qqbot.autonomous.help') }}</p>
     <label class="flex items-center justify-between gap-4 rounded-xl bg-primary-50 p-4 dark:bg-primary-950/30">
       <span class="font-medium">{{ t('qqbot.autonomous.enabled') }}</span>
       <input v-model="enabled" data-testid="autonomous-enabled" type="checkbox" role="switch" class="h-5 w-5" />
     </label>
-    <p class="text-sm text-gray-500">{{ t('qqbot.autonomous.simpleHelp') }}</p>
+    <p v-if="value.enabled" class="text-sm text-gray-500">{{ t('qqbot.autonomous.simpleHelp') }}</p>
+    <p v-if="!value.enabled" class="text-xs text-gray-500">{{ t('qqbot.assistant.quietHelp') }}</p>
     <label class="block space-y-2 text-sm">
       <span class="font-medium">{{ t('qqbot.autonomous.replyMode') }}</span>
       <select v-model="value.reply_mode" data-testid="autonomous-mode" class="input">
@@ -14,6 +15,15 @@
       </select>
     </label>
     <p class="text-sm text-gray-500">{{ t('qqbot.autonomous.modeHelp.' + (value.reply_mode || 'natural')) }}</p>
+    <label class="block space-y-1 text-sm">
+      <span class="font-medium">{{ t('qqbot.dialogue.namePolicy') }}</span>
+      <select :value="value.name_policy || ''" class="input" data-testid="qq-name-policy" @change="value.name_policy = ($event.target as HTMLSelectElement).value as QQAutonomousConfig['name_policy']">
+        <option value="">{{ t('qqbot.dialogue.nameAuto') }}</option>
+        <option value="direct">{{ t('qqbot.dialogue.nameDirect') }}</option>
+        <option value="any">{{ t('qqbot.dialogue.nameAny') }}</option>
+      </select>
+      <span class="block text-xs leading-5 text-gray-500">{{ t('qqbot.dialogue.nameHelp') }}</span>
+    </label>
     <div v-if="value.reply_mode === 'always'" class="space-y-2 rounded-lg bg-primary-50 p-3 text-sm dark:bg-primary-950/30">
       <p>{{ t('qqbot.autonomous.alwaysHelp') }}</p>
       <button type="button" class="btn btn-secondary" data-testid="autonomous-apply-always" @click="applyPreset('allMessages')">{{ t('qqbot.autonomous.applyAlways') }}</button>
@@ -21,7 +31,7 @@
     <p class="rounded-lg bg-gray-50 p-3 text-sm dark:bg-dark-800">{{ t('qqbot.autonomous.deliverySummary', { cooldown: value.cooldown_seconds, hourly: value.hourly_replies, daily: value.daily_replies, calls: value.daily_calls, merge: value.merge_seconds ?? 0, global: props.totalDailyChatLimit ?? '—' }) }}</p>
     <p v-if="blockingLimits" data-testid="autonomous-limit-warning" class="text-sm text-amber-700 dark:text-amber-300">{{ t('qqbot.autonomous.blockingLimits') }}</p>
     <p v-if="!groups?.length" class="text-sm text-amber-700 dark:text-amber-300">{{ t('qqbot.autonomous.noGroups') }}</p>
-    <details data-testid="autonomous-advanced">
+    <details class="border-t pt-3" data-testid="autonomous-advanced">
       <summary class="cursor-pointer text-sm">{{ t('qqbot.workspace.advanced') }}</summary>
       <div class="mt-4 space-y-4">
         <p class="text-xs text-gray-500">{{ t('qqbot.autonomous.customHelp') }}</p>
@@ -39,7 +49,7 @@
         <p class="text-xs text-gray-500">{{ t('qqbot.autonomous.limitsHelp') }}</p>
       </div>
     </details>
-    <details>
+    <details class="border-t pt-3">
       <summary class="cursor-pointer text-sm font-medium">{{ t('qqbot.autonomous.stats') }}</summary>
       <div v-for="summary in summaries" :key="summary.group" data-testid="autonomous-summary" class="mt-3 space-y-3 rounded-lg border p-4 dark:border-dark-700">
         <p class="break-all font-medium">{{ groupLabel(summary.group) }}</p>
@@ -54,7 +64,7 @@
       <p v-if="!runtime?.autonomous_stats?.length" class="mt-3 text-sm text-gray-500">{{ t('qqbot.autonomous.empty') }}</p>
       <div v-for="stat in runtime?.autonomous_stats ?? []" :key="stat.group_id + stat.reason" class="mt-2 text-sm break-all">{{ groupLabel(stat.group_id) }} · {{ reasonLabel(stat.reason) }}: {{ stat.count }}</div>
     </details>
-    <details>
+    <details class="border-t pt-3">
       <summary class="cursor-pointer text-sm font-medium">{{ t('qqbot.autonomous.records') }}</summary>
       <p v-if="!jobs.length" class="mt-3 text-sm text-gray-500">{{ t('qqbot.autonomous.empty') }}</p>
       <div v-for="job in jobs" :key="job.id" class="mt-3 space-y-1 rounded-lg border p-3 text-sm dark:border-dark-700">
@@ -90,7 +100,7 @@ const list = (key: 'groups' | 'names' | 'topics') => computed({
 })
 const botNames = list('names'), topics = list('topics')
 const jobs = computed(() => props.runtime?.jobs.filter(job => job.kind === 'ambient_chat' || job.trigger_reason === 'name') ?? [])
-const modes = ['quiet', 'natural', 'active', 'always'] as const
+const modes = ['assistant', 'quiet', 'natural', 'active', 'always'] as const
 const funnelKeys = ['received', 'eligible', 'selected', 'model_calls', 'generated', 'sent'] as const
 const summaries = computed(() => autonomousSummary(props.runtime?.autonomous_stats ?? []))
 const blockingLimits = computed(() => {

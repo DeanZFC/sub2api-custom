@@ -2,10 +2,10 @@
   <fieldset class="space-y-2">
     <legend class="text-sm font-medium">{{ label }}</legend>
     <label v-if="allowAll" class="flex items-center gap-2 text-sm"><input :checked="!model.length" type="checkbox" @change="selectAllMode" />{{ t('qqbot.workspace.allGroups') }}</label>
-    <input v-model="search" class="input" :placeholder="t('qqbot.workspace.searchGroup')" :aria-label="t('qqbot.workspace.searchGroup')" />
-    <div class="max-h-48 space-y-2 overflow-auto rounded-lg border p-3 dark:border-dark-700">
-      <label v-for="group in filtered" :key="group" class="flex items-start gap-2 text-sm">
-        <input type="checkbox" :checked="model.includes(group)" @change="toggle(group, $event)" />
+    <input v-model="search" type="search" class="input" @keydown.enter.prevent :placeholder="t('qqbot.workspace.searchGroup')" :aria-label="t('qqbot.workspace.searchGroup')" />
+    <div class="grid max-h-48 gap-2 overflow-auto rounded-xl border p-2 dark:border-dark-700">
+      <label v-for="group in filtered" :key="group" class="flex cursor-pointer items-start gap-2 rounded-lg p-2 text-sm hover:bg-gray-50 dark:hover:bg-dark-800" :class="model.includes(group) ? 'bg-primary-50/70 dark:bg-primary-900/20' : ''">
+        <input type="checkbox" class="mt-0.5" :checked="model.includes(group)" @change="toggle(group, $event)" />
         <QQGroupIdentity :id="group" :label="displayName(group)" />
       </label>
       <p v-if="!filtered.length" class="text-sm text-gray-500">{{ t('common.noData') }}</p>

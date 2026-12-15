@@ -47,7 +47,11 @@ func chatCompletionFailure(status string, rawError, details json.RawMessage) err
 		code = incomplete.Reason
 	}
 	switch code {
-	case "invalid_prompt", "invalid_request", "bad_request", "unauthorized", "forbidden", "insufficient_quota", "payment_required":
+	case "invalid_api_key", "unauthorized", "forbidden", "authentication_error":
+		return chatResponseError{Code: "auth", Message: "聊天连接鉴权失败"}
+	case "insufficient_quota", "payment_required":
+		return chatResponseError{Code: "quota", Message: "聊天连接额度不足"}
+	case "invalid_prompt", "invalid_request", "bad_request":
 		return chatResponseError{Code: "model_policy", Message: "模型请求未被接受"}
 	case "max_output_tokens", "length":
 		return chatResponseError{Code: "output_limit", Message: "模型输出达到长度限制"}
@@ -72,16 +76,71 @@ type chatRetryPolicy struct {
 	deadlineReserve time.Duration
 	delays          []time.Duration
 	maxRetryAfter   time.Duration
+	useFallback     func(string) bool
+}
+
+func unsupportedChatTools(body []byte) bool {
+	var resp struct {
+		Error struct{ Code, Param, Message string } `json:"error"`
+	}
+	if json.Unmarshal(body, &resp) != nil {
+		return false
+	}
+	e := resp.Error
+	switch e.Param {
+	case "tools", "tool_choice", "parallel_tool_calls":
+		if e.Code == "unsupported_parameter" || e.Code == "unsupported_value" || e.Code == "unknown_parameter" {
+			return true
+		}
+	}
+	return containsWord(strings.ToLower(e.Message), []string{"does not support tools", "does not support function calling", "does not support tool calling", "tools are not supported", "tool calling is not supported", "function calling is not supported", "不支持工具调用", "不支持函数调用"})
 }
 
 func (s *Service) siteChatTurn(ctx context.Context, c Config, messages []Message) (chatTurnResult, error) {
-	return retryChatTurn(ctx, func(attemptCtx context.Context) (chatTurnResult, error) {
-		return s.siteChatTurnOnce(attemptCtx, c, messages)
+	// Some text-only deployments reject the tools parameter itself. Retry
+	// within the existing limit, with no actions and no claims of live access.
+	// Never downgrade a pending confirmation or retry other invalid requests.
+	textOnly := false
+	return s.runAssistantTurn(ctx, c, messages, func(attemptCtx context.Context, cc Config, input []Message) (chatTurnResult, error) {
+		if textOnly {
+			plain := make([]Message, 0, len(input))
+			for _, m := range input {
+				if m.Role == "system" && strings.HasPrefix(m.Content, chatCapabilitiesInstructions) {
+					continue
+				}
+				plain = append(plain, m)
+			}
+			plain = insertAssistantContext(plain, Message{Role: "system", Content: "本轮仅可文字回答，不具备工具、实时查询和图片操作能力。日常、编程、学习、翻译等问题直接回答。需要查本站实时数据或办理操作时，说明本轮无法执行，请用户发送「帮助」查看可用指令。不得虚构数据或声称已经办理。"})
+			return s.assistantTextTurn(attemptCtx, cc, plain)
+		}
+		turn, err := s.siteChatTurnOnce(attemptCtx, cc, input)
+		var failure *requestFailure
+		if errors.As(err, &failure) && failure.UnsupportedTools && !confirmsImagePlan(input) {
+			textOnly = true
+			return turn, chatResponseError{Code: "tools_unsupported", Message: "该模型不支持工具调用", Retryable: true}
+		}
+		return turn, err
+	})
+}
+
+func (s *Service) runAssistantTurn(ctx context.Context, c Config, messages []Message, run func(context.Context, Config, []Message) (chatTurnResult, error)) (chatTurnResult, error) {
+	current, route := assistantRouteModel(c, messages)
+	turn, err := retryChatTurn(ctx, func(attemptCtx context.Context) (chatTurnResult, error) {
+		return run(attemptCtx, current, messages)
 	}, chatRetryPolicy{
 		maxAttempts: 3, maxElapsed: 180 * time.Second, maxAttempt: 50 * time.Second,
 		deadlineReserve: 10 * time.Second, delays: []time.Duration{time.Second, 2 * time.Second},
 		maxRetryAfter: 15 * time.Second,
+		useFallback: func(code string) bool {
+			next, ok := assistantFallback(current, code)
+			if ok {
+				current = next
+			}
+			return ok
+		},
 	})
+	turn.ChatExecution.Route, turn.ChatExecution.Model = route, redactAssistantText(current.ChatModel)
+	return turn, err
 }
 
 func retryChatTurn(ctx context.Context, attempt func(context.Context) (chatTurnResult, error), policy chatRetryPolicy) (chatTurnResult, error) {
@@ -137,10 +196,21 @@ func retryChatTurn(ctx context.Context, attempt func(context.Context) (chatTurnR
 		lastErr = err
 		code, retryable, retryAfter := chatRetryDecision(err, time.Now())
 		execution.LastErrorCode = code
-		if !retryable || n+1 >= policy.maxAttempts || retryCtx.Err() != nil {
+		if n+1 >= policy.maxAttempts || retryCtx.Err() != nil {
 			return finish(chatTurnResult{}, err)
 		}
-		if retryAfter > policy.maxRetryAfter {
+		if retryAfter > policy.maxRetryAfter || retryAfter > 0 && retryAfter >= time.Until(deadline) {
+			return finish(chatTurnResult{}, err)
+		}
+		switched := !execution.Fallback && policy.useFallback != nil && policy.useFallback(code)
+		if switched {
+			execution.Fallback = true
+			execution.PrimaryError = code
+			if retryAfter == 0 {
+				continue
+			}
+		}
+		if !retryable && !switched {
 			return finish(chatTurnResult{}, err)
 		}
 		var delay time.Duration

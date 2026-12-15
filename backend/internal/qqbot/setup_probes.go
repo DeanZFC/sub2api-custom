@@ -23,7 +23,11 @@ type setupProbeState struct {
 }
 
 func probeFingerprint(c Config) string {
-	return ConfigVersion([]any{c.AppID, c.AppSecret, c.Sandbox, c.BaseURL, c.APIKey, c.ChatModel, c.ChatProtocol, c.MaxOutputTokens, c.ChatDisabled, c.ImageEnabled, c.ImageAIConnection, c.ImageBaseURL, c.ImageAPIKey, c.ImageModel, c.ImageSize, c.ImageOutputFormat})
+	fields := []any{c.AppID, c.AppSecret, c.Sandbox, c.BaseURL, c.APIKey, c.ChatModel, c.ChatProtocol, c.Assistant, c.FallbackAPIKey, c.MaxOutputTokens, c.ChatDisabled, c.ImageEnabled, c.ImageAIConnection, c.ImageBaseURL, c.ImageAPIKey, c.ImageModel, c.ImageSize, c.ImageOutputFormat}
+	if c.usesSiteImageGateway() {
+		fields = append(fields, c.ImageSiteOwnerID, c.ImageSiteGroupID)
+	}
+	return ConfigVersion(fields)
 }
 func requiredSetupProbes(c Config) []string {
 	out := []string{"qq"}
@@ -39,7 +43,7 @@ func requiredSetupProbes(c Config) []string {
 	return out
 }
 func (s *Service) SetupProbe(ctx context.Context, kind string) (SetupProbe, error) {
-	allowed := map[string]bool{"qq": true, "chat_flow": true, "chat": true, "vision": true, "tools": true, "image": true, "image_edit": true}
+	allowed := map[string]bool{"qq": true, "chat_flow": true, "chat": true, "fallback": true, "vision": true, "tools": true, "image": true, "image_edit": true}
 	if !allowed[kind] {
 		return SetupProbe{}, errors.New("未知能力测试")
 	}
@@ -67,7 +71,7 @@ func (s *Service) SetupProbe(ctx context.Context, kind string) (SetupProbe, erro
 		result.Status = "blocked"
 		result.Message = err.Error()
 	}
-	for _, secret := range []string{c.AppSecret, c.APIKey, c.ImageAPIKey} {
+	for _, secret := range []string{c.AppSecret, c.APIKey, c.ImageAPIKey, c.FallbackAPIKey} {
 		if secret != "" {
 			result.Message = strings.ReplaceAll(result.Message, secret, "[redacted]")
 		}

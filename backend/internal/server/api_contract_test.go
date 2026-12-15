@@ -1855,6 +1855,10 @@ func (stubGroupRepo) ListWithFilters(ctx context.Context, params pagination.Pagi
 	return nil, nil, errors.New("not implemented")
 }
 
+func (stubGroupRepo) ListPlatformCounts(ctx context.Context) ([]service.GroupPlatformCount, error) {
+	return nil, errors.New("not implemented")
+}
+
 func (r *stubGroupRepo) ListActive(ctx context.Context) ([]service.Group, error) {
 	return append([]service.Group(nil), r.active...), nil
 }

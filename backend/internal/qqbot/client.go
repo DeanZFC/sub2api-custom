@@ -82,10 +82,11 @@ func noRedirect(_ *http.Request, _ []*http.Request) error { return http.ErrUseLa
 // Preserve retry evidence without exposing upstream bodies, URLs or credentials.
 // Callers decide whether their operation is safe to retry.
 type requestFailure struct {
-	StatusCode int
-	RetryAfter string
-	cause      error
-	message    string
+	StatusCode       int
+	RetryAfter       string
+	UnsupportedTools bool
+	cause            error
+	message          string
 }
 
 func (e *requestFailure) Error() string { return e.message }
@@ -113,12 +114,23 @@ func (s *Service) requestBody(ctx context.Context, method, endpoint, key string,
 	}
 	req.Header.Set("Content-Type", contentType)
 	resp, err := s.http.Do(req)
+	recordPreviewCall(ctx, endpoint, resp)
+	return readModelResponse(resp, err, limit)
+}
+
+func readModelResponse(resp *http.Response, err error, limit int64) ([]byte, string, error) {
 	if err != nil {
 		return nil, "", &requestFailure{cause: err, message: "服务连接失败或超时，请查看调用记录"}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, "", &requestFailure{StatusCode: resp.StatusCode, RetryAfter: resp.Header.Get("Retry-After"), message: fmt.Sprintf("服务返回 HTTP %d，请管理员检查接口、模型和凭据", resp.StatusCode)}
+		failure := &requestFailure{StatusCode: resp.StatusCode, RetryAfter: resp.Header.Get("Retry-After"), message: fmt.Sprintf("服务返回 HTTP %d，请管理员检查接口、模型和凭据", resp.StatusCode)}
+		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity {
+			// Keep only a boolean capability signal. Never store/log the body.
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
+			failure.UnsupportedTools = unsupportedChatTools(body)
+		}
+		return nil, "", failure
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
@@ -344,12 +356,15 @@ func (s *Service) generateImage(ctx context.Context, c Config, prompt string) ([
 		return nil, err
 	}
 	defer cancel()
-	base, key := imageConnection(c)
 	body := map[string]any{"model": c.ImageModel, "prompt": prompt, "n": 1, "size": c.ImageSize}
 	if c.ImageOutputFormat != "" {
 		body["output_format"] = c.ImageOutputFormat
 	}
-	raw, _, err := s.request(ctx, "POST", endpoint(base, "/images/generations"), key, body, 32<<20)
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := s.requestImage(ctx, c, "/images/generations", "application/json", bytes.NewReader(payload))
 	if err != nil {
 		return nil, err
 	}
@@ -358,6 +373,67 @@ func (s *Service) generateImage(ctx context.Context, c Config, prompt string) ([
 		return nil, err
 	}
 	return checkRequestedImageFormat(data, c.ImageOutputFormat)
+}
+
+// ImageResponseLimit bounds both the internal gateway and external image responses.
+const ImageResponseLimit = 32 << 20
+
+// SiteImageGateway runs an Images request in the site's own process. Its
+// caller supplies the operator and group from the saved configuration.
+type SiteImageGateway func(ctx context.Context, owner, groupID int64, path, contentType string, body io.Reader) (*http.Response, error)
+
+func (s *Service) SetSiteImageGateway(fn SiteImageGateway) {
+	s.siteImageGateway.Store(&fn)
+}
+
+func (s *Service) getSiteImageGateway() SiteImageGateway {
+	if gateway := s.siteImageGateway.Load(); gateway != nil {
+		return *gateway
+	}
+	return nil
+}
+
+func (c Config) usesSiteImageGateway() bool {
+	// Existing dedicated keys keep their restrictions until an explicit save.
+	return c.ImageAIConnection == "site" && c.ImageSiteAPIKeyID == 0
+}
+
+func imageConnectionReady(c Config) bool {
+	if c.ImageAIConnection == "site" {
+		if c.ImageSiteOwnerID <= 0 || c.ImageSiteGroupID <= 0 || c.ImageSiteAPIKeyID < 0 {
+			return false
+		}
+		if c.usesSiteImageGateway() {
+			return c.ImageBaseURL == "" && c.ImageAPIKey == ""
+		}
+	}
+	base, key := imageConnection(c)
+	return base != "" && key != ""
+}
+
+func (s *Service) requestImage(ctx context.Context, c Config, path, contentType string, body io.Reader) ([]byte, error) {
+	if c.ImageAIConnection == "site" && !imageConnectionReady(c) {
+		return nil, errors.New("请重新保存本站图片 AI 分组")
+	}
+	if !c.usesSiteImageGateway() {
+		base, key := imageConnection(c)
+		raw, _, err := s.requestBody(ctx, http.MethodPost, endpoint(base, path), key, body, contentType, ImageResponseLimit)
+		return raw, err
+	}
+	gateway := s.getSiteImageGateway()
+	if gateway == nil {
+		return nil, errors.New("本站图片 AI 服务尚未就绪")
+	}
+	// The in-process call does not pass through http.Client. Keep its timeout
+	// and any earlier QQ reply deadline, including while reading the result.
+	if s.http.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, s.http.Timeout)
+		defer cancel()
+	}
+	resp, err := gateway(ctx, c.ImageSiteOwnerID, c.ImageSiteGroupID, "/v1"+path, contentType, body)
+	raw, _, err := readModelResponse(resp, err, ImageResponseLimit)
+	return raw, err
 }
 
 func imageConnection(c Config) (string, string) {
@@ -420,25 +496,7 @@ func downloadImage(ctx context.Context, rawURL string) ([]byte, error) {
 	if err != nil || u.Scheme != "https" || u.User != nil {
 		return nil, errors.New("图片地址必须为公网 HTTPS")
 	}
-	tr := &http.Transport{TLSHandshakeTimeout: 10 * time.Second, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(addr)
-		if err != nil {
-			return nil, err
-		}
-		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-		if err != nil {
-			return nil, err
-		}
-		if len(ips) == 0 {
-			return nil, errors.New("图片域名无法解析")
-		}
-		for _, ip := range ips {
-			if !publicIP(ip.IP) {
-				return nil, errors.New("图片地址禁止访问内网")
-			}
-		}
-		return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
-	}}
+	tr := publicDownloadTransport()
 	defer tr.CloseIdleConnections()
 	client := &http.Client{Transport: tr, Timeout: 30 * time.Second, CheckRedirect: noRedirect}
 	req, err := http.NewRequestWithContext(ctx, "GET", rawURL, nil)
@@ -458,6 +516,28 @@ func downloadImage(ctx context.Context, rawURL string) ([]byte, error) {
 		return nil, errors.New("图片过大")
 	}
 	return data, err
+}
+
+func publicDownloadTransport() *http.Transport {
+	return &http.Transport{TLSHandshakeTimeout: 10 * time.Second, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		if len(ips) == 0 {
+			return nil, errors.New("图片域名无法解析")
+		}
+		for _, ip := range ips {
+			if !publicIP(ip.IP) {
+				return nil, errors.New("图片地址禁止访问内网")
+			}
+		}
+		return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+	}}
 }
 func normalizeImage(data []byte) ([]byte, error) {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
@@ -708,6 +788,9 @@ func (s *Service) Probe(ctx context.Context, kind string) (string, error) {
 }
 func (s *Service) probeConfig(ctx context.Context, c Config, kind string) (string, error) {
 	var err error
+	if (kind == "chat" || kind == "chat_flow" || kind == "tools") && c.Assistant.GeneralModel != "" {
+		c.ChatModel = c.Assistant.GeneralModel
+	}
 	if kind == "chat_flow" {
 		result, e := s.siteChatTurnOnce(ctx, c, []Message{{Role: "user", Content: "Call query_site_info with kind activity_rules, activity all, model empty and page 1. Do not generate or edit images."}})
 		if e != nil {
@@ -729,8 +812,7 @@ func (s *Service) probeConfig(ctx context.Context, c Config, kind string) (strin
 		return "QQ 凭据有效；请在测试群验证事件和消息权限。", err
 	}
 	if kind == "image" || kind == "image_edit" {
-		base, key := imageConnection(c)
-		if base == "" || key == "" || c.ImageModel == "" {
+		if !imageConnectionReady(c) || c.ImageModel == "" {
 			return "", errors.New("请先保存生图连接和模型")
 		}
 	} else if c.BaseURL == "" || c.APIKey == "" || c.ChatModel == "" {
@@ -741,6 +823,9 @@ func (s *Service) probeConfig(ctx context.Context, c Config, kind string) (strin
 		return "图片编辑接口测试成功（已调用付费接口，不发送到群）。", err
 	}
 	if kind == "vision" {
+		if c.Assistant.VisionModel != "" {
+			c.ChatModel = c.Assistant.VisionModel
+		}
 		result, _, _, err := s.chat(ctx, c, []Message{{Role: "user", Content: "Describe the color and shape in this image in one short sentence.", Images: []string{probeImage()}}})
 		if err != nil {
 			return "", err
@@ -761,13 +846,24 @@ func (s *Service) probeConfig(ctx context.Context, c Config, kind string) (strin
 	}
 	if kind == "image" {
 		_, err = s.generateImage(ctx, c, "A small blue circle on a white background, minimal illustration.")
-		return "生图测试成功（使用站长 API Key，可能产生费用）。", err
+		return "生图测试成功（已调用付费接口，不发送到群）。", err
 	}
-	if kind != "chat" {
+	if kind == "fallback" {
+		next, ok := assistantFallback(c, "timeout")
+		if !ok {
+			return "", errors.New("请先保存与主模型不同的备用模型或连接")
+		}
+		c = next
+	} else if kind != "chat" {
 		return "", errors.New("未知测试类型")
 	}
 	result, _, _, err := s.chat(ctx, c, []Message{{Role: "user", Content: "Reply with OK."}})
-	return limitText(result, 300), err
+	for _, secret := range []string{c.AppSecret, c.APIKey, c.ImageAPIKey, c.FallbackAPIKey} {
+		if secret != "" {
+			result = strings.ReplaceAll(result, secret, "[redacted]")
+		}
+	}
+	return limitText(redactAssistantText(result), 300), err
 }
 
 func probeImage() string {

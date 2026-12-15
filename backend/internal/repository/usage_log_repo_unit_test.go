@@ -65,3 +65,27 @@ func TestBuildUsageLogBatchInsertQuery_UsesConflictDoNothing(t *testing.T) {
 	require.Contains(t, query, "ON CONFLICT (request_id, api_key_id) DO NOTHING")
 	require.NotContains(t, strings.ToUpper(query), "DO UPDATE")
 }
+
+func TestPrepareUsageLogInsert_OnlyQQBotImageOwnerCanOmitKey(t *testing.T) {
+	image, public := service.QQBotImageEndpoint, "/v1/images/generations"
+	key := usageColumnArgIndex(t, "api_key_id")
+	for _, tc := range []struct {
+		name      string
+		owner, id int64
+		endpoint  *string
+		want      any
+	}{
+		{"internal image", 7, 0, &image, nil},
+		{"real key", 7, 19, &image, int64(19)},
+		{"public image", 7, 0, &public, int64(0)},
+		{"no endpoint", 7, 0, nil, int64(0)},
+		{"no user", 0, 0, &image, int64(0)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prepared := prepareUsageLogInsert(&service.UsageLog{
+				UserID: tc.owner, APIKeyID: tc.id, InboundEndpoint: tc.endpoint,
+			})
+			require.Equal(t, tc.want, prepared.args[key])
+		})
+	}
+}

@@ -34,7 +34,8 @@ export interface QQModerationRecord {
   created_at: string; mute_status: string; recall_total: number; recall_succeeded: number; pending: number; error: string
 }
 export interface QQAutonomousConfig {
-  reply_mode?: 'quiet' | 'natural' | 'active' | 'always'; merge_seconds?: number; input_token_budget?: number
+  name_policy?: '' | 'direct' | 'any'
+  reply_mode?: 'quiet' | 'assistant' | 'natural' | 'active' | 'always'; merge_seconds?: number; input_token_budget?: number
   inherit_groups?: boolean; enabled: boolean; groups: string[]; names: string[]; topics: string[]
   sample_percent: number; cooldown_seconds: number; min_messages: number
   member_cooldown_seconds: number; hourly_replies: number; daily_replies: number; daily_calls: number
@@ -54,10 +55,43 @@ export function defaultHealthNotificationConfig(): QQHealthNotificationConfig {
     ttft_seconds: 10, failure_minutes: 3, recovery_minutes: 2, cooldown_minutes: 30 }
 }
 export interface QQGroupPolicy {
+  persona?: string
+  emoji_style?: '' | 'none' | 'casual'
+  reply_mode?: '' | QQAutonomousConfig['reply_mode']
+  name_policy?: QQAutonomousConfig['name_policy']
+  reply_length?: '' | 'short' | 'detailed'
+  knowledge_scope?: '' | 'off' | 'categories'
+  knowledge_categories?: string[]
   disable_pet?: boolean; disable_autonomous?: boolean; disable_moderation?: boolean; group_id: string; label: string; disable_chat: boolean; disable_images: boolean
   disable_activities: boolean; disable_notifications: boolean; chat_daily_limit: number | null; image_daily_limit: number | null
 }
+export interface QQAssistantConfig {
+  direct_merge_seconds?: number
+  general_model: string
+  code_model: string
+  reasoning_model: string
+  vision_model: string
+  ambient_model: string
+  fallback_model: string
+  fallback_url: string
+  fallback_protocol: '' | 'chat_completions' | 'responses'
+  history_tokens: number
+  member_memory: boolean
+  group_summary: boolean
+  web_search: boolean
+  web_read: boolean
+  embedding_model: string
+}
+export function defaultAssistantConfig(): QQAssistantConfig {
+  return { direct_merge_seconds: 1, general_model: '', code_model: '', reasoning_model: '', vision_model: '', ambient_model: '',
+    fallback_model: '', fallback_url: '', fallback_protocol: '', history_tokens: 0,
+    member_memory: false, group_summary: false, web_search: false, web_read: false, embedding_model: '' }
+}
 export interface QQBotConfig {
+  assistant?: QQAssistantConfig
+  fallback_api_key?: string
+  fallback_api_key_set?: boolean
+  clear_fallback_api_key?: boolean
   setup_warning?: string
   _version?: string
   notification_quiet_hours?: { enabled: boolean; start_hour: number; end_hour: number }
@@ -100,13 +134,21 @@ export interface QQRecentMember {
 }
 export interface QQMemberOption extends QQRecentMember { group_label: string }
 export interface QQMemberPage { group_context?: QQGroupDisplayContext; app_id: string; items: QQMemberOption[]; total: number; page: number; page_size: number }
-export type QQSiteQueryKind = 'model_price' | 'channel_status' | 'activity_rules' | 'account_balance' | 'today_usage' | 'lottery_chances'
+export type QQSiteQueryKind = 'model_price' | 'channel_status' | 'activity_rules' | 'account_balance' | 'today_usage' | 'lottery_chances' | 'checkin_status' | 'binding_status' | 'recent_orders' | 'cost_analysis' | 'reward_summary' | 'invite_progress' | 'growth_progress' | 'stable_models' | 'coding_options'
 export type QQSiteQueryStatus = 'succeeded' | 'not_found' | 'unavailable' | 'failed'
 export interface QQSiteQueryDecision {
   kind: QQSiteQueryKind; model: string; activity: string; page: number
   status: QQSiteQueryStatus; error_code: string; duration_ms: number
 }
 export interface QQChatExecution {
+  route?: string
+  model?: string
+  fallback?: boolean
+  primary_error?: string
+  source_count?: number
+  web_status?: string
+  retrieval?: string
+  knowledge_hits?: number
   attempts: number
   retries: number
   usage_complete: boolean
@@ -116,12 +158,43 @@ export interface QQAutonomousExecution {
   mode?: string; batch_messages?: number; model_started?: boolean; model_ms?: number
   input_estimate?: { system: number; knowledge: number; history: number; current: number; images: number; total: number; removed: number }
 }
-export interface QQChatPreviewRequest { group_id: string; member_id?: string; question: string }
+export interface QQChatPreviewRequest { group_id: string; member_id?: string; question: string; history?: { question: string; answer: string }[] }
 export interface QQChatPreviewResult {
+  actual_cost?: number
+  can_continue?: boolean
+  route?: string
+  private?: boolean
+  web_sources?: { title: string; url: string; age?: string }[]
   text: string; action: string; input_tokens: number; output_tokens: number; duration_ms: number
   knowledge_sources: { id: string; title: string; url: string; updated_at: string }[]
   query?: QQSiteQueryDecision
   chat_execution?: QQChatExecution
+}
+export type QQLabScene = 'direct' | 'ambient' | 'image'
+export type QQLabAction = 'chat' | 'silence' | 'command' | 'query' | 'confirm' | 'guide' | 'web' | 'ambient' | 'memory' | 'summary'
+export interface QQReviewScope { app_id: string; sandbox: boolean; group_id: string }
+export interface QQReviewCase {
+  id?: string; question: string; scene: QQLabScene; expected?: QQLabAction | ''; expected_text?: string
+  history?: QQChatPreviewRequest['history']
+}
+export interface QQLabDraft {
+  system_prompt?: string; chat_model?: string; max_output_tokens?: number; history_messages?: number
+  routing?: Pick<QQAssistantConfig, 'general_model' | 'code_model' | 'reasoning_model' | 'vision_model' | 'ambient_model' | 'history_tokens'>
+  site_knowledge?: QQSiteKnowledgeConfig; policy?: QQGroupPolicy; autonomous?: QQAutonomousConfig; custom_commands?: QQBotCustomCommand[]
+}
+export interface QQLabRequest extends QQReviewScope {
+  cases: QQReviewCase[]; draft?: QQLabDraft; versions?: Record<string, string>; confirm_live?: boolean
+}
+export interface QQLabTrace {
+  action: QQLabAction; reason?: string; route?: string; command?: string; model?: string; knowledge?: string[]
+  history_turns: number; match?: boolean; text_match?: boolean; answer?: QQChatPreviewResult; error?: string
+}
+export interface QQLabComparison { saved: QQLabTrace; draft?: QQLabTrace }
+export interface QQAnswerReview {
+  id: string; reason: string; question: string; answer: string; model: string; route: string; knowledge?: string[]; at: string
+}
+export interface QQAnswerQuality {
+  counts: Record<string, number>; answers: number; reviews: QQAnswerReview[]; failures: QQAnswerReview[]; cases: QQReviewCase[]
 }
 export interface QQBotRuntime {
   recent_members?: QQRecentMember[]
@@ -310,16 +383,17 @@ export interface QQRewardReport {
 export interface QQGroupDisplayContext { app_id: string; sandbox: boolean; labels: Record<string, string> }
 export interface QQGroupInfo { app_id: string; sandbox: boolean; group_id: string; name: string; status: 'available' | 'permission_required' | 'unavailable' | 'unconfigured' | 'rate_limited'; retry_after_seconds?: number }
 export interface QQSetupOptions {
+  can_edit_quota?: boolean
+  chat_key_status?: string
   groups: { id: number; name: string; models: string[]; platform?: string; chat_protocols?: ('chat_completions' | 'responses')[] }[]
   image_groups?: QQSetupOptions['groups']
-  current_image_quota?: number; current_image_used?: number
   frontend_url: string; email_configured: boolean; current_quota: number; current_used: number
 }
 export interface QQSetupCheck { code: string; status: 'ready' | 'blocked' | 'warning' | 'pending'; message: string; action: string }
 export interface QQSetupReadiness { checks: QQSetupCheck[]; ready: boolean; version: string }
 export interface QQSetupProbe { kind: string; status: 'ready' | 'blocked'; message: string; at: string }
 export interface QQActivityBundle { version: string; checkin: QQCheckinConfig; lottery: QQLotteryConfig; invite: QQInviteConfig; ranking: QQRankingConfig; budget: number | null }
-export interface QQSetupRequest { config: QQBotConfig; versions: Record<string, string>; sections: string[]; site_quota: number; regenerate_site_key?: boolean; image_site_quota?: number; regenerate_image_site_key?: boolean }
+export interface QQSetupRequest { config: QQBotConfig; versions: Record<string, string>; sections: string[]; site_quota: number; expected_site_quota?: number; regenerate_site_key?: boolean }
 export interface QQPetFit { x: number; y: number; scale: number }
 export interface QQPetProfile { name: string; alias: string; appearance: string; personality: string; food: string }
 export interface QQGroupPet { preview_id: string; adopted: boolean; profile: QQPetProfile & { fit: QQPetFit }; image: string; cues?: string[]; portrait_preview?: { id: string; image: string; appearance: string } }
@@ -356,6 +430,10 @@ export const qqbotAPI = {
   applyActivityTemplate: async (request: { version: string; template: 'light' | 'active'; budget: number; confirmed: boolean }) => (await apiClient.post<QQBotConfig>('/admin/qqbot/activity-templates', request)).data,
 
  groupInfo: async (appID: string, groupID: string, signal?: AbortSignal) => (await apiClient.get<QQGroupInfo>(`/admin/qqbot/groups/${encodeURIComponent(groupID)}/info`, { params: { app_id: appID }, signal, timeout: 10000 })).data,
+ assistantLab: async (params: QQLabRequest, signal?: AbortSignal) => (await apiClient.post<QQLabComparison[]>('/admin/qqbot/assistant-lab', params, { timeout: 200000, signal })).data,
+ answerQuality: async (params: QQReviewScope) => (await apiClient.get<QQAnswerQuality>('/admin/qqbot/answer-quality', { params })).data,
+ saveReviewCase: async (scope: QQReviewScope, item: QQReviewCase) => (await apiClient.post('/admin/qqbot/review-cases', { ...scope, case: item })).data,
+ deleteReviewCase: async (params: QQReviewScope, id: string) => (await apiClient.delete('/admin/qqbot/review-cases/' + encodeURIComponent(id), { params })).data,
  chatPreview: async (params: QQChatPreviewRequest) => (await apiClient.post<QQChatPreviewResult>('/admin/qqbot/chat-preview', params, { timeout: 180000 })).data,
  members: async (params: { app_id?: string; group_id?: string; member_id?: string; search?: string; page?: number; page_size?: number }) => (await apiClient.get<QQMemberPage>('/admin/qqbot/members', { params })).data,
  moderationRecords: async (params: Record<string, string | number>) => (await apiClient.get<QQModerationPage>('/admin/qqbot/moderation-records', { params })).data,
@@ -390,7 +468,7 @@ export const qqbotAPI = {
   deleteDiscoveredGroup: async (groupID: string) => (await apiClient.delete('/admin/qqbot/groups', { data: { group_id: groupID } })).data,
   bindings: async (search: string, page: number) => (await apiClient.get<QQAdminBindingsPage>('/admin/qqbot/bindings', { params: { search, page, page_size: 20 } })).data,
   unbind: async (binding: QQAdminBinding) => (await apiClient.delete(`/admin/qqbot/bindings/${binding.user_id}`, { data: { app_id: binding.app_id, member_id: binding.member_id, created_at: binding.created_at } })).data,
-  probe: async (kind: 'qq' | 'chat' | 'image' | 'vision' | 'tools' | 'image_edit') => (await apiClient.post<{message: string}>(`/admin/qqbot/test/${kind}`, {}, { timeout: 230000 })).data,
+  probe: async (kind: 'qq' | 'fallback' | 'chat' | 'image' | 'vision' | 'tools' | 'image_edit') => (await apiClient.post<{message: string}>(`/admin/qqbot/test/${kind}`, {}, { timeout: 230000 })).data,
   binding: async () => (await apiClient.get<QQBindingState>('/user/qqbot/binding')).data,
   createCode: async () => (await apiClient.post<QQBindingRequest>('/user/qqbot/binding-code')).data,
   confirm: async (member_id: string) => (await apiClient.post('/user/qqbot/binding-confirm', { member_id })).data,

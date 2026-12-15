@@ -544,6 +544,12 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		// Keep the image cache split in the existing usage_logs JSONB payload.
 		imageSizeBreakdown["image_cache_read_tokens"] = result.Usage.ImageCacheReadTokens
 	}
+	// Keep the real Images path throughout routing and moderation. Only the
+	// usage row needs a separate origin for this owner-billed, keyless request.
+	inboundEndpoint := input.InboundEndpoint
+	if apiKey.qqBotImage {
+		inboundEndpoint = QQBotImageEndpoint
+	}
 	usageLog := &UsageLog{
 		GroupPrice:               apiKey.billingGroupPrice(),
 		UserID:                   user.ID,
@@ -559,7 +565,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		ServiceTier:              result.ServiceTier,
 		ReasoningEffort:          result.ReasoningEffort,
 		RequestedReasoningEffort: coalesceRequestedReasoningEffort(result.RequestedReasoningEffort, result.ReasoningEffort),
-		InboundEndpoint:          optionalTrimmedStringPtr(input.InboundEndpoint),
+		InboundEndpoint:          optionalTrimmedStringPtr(inboundEndpoint),
 		UpstreamEndpoint:         optionalTrimmedStringPtr(input.UpstreamEndpoint),
 		InputTokens:              actualInputTokens,
 		OutputTokens:             result.Usage.OutputTokens,

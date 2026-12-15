@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -23,6 +22,14 @@ type scheduledTestPlanRepository struct {
 
 func NewScheduledTestPlanRepository(db *sql.DB) service.ScheduledTestPlanRepository {
 	return &scheduledTestPlanRepository{db: db}
+}
+
+// IntelligenceGroupPlatform lets the service choose a default effort even for
+// empty groups. validateTarget still checks the complete selection on writes.
+func (r *scheduledTestPlanRepository) IntelligenceGroupPlatform(ctx context.Context, id int64) (string, error) {
+	var platform string
+	err := r.db.QueryRowContext(ctx, `SELECT platform FROM groups WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&platform)
+	return platform, err
 }
 
 func (r *scheduledTestPlanRepository) Create(ctx context.Context, plan *service.ScheduledTestPlan) (*service.ScheduledTestPlan, error) {
@@ -242,6 +249,12 @@ func (r *scheduledTestPlanRepository) validateTarget(ctx context.Context, plan *
 		return fmt.Errorf("selected detection groups must be distinct, active and use one concrete platform")
 	}
 	if plan.Protection.Intelligence != nil {
+		models := plan.SelectedModelIDs()
+		for _, model := range models {
+			if !service.IsIntelligenceTextModel(model) {
+				return fmt.Errorf("智商监测需要指定具体的文本模型，无法检测 %s", model)
+			}
+		}
 		rows, err := r.db.QueryContext(ctx, `SELECT platform,model_allowlist FROM groups WHERE id=ANY($1)`, pq.Array(plan.GroupIDs))
 		if err != nil {
 			return err
@@ -253,8 +266,11 @@ func (r *scheduledTestPlanRepository) validateTarget(ctx context.Context, plan *
 			if err = rows.Scan(&platform, &raw); err != nil {
 				return err
 			}
-			if platform != "openai" {
-				return fmt.Errorf("标准智商监测需要 OpenAI 分组")
+			if !service.SupportsIntelligenceMonitoring(platform) {
+				return fmt.Errorf("平台 %s 不支持智商监测", platform)
+			}
+			if platform != service.PlatformOpenAI && plan.ReasoningEffort != "" {
+				return fmt.Errorf("平台 %s 的智商监测仅支持模型默认推理强度", platform)
 			}
 			var cfg service.GroupModelAllowlist
 			if len(raw) > 0 {
@@ -262,8 +278,8 @@ func (r *scheduledTestPlanRepository) validateTarget(ctx context.Context, plan *
 					return err
 				}
 			}
-			for _, model := range plan.SelectedModelIDs() {
-				if strings.Contains(model, "*") || !cfg.Allows(model) {
+			for _, model := range models {
+				if !cfg.Allows(model) {
 					return fmt.Errorf("受测模型 %s 未在所选分组中全部开放", model)
 				}
 			}

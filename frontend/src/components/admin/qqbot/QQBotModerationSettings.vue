@@ -1,5 +1,5 @@
 <template>
-  <section class="card space-y-4 p-6">
+  <section class="card space-y-4 p-4 sm:p-5">
     <h2 class="text-lg font-semibold">{{ t('qqbot.moderation.title') }}</h2>
     <p class="text-sm text-gray-500">{{ t('qqbot.moderation.help') }}</p>
     <p class="text-sm text-gray-500">{{ t('qqbot.moderation.permission') }}</p>

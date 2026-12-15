@@ -40,9 +40,10 @@ func (s *Service) referencedMessage(ctx context.Context, c Config, group, id str
 		return nil, nil
 	}
 	var ref botMessageReference
-	err := s.db.QueryRowContext(ctx, `SELECT content,is_image,shareable,image_job_id FROM qq_bot_message_references
+	err := s.db.QueryRowContext(ctx, `SELECT content,is_image,shareable,image_job_id FROM qq_bot_message_references r
  WHERE app_id=$1 AND group_id=$2 AND (ref_idx=$3 OR message_id=$3)
-	AND created_at>NOW()-INTERVAL '24 hours' ORDER BY created_at DESC LIMIT 1`, c.AppID, group, id).Scan(&ref.Content, &ref.Image, &ref.Shareable, &ref.ImageJobID)
+	AND NOT EXISTS(SELECT 1 FROM qq_bot_jobs j WHERE j.id=r.source_job_id AND j.conversation_sandbox<>$4)
+	AND created_at>NOW()-INTERVAL '24 hours' ORDER BY created_at DESC LIMIT 1`, c.AppID, group, id, c.Sandbox).Scan(&ref.Content, &ref.Image, &ref.Shareable, &ref.ImageJobID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -71,6 +72,10 @@ func (s *Service) rememberSentMessage(ctx context.Context, c Config, j Job, raw 
 	if sent.ID == "" {
 		return nil
 	}
+	if sensitiveAssistantText(content) {
+		shareable = false
+		content = redactAssistantText(content)
+	}
 	imageJobID := ""
 	if image {
 		imageJobID = j.ID
@@ -78,7 +83,7 @@ func (s *Service) rememberSentMessage(ctx context.Context, c Config, j Job, raw 
 	_, err := s.db.ExecContext(ctx, `INSERT INTO qq_bot_message_references(app_id,group_id,message_id,ref_idx,content,is_image,shareable,image_job_id,source_job_id)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(app_id,group_id,message_id)
  DO UPDATE SET ref_idx=EXCLUDED.ref_idx,content=EXCLUDED.content,is_image=EXCLUDED.is_image,shareable=EXCLUDED.shareable,image_job_id=EXCLUDED.image_job_id,source_job_id=EXCLUDED.source_job_id,created_at=NOW()`,
-		c.AppID, j.GroupID, sent.ID, sent.Ext.Reference, content, image, shareable, imageJobID, j.ID)
+		c.AppID, j.GroupID, sent.ID, sent.Ext.Reference, content, image, shareable && !j.Personalized, imageJobID, j.ID)
 	if err != nil {
 		return errors.New("消息已发送，但引用记录保存失败")
 	}
@@ -87,7 +92,7 @@ func (s *Service) rememberSentMessage(ctx context.Context, c Config, j Job, raw 
 		if sent.Ext.Reference != "" {
 			id = sent.Ext.Reference
 		}
-		entry := groupHistoryEntry{Speaker: "机器人", ID: groupHistoryID(c.AppID, j.GroupID, id), ReplyTo: groupHistoryID(c.AppID, j.GroupID, j.MessageID), Text: limitText(content, 1200)}
+		entry := groupHistoryEntry{Speaker: "机器人", MemberOnly: j.Personalized, ID: groupHistoryID(c.AppID, j.GroupID, id), ReplyTo: groupHistoryID(c.AppID, j.GroupID, j.MessageID), Text: limitText(content, 1200)}
 		member := j.MemberID
 		if j.Kind == "ambient_chat" && j.TriggerReason != "followup" {
 			// Shared ambient answers can mention other participants. Never reuse

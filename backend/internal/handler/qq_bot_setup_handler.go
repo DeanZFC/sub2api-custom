@@ -7,6 +7,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/gin-gonic/gin"
 	"net/http"
+	"slices"
 	"time"
 )
 
@@ -53,10 +54,21 @@ func (h *QQBotHandler) SaveSetup(c *gin.Context) {
 		response.Unauthorized(c, "请先登录")
 		return
 	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
-	var req qqbot.SetupRequest
-	if c.ShouldBindJSON(&req) != nil {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, qqBotConfigBodyLimit)
+	// An omitted or null cap must never silently opt into unlimited spending.
+	var input struct {
+		qqbot.SetupRequest
+		Quota *float64 `json:"site_quota"`
+	}
+	if c.ShouldBindJSON(&input) != nil {
 		response.BadRequest(c, "配置格式不正确")
+		return
+	}
+	req := input.SetupRequest
+	if input.Quota != nil {
+		req.SiteQuota = *input.Quota
+	} else if req.ExpectedSiteQuota != nil || (slices.Contains(req.Sections, "chat") && req.Config.AIConnection == "site") {
+		response.BadRequest(c, "请明确填写聊天预算，0 表示不限额")
 		return
 	}
 	out, err := h.bot.SaveSetup(c.Request.Context(), subject.UserID, req)

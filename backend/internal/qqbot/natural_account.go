@@ -40,8 +40,11 @@ func naturalAccountCommand(text string) string {
 // Apply the same privacy rule before retaining either group history or short
 // operator-facing member hints, including command arguments on later lines.
 func privateCommandText(text string, customCommands ...CustomCommand) bool {
+	if sensitiveAssistantText(text) {
+		return true
+	}
 	for _, line := range strings.Split(text, "\n") {
-		if cmd, _ := command(line, customCommands...); cmd != "" || naturalAccountCommand(line) != "" || containsRewardCode(line) {
+		if cmd, _ := command(line, customCommands...); cmd != "" || naturalAccountCommand(line) != "" || privateAssistantRequest(line) || containsRewardCode(line) {
 			return true
 		}
 	}

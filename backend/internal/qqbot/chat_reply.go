@@ -48,11 +48,12 @@ func groupHistoryReplyText(text string) (string, bool) {
 		break
 	}
 	var entry struct {
-		Speaker  string  `json:"speaker"`
-		Nickname string  `json:"nickname,omitempty"`
-		ID       string  `json:"id,omitempty"`
-		ReplyTo  string  `json:"reply_to,omitempty"`
-		Text     *string `json:"text"`
+		Speaker    string  `json:"speaker"`
+		Nickname   string  `json:"nickname,omitempty"`
+		ID         string  `json:"id,omitempty"`
+		ReplyTo    string  `json:"reply_to,omitempty"`
+		MemberOnly bool    `json:"member_only,omitempty"`
+		Text       *string `json:"text"`
 	}
 	d := json.NewDecoder(strings.NewReader(raw))
 	d.DisallowUnknownFields()

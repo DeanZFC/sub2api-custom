@@ -75,6 +75,11 @@ func UserID(v int64) predicate.APIKey {
 	return predicate.APIKey(sql.FieldEQ(FieldUserID, v))
 }
 
+// QqBotManaged applies equality check predicate on the "qq_bot_managed" field. It's identical to QqBotManagedEQ.
+func QqBotManaged(v bool) predicate.APIKey {
+	return predicate.APIKey(sql.FieldEQ(FieldQqBotManaged, v))
+}
+
 // Key applies equality check predicate on the "key" field. It's identical to KeyEQ.
 func Key(v string) predicate.APIKey {
 	return predicate.APIKey(sql.FieldEQ(FieldKey, v))
@@ -313,6 +318,16 @@ func UserIDIn(vs ...int64) predicate.APIKey {
 // UserIDNotIn applies the NotIn predicate on the "user_id" field.
 func UserIDNotIn(vs ...int64) predicate.APIKey {
 	return predicate.APIKey(sql.FieldNotIn(FieldUserID, vs...))
+}
+
+// QqBotManagedEQ applies the EQ predicate on the "qq_bot_managed" field.
+func QqBotManagedEQ(v bool) predicate.APIKey {
+	return predicate.APIKey(sql.FieldEQ(FieldQqBotManaged, v))
+}
+
+// QqBotManagedNEQ applies the NEQ predicate on the "qq_bot_managed" field.
+func QqBotManagedNEQ(v bool) predicate.APIKey {
+	return predicate.APIKey(sql.FieldNEQ(FieldQqBotManaged, v))
 }
 
 // KeyEQ applies the EQ predicate on the "key" field.

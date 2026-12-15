@@ -38,6 +38,10 @@ type Config struct {
 	BaseURL                  string                   `json:"base_url"`
 	APIKey                   string                   `json:"api_key"`
 	APIKeySet                bool                     `json:"api_key_set"`
+	Assistant                AssistantConfig          `json:"assistant"`
+	FallbackAPIKey           string                   `json:"fallback_api_key"`
+	FallbackAPIKeySet        bool                     `json:"fallback_api_key_set"`
+	ClearFallbackAPIKey      bool                     `json:"clear_fallback_api_key,omitempty"`
 	ChatModel                string                   `json:"chat_model"`
 	ChatProtocol             string                   `json:"chat_protocol"`
 	ImageEnabled             bool                     `json:"image_enabled"`
@@ -77,7 +81,7 @@ type Config struct {
 }
 
 func DefaultConfig() Config {
-	return Config{NotificationQuietHours: QuietHours{StartHour: 23, EndHour: 8}, Moderation: DefaultModerationConfig(), HealthNotifications: DefaultHealthNotificationConfig(), Autonomous: DefaultAutonomousConfig(), PriceNotifications: PriceNotificationConfig{Scheduled: true, Groups: []string{}}, AllowedGroups: []string{}, CustomCommands: []CustomCommand{}, ChatProtocol: "chat_completions", ImageSize: "1024x1024",
+	return Config{Assistant: AssistantConfig{DirectMergeSeconds: 1}, NotificationQuietHours: QuietHours{StartHour: 23, EndHour: 8}, Moderation: DefaultModerationConfig(), HealthNotifications: DefaultHealthNotificationConfig(), Autonomous: DefaultAutonomousConfig(), PriceNotifications: PriceNotificationConfig{Scheduled: true, Groups: []string{}}, AllowedGroups: []string{}, CustomCommands: []CustomCommand{}, ChatProtocol: "chat_completions", ImageSize: "1024x1024",
 		SystemPrompt:    "你是 CTAV 群助手。用简洁、友好的中文回答。签到、绑定和奖励由固定指令处理，你不能修改账户或余额。",
 		MaxOutputTokens: 2048, HistoryMessages: 12, DailyChatLimit: 30, DailyImageLimit: 2,
 		TotalDailyChatLimit: 500, TotalDailyImageLimit: 20, CooldownSeconds: 5, InviteDailyLimit: 10,
@@ -88,6 +92,8 @@ func (c Config) Public() Config {
 	c.SectionVersions = configVersions(c)
 	c.AppSecretSet = c.AppSecret != ""
 	c.APIKeySet = c.APIKey != ""
+	c.FallbackAPIKeySet = c.FallbackAPIKey != ""
+	c.FallbackAPIKey = ""
 	c.ImageAPIKeySet = c.ImageAPIKey != ""
 	c.AppSecret = ""
 	c.APIKey = ""
@@ -165,10 +171,19 @@ type Message struct {
 // ChatExecution records bounded upstream chat attempts. UsageComplete is false
 // when one or more attempts did not provide reliable token usage.
 type ChatExecution struct {
-	Attempts      int    `json:"attempts"`
-	Retries       int    `json:"retries"`
-	UsageComplete bool   `json:"usage_complete"`
-	LastErrorCode string `json:"last_error_code,omitempty"`
+	KnowledgeTitles []string `json:"knowledge_titles,omitempty"`
+	Route           string   `json:"route,omitempty"`
+	Model           string   `json:"model,omitempty"`
+	Fallback        bool     `json:"fallback,omitempty"`
+	PrimaryError    string   `json:"primary_error,omitempty"`
+	SourceCount     int      `json:"source_count,omitempty"`
+	WebStatus       string   `json:"web_status,omitempty"`
+	KnowledgeHits   int      `json:"knowledge_hits,omitempty"`
+	Retrieval       string   `json:"retrieval,omitempty"`
+	Attempts        int      `json:"attempts"`
+	Retries         int      `json:"retries"`
+	UsageComplete   bool     `json:"usage_complete"`
+	LastErrorCode   string   `json:"last_error_code,omitempty"`
 }
 
 // MarshalJSON keeps ordinary turns compatible with the existing API payload,
@@ -198,35 +213,38 @@ func (m Message) MarshalJSON() ([]byte, error) {
 }
 
 type Job struct {
-	MemberName      string          `json:"member_name,omitempty"`
-	AutonomousData  json.RawMessage `json:"autonomous_data,omitempty"`
-	SiteQuery       json.RawMessage `json:"site_query,omitempty"`
-	ImageDecision   json.RawMessage `json:"image_decision,omitempty"`
-	ChatExecution   json.RawMessage `json:"chat_execution,omitempty"`
-	PetReply        bool            `json:"-"`
-	TransientReply  bool            `json:"-"`
-	TriggerReason   string          `json:"trigger_reason"`
-	DecisionReason  string          `json:"decision_reason"`
-	SuppressMention bool            `json:"-"`
-	ShareHistory    bool            `json:"-"`
-	ReplyReference  string          `json:"-"`
-	ID              string          `json:"id"`
-	AppID           string          `json:"app_id"`
-	EventType       string          `json:"event_type"`
-	GroupID         string          `json:"group_id"`
-	MemberID        string          `json:"member_id"`
-	MessageID       string          `json:"-"`
-	Payload         json.RawMessage `json:"-"`
-	Kind            string          `json:"kind"`
-	Status          string          `json:"status"`
-	ResultText      string          `json:"-"`
-	Image           []byte          `json:"-"`
-	ImageType       string          `json:"-"`
-	Error           string          `json:"error"`
-	InputTokens     int64           `json:"input_tokens"`
-	OutputTokens    int64           `json:"output_tokens"`
-	CreatedAt       time.Time       `json:"created_at"`
-	FinishedAt      *time.Time      `json:"finished_at"`
+	// Nil for legacy jobs and notifications with their own environment checks.
+	ConversationSandbox *bool           `json:"-"`
+	MemberName          string          `json:"member_name,omitempty"`
+	AutonomousData      json.RawMessage `json:"autonomous_data,omitempty"`
+	SiteQuery           json.RawMessage `json:"site_query,omitempty"`
+	ImageDecision       json.RawMessage `json:"image_decision,omitempty"`
+	ChatExecution       json.RawMessage `json:"chat_execution,omitempty"`
+	PetReply            bool            `json:"-"`
+	TransientReply      bool            `json:"-"`
+	TriggerReason       string          `json:"trigger_reason"`
+	DecisionReason      string          `json:"decision_reason"`
+	SuppressMention     bool            `json:"-"`
+	ShareHistory        bool            `json:"-"`
+	Personalized        bool            `json:"-"`
+	ReplyReference      string          `json:"-"`
+	ID                  string          `json:"id"`
+	AppID               string          `json:"app_id"`
+	EventType           string          `json:"event_type"`
+	GroupID             string          `json:"group_id"`
+	MemberID            string          `json:"member_id"`
+	MessageID           string          `json:"-"`
+	Payload             json.RawMessage `json:"-"`
+	Kind                string          `json:"kind"`
+	Status              string          `json:"status"`
+	ResultText          string          `json:"-"`
+	Image               []byte          `json:"-"`
+	ImageType           string          `json:"-"`
+	Error               string          `json:"error"`
+	InputTokens         int64           `json:"input_tokens"`
+	OutputTokens        int64           `json:"output_tokens"`
+	CreatedAt           time.Time       `json:"created_at"`
+	FinishedAt          *time.Time      `json:"finished_at"`
 }
 type Binding struct {
 	AppID     string    `json:"app_id"`

@@ -5,13 +5,15 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"html"
+	"slices"
+	"sort"
+	"strings"
+
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 	"github.com/Wei-Shaw/sub2api/internal/qqbot"
-	"html"
-	"sort"
-	"strings"
 )
 
 type qqBotSiteAI struct {
@@ -166,120 +168,193 @@ func (p *qqBotSiteAI) Options(ctx context.Context, owner int64, c qqbot.Config) 
 		}
 	}
 	if c.SiteAPIKeyID > 0 {
-		if key, e := p.keys.GetByID(ctx, c.SiteAPIKeyID); e == nil && key.UserID == c.SiteOwnerID {
+		key, e := p.managedKey(ctx, c.SiteAPIKeyID)
+		out.ChatKeyStatus = qqChatKeyStatus(c, key, e)
+		if e == nil && key != nil && key.UserID == c.SiteOwnerID {
+			out.CanEditQuota = key.UserID == owner && (out.ChatKeyStatus == "ready" || out.ChatKeyStatus == "exhausted")
 			out.CurrentQuota = key.Quota
 			out.CurrentUsed = key.QuotaUsed
 		}
 	}
-	if c.ImageSiteAPIKeyID > 0 {
-		if key, e := p.keys.GetByID(ctx, c.ImageSiteAPIKeyID); e == nil && key.UserID == c.ImageSiteOwnerID {
-			out.CurrentImageQuota = key.Quota
-			out.CurrentImageUsed = key.QuotaUsed
-		}
-	}
 	return out, nil
 }
-func (p *qqBotSiteAI) Prepare(ctx context.Context, tx *sql.Tx, owner, groupID int64, quota float64, old qqbot.Config) (qqbot.SiteAIConnection, error) {
-	return p.prepare(ctx, tx, owner, groupID, quota, old, false)
+
+// Cheap local status for the dashboard. No platform/model probes or option enumeration.
+func (p *qqBotSiteAI) ChatKeyStatus(ctx context.Context, c qqbot.Config) string {
+	if c.SiteAPIKeyID <= 0 {
+		return "missing"
+	}
+	if p.keys == nil {
+		return "unknown"
+	}
+	key, err := p.managedKey(ctx, c.SiteAPIKeyID)
+	return qqChatKeyStatus(c, key, err)
 }
 
-func (p *qqBotSiteAI) PrepareImage(ctx context.Context, tx *sql.Tx, owner, groupID int64, quota float64, old qqbot.Config) (qqbot.SiteAIConnection, error) {
-	return p.prepare(ctx, tx, owner, groupID, quota, old, true)
+// Report only a bounded health code. Reading options never creates or rotates
+// a managed credential, sends a model request, or resets a spending limit.
+func qqChatKeyStatus(c qqbot.Config, key *APIKey, err error) string {
+	switch {
+	case errors.Is(err, ErrAPIKeyNotFound) || (err == nil && key == nil):
+		return "missing"
+	case err != nil:
+		return "unknown"
+	case key.UserID != c.SiteOwnerID || key.GroupID == nil || *key.GroupID != c.SiteGroupID || c.APIKey == "" || key.Key != APIKeyStoredValue(c.APIKey):
+		return "mismatch"
+	case key.IsExpired() || key.Status == StatusAPIKeyExpired:
+		return "expired"
+	case key.IsQuotaExhausted() || key.Status == StatusAPIKeyQuotaExhausted:
+		return "exhausted"
+	case !key.IsActive():
+		return "disabled"
+	default:
+		return "ready"
+	}
 }
 
-func (p *qqBotSiteAI) prepare(ctx context.Context, tx *sql.Tx, owner, groupID int64, quota float64, old qqbot.Config, image bool) (qqbot.SiteAIConnection, error) {
+// QQBotImageEndpoint distinguishes user-billed QQ images from system probes
+// and requests authenticated by a persisted API key.
+const QQBotImageEndpoint = "/internal/qqbot/images"
+
+func (p *qqBotSiteAI) ValidateImageGroup(ctx context.Context, owner, groupID int64) error {
+	_, err := p.keys.QQBotImageAccess(ctx, owner, groupID)
+	return err
+}
+
+// QQBotImageAccess loads current permissions on both save and execution. Only
+// the gateway's request-scoped billing data is needed, never a credential.
+func (s *APIKeyService) QQBotImageAccess(ctx context.Context, owner, groupID int64) (*APIKey, error) {
+	if owner <= 0 || groupID <= 0 {
+		return nil, errors.New("请选择本站生图分组")
+	}
+	user, err := s.userRepo.GetByID(ctx, owner)
+	if err != nil {
+		return nil, err
+	}
+	if user == nil || user.ID != owner || !user.IsActive() || user.DeletedAt != nil {
+		return nil, errors.New("本站图片 AI 的计费账号不可用")
+	}
+	group, err := s.loadBindableAPIKeyGroup(ctx, user, groupID)
+	if err != nil {
+		return nil, err
+	}
+	if !qqBotSiteImageGroupSupported(group) || group.ID != groupID {
+		return nil, errors.New("本站图片 AI 需要启用且允许生图的 OpenAI、Grok 或合成分组")
+	}
+	// Use the same field projection and per-user RPM override as normal
+	// gateway requests. Do not carry password or TOTP fields into the gateway.
+	snapshot := s.snapshotFromAPIKey(ctx, &APIKey{
+		UserID: owner, User: user, GroupID: &groupID, Group: group, Status: StatusActive,
+	})
+	access := s.snapshotToAPIKey("", snapshot)
+	access.qqBotImage = true
+	return access, nil
+}
+
+func (p *qqBotSiteAI) managedKey(ctx context.Context, id int64) (*APIKey, error) {
+	if reader, ok := p.keys.apiKeyRepo.(interface {
+		GetQQBotKeyByID(context.Context, int64) (*APIKey, error)
+	}); ok {
+		return reader.GetQQBotKeyByID(ctx, id)
+	}
+	return nil, errors.New("聊天连接存储未就绪")
+}
+
+func (p *qqBotSiteAI) Prepare(ctx context.Context, tx *sql.Tx, owner, groupID int64, quota float64, old qqbot.Config, expected *float64) (qqbot.SiteAIConnection, error) {
 	var out qqbot.SiteAIConnection
-	if groupID <= 0 {
+	if groupID <= 0 || owner <= 0 {
 		return out, errors.New("请选择本站分组")
 	}
 	user, err := p.users.GetByID(ctx, owner)
 	if err != nil {
 		return out, err
 	}
+	if user == nil || user.ID != owner || !user.IsActive() || user.DeletedAt != nil {
+		return out, errors.New("本站聊天的计费账号不可用")
+	}
 	group, err := p.keys.loadBindableAPIKeyGroup(ctx, user, groupID)
 	if err != nil {
 		return out, err
 	}
-	if image {
-		if !qqBotSiteImageGroupSupported(group) {
-			return out, errors.New("本站图片 AI 需要启用且允许生图的 OpenAI、Grok 或合成分组")
-		}
-	} else {
-		protocols := qqBotSiteChatProtocols(group.Platform)
-		if !group.IsActive() || len(protocols) == 0 {
-			return out, errors.New("本站 AI 需要启用且支持聊天接口的分组")
-		}
-		protocol := old.ChatProtocol
-		if protocol == "" {
-			protocol = "chat_completions"
-		}
-		supported := false
-		for _, candidate := range protocols {
-			if protocol == candidate {
-				supported = true
-				break
-			}
-		}
-		if !supported {
-			return out, fmt.Errorf("%s 分组不支持聊天接口 %s，请选择支持的接口模式", group.Platform, protocol)
-		}
+	protocols := qqBotSiteChatProtocols(group.Platform)
+	if group.ID != groupID || !group.IsActive() || len(protocols) == 0 {
+		return out, errors.New("本站 AI 需要启用且支持聊天接口的分组")
+	}
+	protocol := old.ChatProtocol
+	if protocol == "" {
+		protocol = "chat_completions"
+	}
+	if !slices.Contains(protocols, protocol) {
+		return out, fmt.Errorf("%s 分组不支持聊天接口 %s，请选择支持的接口模式", group.Platform, protocol)
 	}
 	out.BaseURL = p.baseURL
 	out.GroupID = groupID
 	out.OwnerID = owner
-	connection, previousGroup, previousKeyID, previousOwner, previousKey := old.AIConnection, old.SiteGroupID, old.SiteAPIKeyID, old.SiteOwnerID, old.APIKey
-	keyName := "QQ bot " + old.AppID
-	if image {
-		connection, previousGroup, previousKeyID, previousOwner, previousKey = old.ImageAIConnection, old.ImageSiteGroupID, old.ImageSiteAPIKeyID, old.ImageSiteOwnerID, old.ImageAPIKey
-		keyName = "QQ bot image " + old.AppID
-	}
-	if connection == "site" && previousGroup == groupID && previousKeyID > 0 {
-		key, e := p.keys.GetByID(ctx, previousKeyID)
-		if e != nil {
-			return out, errors.New("机器人专用 Key 不存在，请重新配置本站 AI")
+	if old.AIConnection == "site" && old.SiteGroupID == groupID && old.SiteAPIKeyID > 0 {
+		key, e := p.managedKey(ctx, old.SiteAPIKeyID)
+		if e != nil || key == nil {
+			return out, errors.New("聊天连接不存在，请在机器人设置中重新建立连接")
 		}
-		if key.UserID != previousOwner || key.Key != APIKeyStoredValue(previousKey) || key.GroupID == nil || *key.GroupID != groupID || previousKey == "" {
-			return out, errors.New("机器人专用 Key 身份不匹配")
+		if key.UserID != old.SiteOwnerID || key.Key != APIKeyStoredValue(old.APIKey) || key.GroupID == nil || *key.GroupID != groupID || old.APIKey == "" {
+			return out, errors.New("聊天连接与计费账号或分组不匹配")
 		}
-		if key.Status != StatusActive || key.IsExpired() || key.IsQuotaExhausted() {
-			return out, errors.New("机器人专用 Key 已停用或额度耗尽，请在 API Key 管理恢复或调整额度")
-		}
-		if quota != key.Quota {
-			return out, errors.New("已有专用 Key 的总额度请在 API Key 管理调整，不会通过重新保存重置用量")
+		if expected != nil {
+			if tx == nil || key.UserID != owner || *expected != key.Quota {
+				return out, qqbot.ErrConfigConflict
+			}
+			// Compare against the reviewed cap and the latest usage at write time.
+			// Never zero quota_used or revive a disabled/expired credential.
+			var updated int64
+			err = tx.QueryRowContext(ctx, `UPDATE api_keys SET quota=$1, status='active', updated_at=NOW()
+				WHERE id=$2 AND user_id=$3 AND group_id=$4 AND key=$5 AND quota=$6
+				AND qq_bot_managed AND deleted_at IS NULL AND status IN ('active','quota_exhausted')
+				AND (expires_at IS NULL OR expires_at>NOW()) AND ($1::numeric=0 OR $1::numeric>quota_used)
+				RETURNING id`, quota, key.ID, owner, groupID, key.Key, *expected).Scan(&updated)
+			if err != nil {
+				return out, errors.New("聊天预算保存失败，请刷新后核对连接。新额度须大于已用金额，或设为 0 取消限制")
+			}
+		} else {
+			if key.Status != StatusActive || key.IsExpired() || key.IsQuotaExhausted() {
+				return out, errors.New("聊天连接不可用，请在机器人设置调整预算或重新建立连接")
+			}
+			if quota != key.Quota {
+				return out, errors.New("聊天预算已变化，请刷新后重新确认")
+			}
 		}
 		out.OwnerID = key.UserID
 		out.KeyID = key.ID
-		out.Key = previousKey
+		out.Key = old.APIKey
 		return out, nil
+	}
+	if expected != nil || tx == nil {
+		return out, qqbot.ErrConfigConflict
 	}
 	// The dedicated key and encrypted bot configuration commit in the same SQL transaction.
 	// A validation failure or process crash cannot leave an active orphan key.
 	if err := p.keys.checkAPIKeyCreateLimits(ctx, owner); err != nil {
 		return out, err
 	}
-	if p.keys.cfg != nil && p.keys.cfg.APIKeyCreate.MaxActivePerUser > 0 {
-		// A setup may create chat and image keys in the same transaction. The
-		// repository's separate connection cannot see the first uncommitted key.
-		var count int64
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM api_keys WHERE user_id=$1 AND deleted_at IS NULL`, owner).Scan(&count); err != nil {
-			return out, fmt.Errorf("count api keys in setup: %w", err)
-		}
-		if count >= int64(p.keys.cfg.APIKeyCreate.MaxActivePerUser) {
-			return out, ErrAPIKeyCountExceeded
-		}
-	}
 	raw, err := p.keys.GenerateKey()
 	if err != nil {
 		return out, err
 	}
-	if err = tx.QueryRowContext(ctx, `INSERT INTO api_keys(user_id,key,name,group_id,status,quota) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`,
-		owner, APIKeyStoredValue(raw), html.EscapeString(keyName), groupID, StatusActive, quota).Scan(&out.KeyID); err != nil {
+	if err = tx.QueryRowContext(ctx, `INSERT INTO api_keys(user_id,key,name,group_id,status,quota,qq_bot_managed) VALUES($1,$2,$3,$4,$5,$6,TRUE) RETURNING id`,
+		owner, APIKeyStoredValue(raw), html.EscapeString("QQ bot "+old.AppID), groupID, StatusActive, quota).Scan(&out.KeyID); err != nil {
 		return out, err
 	}
 	out.Key = raw
 	return out, nil
 }
-func (p *qqBotSiteAI) Revoke(ctx context.Context, keyID, owner int64) error {
-	return p.keys.Delete(ctx, keyID, owner)
+func (p *qqBotSiteAI) Retire(ctx context.Context, tx *sql.Tx, id, owner int64) error {
+	// No match also covers a previously deleted key. An unrelated personal
+	// key must never be removed on a stale or mismatched bot configuration.
+	_, err := tx.ExecContext(ctx, `UPDATE api_keys SET key='__deleted__qq_' || id::text,
+		deleted_at=NOW(), updated_at=NOW() WHERE id=$1 AND user_id=$2 AND qq_bot_managed AND deleted_at IS NULL`, id, owner)
+	return err
 }
+
+func (p *qqBotSiteAI) Invalidate(ctx context.Context, key string) {
+	p.keys.InvalidateAuthCacheByKey(ctx, key)
+}
+
 func qqBotInternalBaseURL(port int) string { return fmt.Sprintf("http://127.0.0.1:%d/v1", port) }

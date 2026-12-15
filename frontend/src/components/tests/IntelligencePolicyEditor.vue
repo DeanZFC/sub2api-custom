@@ -19,9 +19,16 @@
           <legend class="input-label">{{ tr('group') }}</legend>
           <p class="input-hint mb-2">{{ tr('groupHint') }}</p>
           <div class="flex flex-wrap gap-2">
-            <label v-for="g in choices" :key="g.id" class="chip"
-              ><input v-model="groupIds" type="checkbox" :value="g.id" :disabled="busy" /> {{ g.name }}</label
-            >
+            <label v-for="g in choices" :key="g.id" class="chip">
+              <input
+                v-model="groupIds"
+                type="checkbox"
+                :value="g.id"
+                :disabled="busy || (!!platform && platform !== g.platform && !groupIds.includes(g.id))"
+              />
+              {{ g.name }}
+              <span class="text-xs text-gray-500 dark:text-dark-400">{{ platformDisplayName(g.platform) }}</span>
+            </label>
           </div>
           <label v-for="id in unavailableGroups" :key="id" class="chip text-amber-700 dark:text-amber-300">
             <input v-model="groupIds" type="checkbox" :value="id" :disabled="busy" />{{ groupName(id) }} ·
@@ -72,7 +79,7 @@
           <div class="mt-2 grid gap-2 sm:grid-cols-2">
             <label class="input-label"
               >{{ t('admin.tests.reasoningEffort') }}
-              <select v-model="effort" class="input w-full" data-intelligence-effort :disabled="busy || !coverage || scopePending">
+              <select v-model="effort" class="input w-full" data-intelligence-effort :disabled="busy || !coverage || scopePending || effortOptions.length === 1">
                 <option v-for="level in effortOptions" :key="level" :value="level">{{ effortLabel(level) }}</option>
               </select>
             </label>
@@ -149,6 +156,7 @@ import { adminAPI } from '@/api/admin'
 import { getIntelligenceWorkflow, intelligenceScope, type IntelligenceScope } from '@/api/admin/intelligence'
 import { qualityOperationsAPI } from '@/api/admin/qualityOperations'
 import Toggle from '@/components/common/Toggle.vue'
+import { isKnownPlatform, platformDisplayName } from '@/constants/platformCatalog'
 import type { AdminGroup, AccountListItem, IntelligenceQuestion, IntelligencePolicy, TestPlan, CreateTestPlanRequest } from '@/types'
 import { extractApiErrorMessage } from '@/utils/apiError'
 
@@ -180,9 +188,16 @@ const isolationDescription = computed(() => {
   if (modelIds.value.length === 1) return 'singleIsolation'
   return settings.value.pause_on_any ? 'pauseOnAnyHint' : 'modelIsolation'
 })
-const choices = computed(() => props.groups.filter((g) => g.status === 'active' && g.platform === 'openai'))
+// TypeSafe only provides classification. Composite routes have no single platform.
+const choices = computed(() => props.groups.filter((g) =>
+  g.status === 'active' && isKnownPlatform(g.platform) && g.platform !== 'typesafe',
+))
 const unavailableGroups = computed(() => groupIds.value.filter((id) => !choices.value.some((g) => g.id === id)))
 const selectedGroups = computed(() => choices.value.filter((g) => groupIds.value.includes(g.id)))
+const platform = computed(() => selectedGroups.value[0]?.platform)
+const validGroups = computed(() =>
+  selectedGroups.value.length === groupIds.value.length && selectedGroups.value.every((g) => g.platform === platform.value),
+)
 const groupName = (id: number) => props.groups.find((g) => g.id === id)?.name || '#' + id
 const defaultName = computed(() => [...selectedGroups.value.map((g) => g.name).join(' + ')].slice(0, 200).join(''))
 const availableModels = ref<string[]>([]),
@@ -197,35 +212,16 @@ const coverage = ref<IntelligenceScope>(),
   scopePending = ref(false),
   scopeError = ref(false)
 const effortOptions = computed(() => {
+  if (platform.value !== 'openai') return ['default']
   // Only older servers omit this field. An empty array means model default only.
   const levels = coverage.value?.reasoning_efforts ?? ['low', 'medium', 'high', preferredEffort.value]
   return [...new Set(['default', ...levels])]
 })
-const effortUnavailable = computed(() => !effortOptions.value.includes(preferredEffort.value))
+const effortUnavailable = computed(() => platform.value === 'openai' && !effortOptions.value.includes(preferredEffort.value))
 const effort = computed({
-  get: () => effortUnavailable.value ? 'default' : preferredEffort.value,
+  get: () => effortOptions.value.includes(preferredEffort.value) ? preferredEffort.value : 'default',
   set: (value: string) => { preferredEffort.value = value },
 })
-watch(
-  [groupIds, modelIds, excludedIds, catalogRefresh],
-  async ([groups, models, excluded], _, cleanup) => {
-    const request = new AbortController()
-    cleanup(() => request.abort())
-    coverage.value = undefined
-    scopeError.value = false
-    scopePending.value = !!groups.length && !!models.length
-    if (!scopePending.value) return
-    try {
-      const data = await intelligenceScope(groups, models, excluded, request.signal)
-      if (!request.signal.aborted) coverage.value = data
-    } catch {
-      if (!request.signal.aborted) scopeError.value = true
-    } finally {
-      if (!request.signal.aborted) scopePending.value = false
-    }
-  },
-  { immediate: true },
-)
 const eligible = computed(() => {
   const ids = new Set(coverage.value?.account_ids)
   return props.accounts.filter((a) => ids.has(a.id))
@@ -256,40 +252,26 @@ type Budget = { daily_requests: number; account_daily_requests: number; daily_to
 const budget = ref<Budget>()
 const limit = (n: number) => (n > 0 ? n.toLocaleString(locale.value) : tr('unlimited'))
 const validInt = (n: number, max: number) => Number.isInteger(n) && n > 0 && n <= max
+const canPreview = computed(
+  () =>
+    !catalogsLoading.value &&
+    !catalogError.value &&
+    validGroups.value &&
+    validInt(groupIds.value.length, 100) &&
+    validInt(modelIds.value.length, 16) &&
+    modelIds.value.every((m) => availableModels.value.includes(m)),
+)
 const canSave = computed(
   () =>
     props.catalogReady &&
     (!props.plan || props.plans.some((p) => p.id === props.plan?.id)) &&
-    !catalogsLoading.value &&
-    !catalogError.value &&
-    selectedGroups.value.length === groupIds.value.length &&
+    canPreview.value &&
     !scopePending.value &&
     !!coverage.value &&
-    validInt(groupIds.value.length, 100) &&
-    validInt(modelIds.value.length, 16) &&
-    modelIds.value.every((m) => availableModels.value.includes(m)) &&
     validInt(settings.value.interval_minutes, 1440) &&
     validInt(settings.value.cooldown_minutes, 1440) &&
     validInt(settings.value.recovery_passes, 10),
 )
-function glob(pattern: string, value: string) {
-  const parts = pattern.trim().toLowerCase().split('*')
-  let rest = value.toLowerCase()
-  if (parts.length === 1) return parts[0] === rest
-  if (!rest.startsWith(parts[0])) return false
-  rest = rest.slice(parts[0].length)
-  for (const part of parts.slice(1, -1)) {
-    const i = rest.indexOf(part)
-    if (i < 0) return false
-    rest = rest.slice(i + part.length)
-  }
-  return rest.endsWith(parts[parts.length - 1])
-}
-function groupModels(g: AdminGroup, candidates: string[]) {
-  const allow = g.model_allowlist
-  const names = [...new Set([...candidates, ...(allow?.models || [])].map((m) => m.trim()).filter((m) => m && !m.includes('*')))]
-  return names.filter((m) => candidates.some((p) => glob(p, m)) && (!allow?.enabled || allow.models.some((p) => glob(p, m))))
-}
 watch(
   [selectedGroups, catalogRefresh],
   async ([groups], _, cleanup) => {
@@ -299,14 +281,14 @@ watch(
     })
     availableModels.value = []
     catalogError.value = false
-    catalogsLoading.value = groups.length > 0
-    if (!groups.length) {
+    catalogsLoading.value = groups.length > 0 && validGroups.value
+    if (!catalogsLoading.value) {
       modelIds.value = []
       return
     }
     try {
       const catalogs = await Promise.all(
-        groups.map(async (g) => groupModels(g, await adminAPI.groups.getModelAllowlistCandidates(g.id, g.platform))),
+        groups.map((g) => adminAPI.groups.getModelAllowlistCandidates(g.id, g.platform, { intelligence: true })),
       )
       if (!valid) return
       const common = catalogs[0].filter((m) => catalogs.every((c) => c.includes(m)))
@@ -319,6 +301,26 @@ watch(
       }
     } finally {
       if (valid) catalogsLoading.value = false
+    }
+  },
+  { immediate: true },
+)
+watch(
+  [groupIds, modelIds, excludedIds, canPreview],
+  async ([groups, models, excluded, ready], _, cleanup) => {
+    const request = new AbortController()
+    cleanup(() => request.abort())
+    coverage.value = undefined
+    scopeError.value = false
+    scopePending.value = ready
+    if (!scopePending.value) return
+    try {
+      const data = await intelligenceScope(groups, models, excluded, request.signal)
+      if (!request.signal.aborted) coverage.value = data
+    } catch {
+      if (!request.signal.aborted) scopeError.value = true
+    } finally {
+      if (!request.signal.aborted) scopePending.value = false
     }
   },
   { immediate: true },
@@ -387,5 +389,8 @@ defineExpose({ refresh, busy, canSave })
 }
 .chip:has(:checked) {
   @apply border-primary-500 bg-primary-50 text-primary-800 dark:bg-primary-900/30 dark:text-primary-300;
+}
+.chip:has(:disabled) {
+  @apply cursor-not-allowed opacity-50;
 }
 </style>

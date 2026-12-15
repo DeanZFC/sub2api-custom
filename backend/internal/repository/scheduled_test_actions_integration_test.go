@@ -52,6 +52,7 @@ func TestScheduledTestActionsIntegration(t *testing.T) {
 		require.NoError(currentT, err)
 	}
 	exec(`CREATE TABLE users (id BIGINT PRIMARY KEY);
+CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT,updated_at TIMESTAMPTZ);
 CREATE TABLE accounts(id BIGINT PRIMARY KEY,name TEXT,platform TEXT NOT NULL DEFAULT 'openai',status TEXT NOT NULL DEFAULT 'active',schedulable BOOLEAN NOT NULL DEFAULT TRUE,extra JSONB NOT NULL DEFAULT '{}',updated_at TIMESTAMPTZ DEFAULT NOW(),deleted_at TIMESTAMPTZ);
 CREATE TABLE groups(id BIGINT PRIMARY KEY,name TEXT,model_allowlist JSONB NOT NULL DEFAULT '{}',platform TEXT NOT NULL DEFAULT 'openai',status TEXT NOT NULL DEFAULT 'active',deleted_at TIMESTAMPTZ,is_exclusive BOOLEAN NOT NULL DEFAULT FALSE,subscription_type TEXT NOT NULL DEFAULT 'standard');
 CREATE TABLE account_groups(account_id BIGINT NOT NULL REFERENCES accounts(id),group_id BIGINT NOT NULL REFERENCES groups(id),priority INTEGER NOT NULL DEFAULT 50,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(account_id,group_id));
@@ -92,10 +93,14 @@ INSERT INTO groups(id,name) VALUES(8,'Source and lower tier'),(9,'Unrelated memb
 		currentT = t
 		exec(`TRUNCATE scheduled_test_plans,scheduled_test_results,scheduled_test_plan_definitions,scheduled_test_protection_states,scheduled_test_managed_accounts,scheduled_test_votes,scheduler_outbox,scheduled_test_protection_events RESTART IDENTITY CASCADE`)
 		exec(`UPDATE accounts SET platform='openai',status='active',schedulable=TRUE,deleted_at=NULL,extra='{}';
-UPDATE groups SET platform='openai',status='active',deleted_at=NULL,is_exclusive=FALSE;
+UPDATE groups SET platform='openai',status='active',deleted_at=NULL,is_exclusive=FALSE,model_allowlist='{}';
 TRUNCATE user_allowed_groups,user_subscriptions,account_groups;
 INSERT INTO account_groups(account_id,group_id,priority) VALUES(62,8,71),(62,9,72),(63,8,73);`)
 	}
+	t.Run("intelligence platform and model selection", func(t *testing.T) {
+		reset(t)
+		testIntelligencePlatforms(t, ctx, db, plans, repo, pelicanID)
+	})
 	t.Run("intelligence routing and historical reviews", func(t *testing.T) { reset(t); testIntelligenceRouting(t, ctx, db, plans, repo, pelicanID) })
 	t.Run("immutable trigger evidence", func(t *testing.T) {
 		for _, combined := range []bool{false, true} {

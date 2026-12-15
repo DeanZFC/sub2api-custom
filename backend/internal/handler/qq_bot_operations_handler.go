@@ -15,7 +15,11 @@ func (h *QQBotHandler) SaveConfigSection(c *gin.Context) {
 	if !requireQQBotAdmin(c) {
 		return
 	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
+	limit := int64(256 << 10)
+	if c.Param("section") == "knowledge" || c.Param("section") == "groups" {
+		limit = qqBotConfigBodyLimit
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 	var req struct {
 		Version string          `json:"version"`
 		Config  json.RawMessage `json:"config"`

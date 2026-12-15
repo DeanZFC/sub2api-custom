@@ -118,6 +118,7 @@ type APIKeyMutation struct {
 	created_at            *time.Time
 	updated_at            *time.Time
 	deleted_at            *time.Time
+	qq_bot_managed        *bool
 	key                   *string
 	name                  *string
 	status                *string
@@ -414,6 +415,42 @@ func (m *APIKeyMutation) OldUserID(ctx context.Context) (v int64, err error) {
 // ResetUserID resets all changes to the "user_id" field.
 func (m *APIKeyMutation) ResetUserID() {
 	m.user = nil
+}
+
+// SetQqBotManaged sets the "qq_bot_managed" field.
+func (m *APIKeyMutation) SetQqBotManaged(b bool) {
+	m.qq_bot_managed = &b
+}
+
+// QqBotManaged returns the value of the "qq_bot_managed" field in the mutation.
+func (m *APIKeyMutation) QqBotManaged() (r bool, exists bool) {
+	v := m.qq_bot_managed
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldQqBotManaged returns the old "qq_bot_managed" field's value of the APIKey entity.
+// If the APIKey object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *APIKeyMutation) OldQqBotManaged(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldQqBotManaged is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldQqBotManaged requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldQqBotManaged: %w", err)
+	}
+	return oldValue.QqBotManaged, nil
+}
+
+// ResetQqBotManaged resets all changes to the "qq_bot_managed" field.
+func (m *APIKeyMutation) ResetQqBotManaged() {
+	m.qq_bot_managed = nil
 }
 
 // SetKey sets the "key" field.
@@ -1614,7 +1651,7 @@ func (m *APIKeyMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *APIKeyMutation) Fields() []string {
-	fields := make([]string, 0, 24)
+	fields := make([]string, 0, 25)
 	if m.created_at != nil {
 		fields = append(fields, apikey.FieldCreatedAt)
 	}
@@ -1626,6 +1663,9 @@ func (m *APIKeyMutation) Fields() []string {
 	}
 	if m.user != nil {
 		fields = append(fields, apikey.FieldUserID)
+	}
+	if m.qq_bot_managed != nil {
+		fields = append(fields, apikey.FieldQqBotManaged)
 	}
 	if m.key != nil {
 		fields = append(fields, apikey.FieldKey)
@@ -1703,6 +1743,8 @@ func (m *APIKeyMutation) Field(name string) (ent.Value, bool) {
 		return m.DeletedAt()
 	case apikey.FieldUserID:
 		return m.UserID()
+	case apikey.FieldQqBotManaged:
+		return m.QqBotManaged()
 	case apikey.FieldKey:
 		return m.Key()
 	case apikey.FieldName:
@@ -1760,6 +1802,8 @@ func (m *APIKeyMutation) OldField(ctx context.Context, name string) (ent.Value, 
 		return m.OldDeletedAt(ctx)
 	case apikey.FieldUserID:
 		return m.OldUserID(ctx)
+	case apikey.FieldQqBotManaged:
+		return m.OldQqBotManaged(ctx)
 	case apikey.FieldKey:
 		return m.OldKey(ctx)
 	case apikey.FieldName:
@@ -1836,6 +1880,13 @@ func (m *APIKeyMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetUserID(v)
+		return nil
+	case apikey.FieldQqBotManaged:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetQqBotManaged(v)
 		return nil
 	case apikey.FieldKey:
 		v, ok := value.(string)
@@ -2199,6 +2250,9 @@ func (m *APIKeyMutation) ResetField(name string) error {
 		return nil
 	case apikey.FieldUserID:
 		m.ResetUserID()
+		return nil
+	case apikey.FieldQqBotManaged:
+		m.ResetQqBotManaged()
 		return nil
 	case apikey.FieldKey:
 		m.ResetKey()

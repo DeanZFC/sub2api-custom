@@ -28,6 +28,7 @@ func IsWindowExpired(windowStart *time.Time, duration time.Duration) bool {
 }
 
 type APIKey struct {
+	qqBotImage      bool // Set only on the in-process QQ image gateway's request snapshot.
 	groupPrices     map[int64]GroupPrice
 	ID              int64
 	UserID          int64

@@ -151,7 +151,7 @@ func (s *ScheduledTestRunnerService) executePlanSnapshot(ctx context.Context, pl
 		}
 		catalog = make(map[int64]*Account, len(accounts))
 		for _, a := range accounts {
-			if a != nil && a.IntelligenceMonitoringEligible(started) {
+			if a.IntelligenceMonitoringEligible(started, plan.GroupIDs...) {
 				catalog[a.ID] = a
 			}
 		}

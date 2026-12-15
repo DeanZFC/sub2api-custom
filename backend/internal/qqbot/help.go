@@ -248,7 +248,25 @@ func helpText(c helpConfig, group string) string {
 	}
 	footer := "发送「帮助 指令名」查看用法。"
 	if !c.ChatDisabled && !c.groupPolicy(group).DisableChat && c.DailyChatLimit > 0 && c.TotalDailyChatLimit > 0 && c.groupLimit(group, "chat") > 0 {
-		footer += "聊天请 @机器人 + 问题。"
+		footer += "聊天请 @机器人 + 问题。可以直接问日常问题、写代码、翻译，或问「我今天用了多少？」"
+		var examples []string
+		if c.HistoryMessages > 0 {
+			if c.Assistant.MemberMemory {
+				examples = append(examples, "记住我用 Mac", "我的偏好", "忘记我")
+			}
+			if c.Assistant.GroupSummary {
+				examples = append(examples, "群聊总结")
+			}
+		}
+		if c.Assistant.WebSearch {
+			examples = append(examples, "联网搜索 Go 官方文档")
+		}
+		if c.Assistant.WebRead {
+			examples = append(examples, "总结这个链接 + 网址")
+		}
+		if len(examples) > 0 {
+			footer += "\n还可以 @我 说「" + strings.Join(examples, "」「") + "」。"
+		}
 	}
 	sections = append(sections, replySection{Lines: []string{footer}})
 	return renderReply("指令", sections...)

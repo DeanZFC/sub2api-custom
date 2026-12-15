@@ -113,12 +113,12 @@ func parseImageIntentReview(raw []byte, contentType string) (imageIntentReview, 
 // Review receives neither persona nor group history, only the current request,
 // explicitly quoted context and an owner-scoped pending plan.
 func (s *Service) reviewImageIntent(ctx context.Context, c Config, e Event, current string, input Message, ref *botMessageReference, pending *pendingImagePlan, action, prompt string, index int) (imageIntentReview, chatTurnResult, error) {
-	data := map[string]any{"current_message": current, "proposed_action": action, "proposed_prompt": prompt, "image_count": len(input.Images), "edit_image_index": index, "pending_plan": pending}
+	data := map[string]any{"current_message": redactAssistantText(current), "proposed_action": action, "proposed_prompt": redactAssistantText(prompt), "image_count": len(input.Images), "edit_image_index": index, "pending_plan": pending}
 	if ref != nil {
-		data["quoted_context"] = limitText(ref.Content, 2000)
+		data["quoted_context"] = limitText(redactAssistantText(ref.Content), 2000)
 	}
 	if parts, _ := eventParts(e); parts != "" {
-		data["attached_context"] = limitText(parts, 2000)
+		data["attached_context"] = limitText(redactAssistantText(parts), 2000)
 	}
 	raw, _ := json.Marshal(data)
 	reviewCtx, cancel := context.WithTimeout(ctx, 35*time.Second)

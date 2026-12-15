@@ -145,8 +145,7 @@ func (s *Service) reservePetPreview(ctx context.Context, app string, sandbox boo
 	} else if err = req.Profile.validate(c); err != nil {
 		return c, err
 	}
-	base, key := imageConnection(c)
-	if hasPrompt && (!c.ImageEnabled || c.groupPolicy(group).DisableImages || base == "" || key == "" || c.ImageModel == "") {
+	if hasPrompt && (!c.ImageEnabled || c.groupPolicy(group).DisableImages || !imageConnectionReady(c) || c.ImageModel == "") {
 		return c, errors.New("请先启用并保存本群可用的生图连接和模型")
 	}
 	result, err := tx.ExecContext(ctx, claimPetLeaseSQL, app, sandbox, group, token)

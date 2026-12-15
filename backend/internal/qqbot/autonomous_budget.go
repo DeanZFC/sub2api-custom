@@ -21,6 +21,8 @@ type AutonomousInputEstimate struct {
 }
 
 type AutonomousExecution struct {
+	Model            string                  `json:"model,omitempty"`
+	KnowledgeTitles  []string                `json:"knowledge_titles,omitempty"`
 	Mode             string                  `json:"mode"`
 	BatchMessages    int                     `json:"batch_messages"`
 	MergedHistoryIDs []string                `json:"merged_history_ids,omitempty"`

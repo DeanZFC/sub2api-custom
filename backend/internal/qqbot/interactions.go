@@ -100,8 +100,8 @@ func (s *Service) enqueueInteraction(ctx context.Context, c Config, p Payload) e
 	}
 	// For interaction jobs, message_id stores the outer event ID, which QQ's
 	// group send API requires as event_id. Never use the old help message ID.
-	_, err = tx.ExecContext(ctx, `INSERT INTO qq_bot_jobs(id,app_id,event_key,event_type,group_id,member_id,message_id,payload,created_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, randomID(), c.AppID, eventKey, interactionCreate, interaction.GroupID, interaction.MemberID, p.ID, string(raw), createdAt)
+	_, err = tx.ExecContext(ctx, `INSERT INTO qq_bot_jobs(id,app_id,event_key,event_type,group_id,member_id,message_id,payload,created_at,conversation_sandbox)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, randomID(), c.AppID, eventKey, interactionCreate, interaction.GroupID, interaction.MemberID, p.ID, string(raw), createdAt, c.Sandbox)
 	if err != nil {
 		return err
 	}

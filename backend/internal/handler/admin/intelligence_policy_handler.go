@@ -135,6 +135,31 @@ func (h *ScheduledTestHandler) ReviewIntelligenceArt(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"verdict": req.Verdict})
 }
 
+// Always use the saved platform and allowlist for a monitoring policy. The
+// general group editor can also request defaults for an unsaved platform.
+func (h *GroupHandler) intelligenceModelCandidates(c *gin.Context, groupID int64) {
+	if groupID <= 0 {
+		response.BadRequest(c, "a saved detection group is required")
+		return
+	}
+	ctx := c.Request.Context()
+	group, err := h.adminService.GetGroup(ctx, groupID)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	if group == nil || group.Status != service.StatusActive || !service.SupportsIntelligenceMonitoring(group.Platform) {
+		response.BadRequest(c, "请选择支持智商监测的启用分组")
+		return
+	}
+	accounts, err := h.adminService.ListAccountsForSchedulerScoreFilter(ctx, "", "", "", "", groupID, "")
+	if err != nil {
+		response.InternalError(c, "unable to load detection models")
+		return
+	}
+	response.Success(c, gin.H{"models": service.IntelligenceModelCandidates(group, accounts)})
+}
+
 // Preview the same targets and reasoning options used when saving the policy.
 func (h *GroupHandler) IntelligenceScope(c *gin.Context) {
 	var req struct {
@@ -147,11 +172,23 @@ func (h *GroupHandler) IntelligenceScope(c *gin.Context) {
 		return
 	}
 	scope, err := service.BuildIntelligenceScope(req.Groups, req.Models, req.Excluded, func(group int64) ([]service.Account, error) {
-		return h.adminService.ListAccountsForSchedulerScoreFilter(c.Request.Context(), service.PlatformOpenAI, "", "", "", group, "")
+		return h.adminService.ListAccountsForSchedulerScoreFilter(c.Request.Context(), "", "", "", "", group, "")
 	})
 	if err != nil {
 		response.InternalError(c, "unable to load detection scope")
 		return
+	}
+	// An empty group has no account from which to infer its protocol.
+	// Only OpenAI groups can use the catalog's fallback effort levels.
+	if len(scope.AccountIDs) == 0 && len(scope.ReasoningEfforts) > 0 {
+		group, err := h.adminService.GetGroup(c.Request.Context(), req.Groups[0])
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		if group == nil || group.Platform != service.PlatformOpenAI {
+			scope.ReasoningEfforts = []string{}
+		}
 	}
 	c.JSON(http.StatusOK, scope)
 }

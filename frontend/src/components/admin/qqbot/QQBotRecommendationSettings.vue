@@ -1,10 +1,13 @@
 <template>
   <div class="space-y-6">
     <p class="text-sm text-gray-500">{{ t('qqbot.recommendations.help') }}</p>
-    <p v-if="error" role="alert" class="rounded-lg bg-red-50 p-4 text-red-700 dark:bg-red-950">{{ error }}</p>
+    <p v-if="error" role="alert" class="rounded-lg bg-red-50 p-4 text-red-700 dark:bg-red-950 dark:text-red-300">
+      {{ error }}
+      <button v-if="!form" type="button" class="ml-2 underline" @click="load">{{ t('common.retry') }}</button>
+    </p>
     <p v-if="notice" role="status" class="rounded-lg bg-green-50 p-4 text-green-700 dark:bg-green-950">{{ notice }}</p>
     <p v-if="dirty" class="text-sm text-amber-700">{{ t('qqbot.workspace.unsaved') }}</p>
-    <div v-if="form" class="card space-y-5 p-6">
+    <fieldset v-if="form" class="card min-w-0 space-y-5 p-4 sm:p-5" :disabled="saving">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <h2 class="text-lg font-semibold">{{ t('qqbot.recommendations.title') }}</h2>
         <label class="flex items-center gap-2"><input v-model="form.enabled" data-testid="recommendations-enabled" type="checkbox" />{{ t('common.enabled') }}</label>
@@ -25,13 +28,13 @@
       </section>
       <button type="button" class="btn btn-secondary" data-testid="add-recommendation" :disabled="form.items.length >= maxItems" @click="addItem">{{ t('qqbot.recommendations.add') }}</button>
       <p class="text-sm text-gray-500">{{ t('qqbot.recommendations.usage') }}</p>
-      <button type="button" data-testid="save-recommendations" class="btn btn-primary" :disabled="saving || !dirty" @click="save">{{ t('common.save') }}</button>
-    </div>
+      <button type="button" data-testid="save-recommendations" class="btn btn-primary" :disabled="saving || !dirty" @click="save">{{ t(saving ? 'common.saving' : 'common.save') }}</button>
+    </fieldset>
     <p v-else-if="!error">{{ t('common.loading') }}</p>
   </div>
 </template>
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { qqbotAPI, type QQRecommendationConfig, type QQRecommendationItem } from '@/api/qqbot'
 import { useQQDraft } from './useQQDraft'
@@ -40,6 +43,8 @@ const { t } = useI18n()
 const maxItems = 30
 const form = ref<QQRecommendationConfig | null>(null)
 const { dirty, markSaved } = useQQDraft(form)
+const emit = defineEmits<{ dirty: [value: boolean] }>()
+watch(dirty, value => emit('dirty', value))
 const saving = ref(false)
 const error = ref('')
 const notice = ref('')
@@ -87,6 +92,7 @@ async function save() {
   }
 }
 async function load() {
+  error.value = ''
   try { form.value = normalize(await qqbotAPI.recommendationConfig()) }
   catch (e) { error.value = message(e) }
 }

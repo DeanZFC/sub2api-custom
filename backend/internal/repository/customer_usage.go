@@ -19,7 +19,7 @@ func NewCustomerUsageRepository(db *sql.DB) service.CustomerUsageRepository {
 
 func (r *customerUsageRepository) Key(ctx context.Context, userID, keyID int64) (*service.CustomerUsageKey, error) {
 	var key service.CustomerUsageKey
-	err := r.db.QueryRowContext(ctx, "SELECT id,name,status,deleted_at FROM api_keys WHERE user_id=$1 AND id=$2", userID, keyID).Scan(&key.ID, &key.Name, &key.Status, &key.DeletedAt)
+	err := r.db.QueryRowContext(ctx, "SELECT id,name,status,deleted_at FROM api_keys WHERE user_id=$1 AND NOT qq_bot_managed AND id=$2", userID, keyID).Scan(&key.ID, &key.Name, &key.Status, &key.DeletedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -36,10 +36,10 @@ func (r *customerUsageRepository) Keys(ctx context.Context, userID int64, p pagi
 	}
 	defer tx.Rollback()
 	var total int64
-	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM api_keys WHERE user_id=$1", userID).Scan(&total); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM api_keys WHERE user_id=$1 AND NOT qq_bot_managed", userID).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT id,name,status,deleted_at FROM api_keys WHERE user_id=$1 ORDER BY id LIMIT $2 OFFSET $3", userID, p.Limit(), p.Offset())
+	rows, err := tx.QueryContext(ctx, "SELECT id,name,status,deleted_at FROM api_keys WHERE user_id=$1 AND NOT qq_bot_managed ORDER BY id LIMIT $2 OFFSET $3", userID, p.Limit(), p.Offset())
 	if err != nil {
 		return nil, 0, err
 	}
@@ -60,7 +60,7 @@ func (r *customerUsageRepository) Keys(ctx context.Context, userID int64, p pagi
 
 // A scalar key lookup keeps the shared usage predicates unambiguous. It also
 // retrieves historical names without reading key material or upstream accounts.
-const customerUsageColumns = `SELECT id,created_at,COALESCE(request_id,''),api_key_id,
+const customerUsageColumns = `SELECT id,created_at,COALESCE(request_id,''),COALESCE(api_key_id,0),
  COALESCE((SELECT k.name FROM api_keys k WHERE k.user_id=usage_logs.user_id AND k.id=usage_logs.api_key_id),''),
  COALESCE(NULLIF(TRIM(requested_model),''),model),input_tokens,output_tokens,cache_read_tokens,cache_creation_tokens,
  actual_cost::text,total_cost::text,rate_multiplier::text,http_status,

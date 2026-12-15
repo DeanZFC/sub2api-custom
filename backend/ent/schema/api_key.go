@@ -34,6 +34,7 @@ func (APIKey) Mixin() []ent.Mixin {
 func (APIKey) Fields() []ent.Field {
 	return []ent.Field{
 		field.Int64("user_id"),
+		field.Bool("qq_bot_managed").Default(false).Immutable(),
 		field.String("key").
 			MaxLen(128).
 			NotEmpty().

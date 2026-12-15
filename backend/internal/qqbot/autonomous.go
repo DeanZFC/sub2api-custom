@@ -13,6 +13,7 @@ import (
 )
 
 type AutonomousConfig struct {
+	NamePolicy            string   `json:"name_policy,omitempty"`
 	ReplyMode             string   `json:"reply_mode"`
 	MergeSeconds          int      `json:"merge_seconds"`
 	InputTokenBudget      int      `json:"input_token_budget"`
@@ -62,8 +63,11 @@ func normalizeAutonomous(old, next AutonomousConfig) AutonomousConfig {
 
 func validateAutonomous(c Config) error {
 	a := c.Autonomous
+	if a.NamePolicy != "" && a.NamePolicy != "any" && a.NamePolicy != "direct" {
+		return errors.New("机器人昵称策略不正确")
+	}
 	switch replyMode(a) {
-	case "quiet", "natural", "active", "always":
+	case "quiet", "natural", "assistant", "active", "always":
 	default:
 		return errors.New("自主接话回复策略无效")
 	}
@@ -131,10 +135,10 @@ func containsBotName(a AutonomousConfig, text string) bool {
 
 func botNameCall(a AutonomousConfig, e Event) bool {
 	cmd, _ := command(e.Content)
-	if e.Author.Bot || cmd != "" {
+	if e.Author.Bot || cmd != "" || (directNameOnly(a) && len(groupMentionIDs(e)) > 0) {
 		return false
 	}
-	if containsBotName(a, e.Content) {
+	if nameAddressesBot(a, e.Content) {
 		return true
 	}
 	// Parallel text/image messages can put the sender's text in elements.
@@ -153,7 +157,7 @@ func botNameCall(a AutonomousConfig, e Event) bool {
 			if element.MessageType == 103 {
 				continue
 			}
-			if containsBotName(a, element.Content) || visit(element.MsgElements, depth+1) {
+			if nameAddressesBot(a, element.Content) || visit(element.MsgElements, depth+1) {
 				return true
 			}
 		}
@@ -307,10 +311,10 @@ func (s *Service) routeAutonomous(ctx context.Context, c Config, p Payload, e Ev
 	if err != nil {
 		return err
 	}
-	if current.AppID != c.AppID || !current.autonomousGroup(e.GroupID) {
+	if current.AppID != c.AppID || current.Sandbox != c.Sandbox || !current.autonomousGroup(e.GroupID) {
 		return nil
 	}
-	c = current
+	c = current.forConversation(e.GroupID)
 	if len(e.Timestamp) > 0 && string(e.Timestamp) != "null" {
 		ts := eventTimestamp(e.Timestamp)
 		if ts.IsZero() || time.Since(ts) > 45*time.Second || ts.After(time.Now().Add(time.Minute)) {
@@ -325,7 +329,7 @@ func (s *Service) routeAutonomous(ctx context.Context, c Config, p Payload, e Ev
 	if err != nil {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO qq_bot_autonomous_seen(app_id,group_id,message_id,member_id,ends_conversation) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, c.AppID, e.GroupID, e.ID, e.Author.MemberID, endsAutonomousConversation(autonomousContentText(e)))
+	res, err := tx.ExecContext(ctx, `INSERT INTO qq_bot_autonomous_seen(app_id,group_id,message_id,member_id,ends_conversation) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, c.AppID, e.GroupID, e.ID, e.Author.MemberID, endsAssistantConversation(c.Autonomous, autonomousContentText(e)))
 	if err != nil {
 		return err
 	}
@@ -343,6 +347,9 @@ func (s *Service) routeAutonomous(ctx context.Context, c Config, p Payload, e Ev
 		text, skip = autonomousContentText(e), ""
 	}
 	named := botNameCall(c.Autonomous, e)
+	if !named && directNameOnly(c.Autonomous) && containsBotName(c.Autonomous, autonomousContentText(e)) {
+		text, skip = "", "addressed_elsewhere"
+	}
 	if named {
 		// A configured name explicitly addresses the bot, even in a short message,
 		// a quote, or a message with attachments. Ambient filters only gate interjections.
@@ -421,7 +428,10 @@ func (s *Service) routeAutonomous(ctx context.Context, c Config, p Payload, e Ev
 			if st.Messages+int64(increment)-st.ReplyCounter < int64(c.Autonomous.MinMessages) {
 				return finish("message_gap")
 			}
-			if questionText(text) {
+			if replyMode(c.Autonomous) == "assistant" && !assistantHelpSignal(text) {
+				return finish("not_help_request")
+			}
+			if questionText(text) || replyMode(c.Autonomous) == "assistant" {
 				trigger = "question"
 			} else {
 				if !sampledMessage(c, e) {
@@ -458,7 +468,7 @@ func (s *Service) routeAutonomous(ctx context.Context, c Config, p Payload, e Ev
 		kind = "event"
 	}
 	nickname, preview := groupMemberHint(e, c.CustomCommands...)
-	res, err = tx.ExecContext(ctx, `INSERT INTO qq_bot_jobs(id,app_id,event_key,event_type,group_id,member_id,message_id,payload,kind,trigger_reason,member_nickname,message_preview) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT(app_id,event_key) DO NOTHING`, randomID(), c.AppID, groupAtMessageCreate+":"+e.ID, p.Type, e.GroupID, e.Author.MemberID, e.ID, string(p.Data), kind, trigger, nickname, preview)
+	res, err = tx.ExecContext(ctx, `INSERT INTO qq_bot_jobs(id,app_id,event_key,event_type,group_id,member_id,message_id,payload,kind,trigger_reason,member_nickname,message_preview,conversation_sandbox) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT(app_id,event_key) DO NOTHING`, randomID(), c.AppID, groupAtMessageCreate+":"+e.ID, p.Type, e.GroupID, e.Author.MemberID, e.ID, string(p.Data), kind, trigger, nickname, preview, c.Sandbox)
 	if err != nil {
 		return err
 	}
@@ -511,7 +521,7 @@ func (s *Service) reserveAutonomous(ctx context.Context, c Config, j Job, sendin
 	if current.AppID != c.AppID || current.Sandbox != c.Sandbox || !current.autonomousGroup(j.GroupID) {
 		return current, "disabled", nil
 	}
-	c = current
+	c = current.forConversation(j.GroupID)
 	if !autonomousActive(c.Autonomous, time.Now()) {
 		return c, "quiet_hours", nil
 	}
@@ -636,6 +646,7 @@ func (s *Service) autonomousHistory(ctx context.Context, c Config, j Job, questi
 	var messages []Message
 	if j.TriggerReason == "followup" {
 		messages = s.loadHistoryWithAmbient(ctx, c, j, false, true)
+		messages = s.withAssistantPreferences(ctx, c, j, messages)
 		// A short follow-up may not repeat the knowledge topic. Select using the
 		// last two messages from this member, without including another member.
 		count := 0
@@ -691,6 +702,9 @@ func (s *Service) autonomousMessage(ctx context.Context, c Config, j *Job, e Eve
 		}
 	}
 	msgs := s.autonomousHistory(ctx, c, *j, autonomousContentText(e))
+	// Member follow-ups may use opted-in preferences, never replay their
+	// replies in the ambient context of other members.
+	j.Personalized = c.Assistant.MemberMemory && j.TriggerReason == "followup"
 	var execution AutonomousExecution
 	_ = json.Unmarshal(j.AutonomousData, &execution)
 	execution.Mode = replyMode(c.Autonomous)
@@ -711,6 +725,13 @@ func (s *Service) autonomousMessage(ctx context.Context, c Config, j *Job, e Eve
 		return err
 	}
 	started := time.Now()
+	if len(input.Images) > 0 && c.Assistant.VisionModel != "" {
+		c.ChatModel = c.Assistant.VisionModel
+	} else if c.Assistant.AmbientModel != "" {
+		c.ChatModel = c.Assistant.AmbientModel
+	}
+	execution.Model = redactAssistantText(c.ChatModel)
+	execution.KnowledgeTitles = knowledgeTitlesFromPrompt(msgs)
 	raw, in, out, err := s.chat(modelCtx, c, msgs)
 	execution.ModelMS = time.Since(started).Milliseconds()
 	j.AutonomousData, _ = json.Marshal(execution)
@@ -762,6 +783,13 @@ func (s *Service) recordAutonomousReply(ctx context.Context, c Config, j Job) er
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	current, err := s.lockConfig(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if current.AppID != c.AppID || current.Sandbox != c.Sandbox || !current.autonomousGroup(j.GroupID) {
+		return nil
+	}
 	if _, err = lockAutonomous(ctx, tx, c.AppID, j.GroupID); err != nil {
 		return err
 	}

@@ -461,8 +461,10 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 	if err != nil {
 		return s.sendErrorAndEnd(c, "Account not found")
 	}
-	if isIntelligenceAccountTest(ctx) && (!account.IntelligenceMonitoringEligible(time.Now()) || !account.SupportsIntelligenceModel(modelID)) {
-		return s.sendErrorAndEnd(c, "Account is unavailable for intelligence monitoring on this text model")
+	if plan, _ := ctx.Value(scheduledTestPlanContextKey{}).(*ScheduledTestPlan); plan != nil && plan.Protection.Intelligence != nil {
+		if !account.IntelligenceMonitoringEligible(time.Now(), plan.GroupIDs...) || !account.SupportsIntelligenceModel(modelID) {
+			return s.sendErrorAndEnd(c, "Account is unavailable for intelligence monitoring on this text model")
+		}
 	}
 	bindAccountTestPlatform(c, account)
 	if usage, ok := ctx.Value(accountTestUsageKey{}).(*accountTestUsageCollector); ok {
@@ -495,6 +497,9 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 		case APIProtocolAdaptive:
 			return s.testCNProviderAdaptiveConnection(c, account, modelID, prompt)
 		case APIProtocolResponses:
+			if isIntelligenceAccountTest(ctx) {
+				return s.testNativeResponsesConnection(c, account, modelID, prompt)
+			}
 			return s.testOpenAIAccountConnection(c, account, modelID, prompt, normalizeAccountTestMode(mode))
 		case APIProtocolChatCompletions:
 			return s.testCNProviderChatCompletionsConnection(c, account, modelID, prompt)
@@ -547,14 +552,16 @@ func (s *AccountTestService) testModelRoutedAccountConnection(c *gin.Context, ac
 	if testModelID == "" {
 		testModelID = openai.DefaultTestModel
 	}
-	testModelID = account.GetMappedModel(testModelID)
-	if account.IsOpenCodeGo() && IsOpenCodeUnsupportedModel(testModelID) {
-		return fmt.Errorf("model %q is not supported on OpenCode standard gateway (gemini models require Google SDK endpoint, jev models require System One endpoint)", testModelID)
+	// Choose the protocol from the mapped model, but pass the original name
+	// to the transport helpers. Each helper applies the account mapping once.
+	target := account.GetMappedModel(testModelID)
+	if account.IsOpenCodeGo() && IsOpenCodeUnsupportedModel(target) {
+		return fmt.Errorf("model %q is not supported on OpenCode standard gateway (gemini models require Google SDK endpoint, jev models require System One endpoint)", target)
 	}
 	// 与网关同一判定（含上游模型目录）；测试没有入站协议，取模型的首选协议。
-	protocol := account.resolveModelRoutedProtocol(testModelID)
+	protocol := account.resolveModelRoutedProtocol(target)
 	if s.openaiGatewayService != nil {
-		protocol = s.openaiGatewayService.resolveUpstreamProtocolFor(c.Request.Context(), account, "", testModelID)
+		protocol = s.openaiGatewayService.resolveUpstreamProtocolFor(c.Request.Context(), account, "", target)
 	}
 	switch protocol {
 	case APIProtocolAnthropic:
@@ -655,8 +662,9 @@ func (s *AccountTestService) testClaudeAccountConnection(c *gin.Context, account
 		testModelID = claude.DefaultTestModel
 	}
 
-	// API Key 账号测试连接时也需要应用通配符模型映射。
-	if account.Type == "apikey" {
+	// Intelligence checks must use the same model alias as eligibility checks.
+	// Bedrock and Vertex apply their own mapping in the handlers below.
+	if account.Type == AccountTypeAPIKey || (isIntelligenceAccountTest(ctx) && account.IsOAuth()) {
 		testModelID = account.GetMappedModel(testModelID)
 	}
 
@@ -939,6 +947,9 @@ func (s *AccountTestService) testBedrockAccountConnection(c *gin.Context, ctx co
 	}
 
 	// Bedrock non-streaming response is standard Claude JSON, extract the text
+	if isIntelligenceAccountTest(ctx) {
+		return s.processClaudeJSONResponse(c, body)
+	}
 	var result struct {
 		Content []struct {
 			Text string `json:"text"`
@@ -1397,7 +1408,9 @@ func (s *AccountTestService) applyGrokTestRequestHeaders(req *http.Request, acco
 }
 
 func (s *AccountTestService) observeGrokTestResponse(ctx context.Context, account *Account, resp *http.Response) {
-	if resp == nil {
+	// The intelligence policy owns model isolation and consecutive 429s.
+	// A single answer must not change the scheduling state of the account.
+	if resp == nil || isIntelligenceAccountTest(ctx) {
 		return
 	}
 	now := time.Now()
@@ -2701,8 +2714,10 @@ func (s *AccountTestService) testGeminiAccountConnection(c *gin.Context, account
 		testModelID = geminiDefaultTestModel(account)
 	}
 
-	// For static upstream credentials with model mapping, map the model
-	if account.Type == AccountTypeAPIKey || account.Type == AccountTypeServiceAccount {
+	if isIntelligenceAccountTest(ctx) {
+		// Include wildcard aliases and OAuth accounts accepted by policy validation.
+		testModelID = account.GetMappedModel(testModelID)
+	} else if account.Type == AccountTypeAPIKey || account.Type == AccountTypeServiceAccount {
 		mapping := account.GetModelMapping()
 		if len(mapping) > 0 {
 			if mappedModel, exists := mapping[testModelID]; exists {
@@ -2772,7 +2787,11 @@ func (s *AccountTestService) testGeminiAccountConnection(c *gin.Context, account
 // APIKey 类型走原生协议（与 gateway_handler 路由一致），OAuth/Upstream 走 CRS 中转。
 func (s *AccountTestService) routeAntigravityTest(c *gin.Context, account *Account, modelID string, prompt string) error {
 	if account.Type == AccountTypeAPIKey {
-		if strings.HasPrefix(modelID, "gemini-") {
+		target := modelID
+		if isIntelligenceAccountTest(c.Request.Context()) {
+			target = account.GetMappedModel(modelID)
+		}
+		if shouldUseAntigravityGeminiTestRequest(modelID, target) {
 			return s.testGeminiAccountConnection(c, account, modelID, prompt)
 		}
 		return s.testClaudeAccountConnection(c, account, modelID, prompt)
@@ -2802,6 +2821,14 @@ func (s *AccountTestService) testAntigravityAccountConnection(c *gin.Context, ac
 	s.sendEvent(c, TestEvent{Type: "test_start", Model: testModelID})
 
 	// 调用 AntigravityGatewayService.TestConnectionWithPrompt（复用协议转换逻辑）
+	if isIntelligenceAccountTest(ctx) {
+		beginAccountTestModelAttempt(c, s.antigravityGatewayService.getMappedModel(account, testModelID))
+		// An unset question budget must not inherit the short connectivity
+		// probe's token cap, which can truncate an otherwise valid document.
+		if accountTestOutputTokenLimit(ctx) == 0 && strings.TrimSpace(prompt) != "" {
+			ctx = withAccountTestMaxOutputTokens(ctx, scheduledTestCustomPromptMaxOutputTokens)
+		}
+	}
 	result, err := s.antigravityGatewayService.TestConnectionWithPrompt(ctx, account, testModelID, prompt)
 	if err != nil {
 		return s.sendErrorAndEnd(c, err.Error())
@@ -2837,10 +2864,7 @@ func (s *AccountTestService) buildGeminiAPIKeyRequest(ctx context.Context, accou
 		return nil, fmt.Errorf("no API key available")
 	}
 
-	baseURL := account.GetCredential("base_url")
-	if baseURL == "" {
-		baseURL = geminicli.AIStudioBaseURL
-	}
+	baseURL := account.GetGeminiBaseURL(geminicli.AIStudioBaseURL)
 	normalizedBaseURL, err := s.validateUpstreamBaseURL(baseURL)
 	if err != nil {
 		return nil, err
@@ -3011,11 +3035,15 @@ func createGeminiTestPayload(modelID string, prompt string, maxOutputTokens ...i
 // processGeminiStream processes SSE stream from Gemini API
 func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader) error {
 	reader := bufio.NewReader(body)
+	intelligence := c.Request != nil && isIntelligenceAccountTest(c.Request.Context())
 
 	for {
 		line, err := reader.ReadString('\n')
-		if err != nil {
+		if err != nil && (err != io.EOF || line == "") {
 			if err == io.EOF {
+				if intelligence {
+					return s.sendErrorAndEnd(c, "Gemini stream ended before finishReason")
+				}
 				s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 				return nil
 			}
@@ -3023,11 +3051,11 @@ func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader)
 		}
 
 		line = strings.TrimSpace(line)
-		if line == "" || !strings.HasPrefix(line, "data: ") {
+		if !strings.HasPrefix(line, "data:") && !strings.HasPrefix(line, "{") {
 			continue
 		}
 
-		jsonStr := strings.TrimPrefix(line, "data: ")
+		jsonStr := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 		if jsonStr == "[DONE]" {
 			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 			return nil
@@ -3052,6 +3080,9 @@ func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader)
 					if parts, ok := content["parts"].([]any); ok {
 						for _, part := range parts {
 							if partMap, ok := part.(map[string]any); ok {
+								if partMap["thought"] == true {
+									continue
+								}
 								if text, ok := partMap["text"].(string); ok && text != "" {
 									s.sendEvent(c, TestEvent{Type: "content", Text: text})
 								}
@@ -3075,6 +3106,9 @@ func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader)
 				if finishReason, ok := candidate["finishReason"].(string); ok && finishReason != "" {
 					if isAccountTestTruncationFinishReason(finishReason) {
 						return s.sendErrorAndEnd(c, fmt.Sprintf("Gemini response truncated (finishReason=%s)", finishReason))
+					}
+					if intelligence && !strings.EqualFold(strings.TrimSpace(finishReason), "STOP") {
+						return s.sendErrorAndEnd(c, fmt.Sprintf("Gemini response incomplete (finishReason=%s)", finishReason))
 					}
 					s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 					return nil

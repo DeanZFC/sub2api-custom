@@ -17,7 +17,6 @@ const options: QQSetupOptions = {
     { id: 21, name: 'Another image group', models: ['image-three'], platform: 'openai' },
   ],
   frontend_url: '', email_configured: true, current_quota: 10, current_used: 1,
-  current_image_quota: 55, current_image_used: 7,
 }
 function config(overrides: Partial<QQBotConfig> = {}): QQBotConfig {
   return {
@@ -36,14 +35,10 @@ async function setup(initial = config()) {
   const model = reactive(initial)
   const wrapper: VueWrapper = mount(QQBotImageAISettings, {
     attachTo: document.body,
-    props: {
-      modelValue: model, quota: 0, regenerate: false,
-      'onUpdate:quota': (value: number) => { void wrapper.setProps({ quota: value }) },
-      'onUpdate:regenerate': (value: boolean) => { void wrapper.setProps({ regenerate: value }) },
-    },
+    props: { modelValue: model },
     global: {
       plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh, en } })],
-      stubs: { teleport: true, RouterLink: { template: '<a><slot /></a>' } },
+      stubs: { teleport: true },
     },
   })
   wrappers.push(wrapper)
@@ -68,6 +63,10 @@ describe('QQ bot image AI connection', () => {
     expect(wrapper.get('[data-testid="image-model"] button').text()).toContain('saved-image-model')
     expect(wrapper.find('[data-testid="image-base-url"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="image-api-key"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="image-site-quota"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="image-regenerate-key"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="image-key-migration"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('不创建 API Key')
     expect(wrapper.get('[data-testid="image-site-group"]').text()).not.toContain('Chat group')
     await openModels(wrapper)
     expect(modelOptions(wrapper)).toEqual(['image-one', 'image-two'])
@@ -80,28 +79,30 @@ describe('QQ bot image AI connection', () => {
     expect(model.site_group_id).toBe(1)
   })
 
-  it('loads and edits only the image key quota when replacing an existing image key', async () => {
-    const { wrapper, model } = await setup(config({ image_ai_connection: 'site', image_site_group_id: 20, image_site_api_key_id: 88 }))
-    const quota = wrapper.get<HTMLInputElement>('[data-testid="image-site-quota"]')
-    expect(quota.element.value).toBe('55')
-    expect(quota.element.disabled).toBe(true)
-    expect(wrapper.text()).toContain('7 / 总额度 55')
-    await wrapper.get('[data-testid="image-regenerate-key"]').setValue(true)
-    expect(quota.element.disabled).toBe(false)
-    await quota.setValue('77')
-    expect(wrapper.emitted('update:quota')?.at(-1)).toEqual([77])
-    expect(wrapper.emitted('update:regenerate')?.at(-1)).toEqual([true])
-    expect(model.image_site_api_key_id).toBe(88)
-    expect(model.site_group_id).toBe(1)
-    await wrapper.get('[data-testid="image-regenerate-key"]').setValue(false)
-    expect(quota.element.disabled).toBe(true)
-    expect(quota.element.value).toBe('55')
-    await wrapper.get('[data-testid="image-regenerate-key"]').setValue(true)
-    await quota.setValue('99')
-    await wrapper.get('[data-testid="image-ai-source"]').setValue('reuse_chat')
-    await wrapper.get('[data-testid="image-ai-source"]').setValue('site')
-    expect(wrapper.get<HTMLInputElement>('[data-testid="image-site-quota"]').element.value).toBe('55')
-    expect(wrapper.get<HTMLInputElement>('[data-testid="image-regenerate-key"]').element.checked).toBe(false)
+  it('requires a site image group and accepts the selected group without a key', async () => {
+    const { wrapper } = await setup(config({ image_ai_connection: 'site', image_site_group_id: 0 }))
+    expect(validate(wrapper)).toBe(false)
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('请选择可访问分组')
+    await wrapper.get('[data-testid="image-site-group"]').setValue('20')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(validate(wrapper)).toBe(true)
+  })
+
+  it('explains migration without exposing key controls or modifying the saved connection', async () => {
+    const initial = config({ image_ai_connection: 'site', image_site_group_id: 20, image_site_api_key_id: 88, image_api_key_set: true })
+    const before = structuredClone(initial)
+    const { wrapper, model } = await setup(initial)
+    expect(wrapper.get('[data-testid="image-key-migration"]').text()).toContain('撤销旧图片专用密钥')
+    expect(wrapper.find('[data-testid="image-site-quota"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="image-regenerate-key"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="image-api-key"]').exists()).toBe(false)
+    expect(model).toEqual(before)
+    await wrapper.get('[data-testid="image-ai-source"]').setValue('external')
+    expect(wrapper.find('[data-testid="image-key-migration"]').exists()).toBe(false)
+    expect(model.image_api_key_set).toBe(false)
+    expect(model.image_api_key).toBe('')
+    expect(wrapper.find('[data-testid="image-api-key"]').exists()).toBe(true)
   })
 
   it.each([

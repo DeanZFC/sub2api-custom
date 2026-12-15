@@ -2,18 +2,16 @@ package service
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
-	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/qqbot"
 	"github.com/stretchr/testify/require"
 )
 
-func TestQQBotSiteImageOptionsKeepImagesRoutesAndIndependentQuota(t *testing.T) {
+func TestQQBotSiteImageOptionsKeepImagesRoutesAndChatQuota(t *testing.T) {
 	groups := qqSetupGroups{}
 	allowed := []int64{}
 	for _, spec := range domain.Platforms() {
@@ -39,7 +37,6 @@ func TestQQBotSiteImageOptionsKeepImagesRoutesAndIndependentQuota(t *testing.T) 
 		users: users, groups: groups, accounts: qqSetupAccounts{},
 		keys: &APIKeyService{userRepo: users, groupRepo: groups, apiKeyRepo: qqSetupKeys{keys: map[int64]*APIKey{
 			11: {ID: 11, UserID: 7, Quota: 20, QuotaUsed: 5},
-			12: {ID: 12, UserID: 7, Quota: 40, QuotaUsed: 9},
 		}}},
 		settings: &SettingService{settingRepo: settings, cfg: &config.Config{}},
 		email:    &EmailService{settingRepo: settings},
@@ -48,8 +45,6 @@ func TestQQBotSiteImageOptionsKeepImagesRoutesAndIndependentQuota(t *testing.T) 
 	require.NoError(t, err)
 	require.Equal(t, float64(20), options.CurrentQuota)
 	require.Equal(t, float64(5), options.CurrentUsed)
-	require.Equal(t, float64(40), options.CurrentImageQuota)
-	require.Equal(t, float64(9), options.CurrentImageUsed)
 	platforms := []string{}
 	for _, group := range options.ImageGroups {
 		platforms = append(platforms, group.Platform)
@@ -59,10 +54,6 @@ func TestQQBotSiteImageOptionsKeepImagesRoutesAndIndependentQuota(t *testing.T) 
 		}
 	}
 	require.ElementsMatch(t, []string{PlatformOpenAI, PlatformGrok, PlatformComposite}, platforms)
-	options, err = p.Options(context.Background(), 7, qqbot.Config{ImageSiteAPIKeyID: 12, ImageSiteOwnerID: 99})
-	require.NoError(t, err)
-	require.Zero(t, options.CurrentImageQuota)
-	require.Zero(t, options.CurrentImageUsed)
 }
 
 func TestQQBotSiteImageModelCandidatesKeepActualImagesAndAllowlist(t *testing.T) {
@@ -95,67 +86,45 @@ func TestQQBotSiteImageModelCandidatesKeepActualImagesAndAllowlist(t *testing.T)
 	require.Equal(t, []string{"gpt-image-mapped"}, qqBotSiteImageModelCandidates(g, accounts))
 }
 
-func TestQQBotManagedImageKeyOnlySupportedPlatformsReuseIndependentKey(t *testing.T) {
-	platforms := append(domain.ConcretePlatformIDs(), PlatformComposite, "unsupported-provider")
-	for _, platform := range platforms {
+func TestQQBotImageGroupNeedsNoKey(t *testing.T) {
+	for _, platform := range append(domain.ConcretePlatformIDs(), PlatformComposite, "unsupported-provider") {
 		t.Run(platform, func(t *testing.T) {
-			groupID := int64(2)
-			key := &APIKey{ID: 12, UserID: 7, GroupID: &groupID, Key: APIKeyStoredValue("image-secret"), Status: StatusActive, Quota: 40, QuotaUsed: 9}
-			p := setupProvider(key)
-			groups, ok := p.groups.(qqSetupGroups)
-			require.True(t, ok)
-			group := groups.group
+			p := setupProvider(nil)
+			group := p.groups.(qqSetupGroups).group
 			group.Platform, group.AllowImageGeneration = platform, true
-			old := qqbot.Config{AIConnection: "site", SiteAPIKeyID: 11, SiteGroupID: groupID, SiteOwnerID: 999, APIKey: "different-chat-secret", ChatProtocol: "responses",
-				ImageAIConnection: "site", ImageSiteAPIKeyID: 12, ImageSiteGroupID: groupID, ImageSiteOwnerID: 7, ImageAPIKey: "image-secret"}
-			conn, err := p.PrepareImage(context.Background(), nil, 7, groupID, 40, old)
+			p.keys.apiKeyRepo = nil // No key reads, creation limits or writes.
+			p.keys.cfg.APIKeyCreate.MaxActivePerUser = 1
+			user := p.users.(qqSetupUsers).user
+			user.PasswordHash = "private"
+			err := p.ValidateImageGroup(context.Background(), user.ID, group.ID)
 			if platform != PlatformOpenAI && platform != PlatformGrok && platform != PlatformComposite {
 				require.ErrorContains(t, err, "允许生图")
-				require.Zero(t, conn.KeyID)
 				return
 			}
 			require.NoError(t, err)
-			require.Equal(t, int64(12), conn.KeyID)
-			require.Equal(t, "image-secret", conn.Key)
-			require.Equal(t, float64(9), key.QuotaUsed)
-			require.False(t, conn.Created)
+			access, err := p.keys.QQBotImageAccess(context.Background(), user.ID, group.ID)
+			require.NoError(t, err)
+			require.Zero(t, access.ID)
+			require.Empty(t, access.Key)
+			require.Equal(t, user.ID, access.User.ID)
+			require.Empty(t, access.User.PasswordHash)
+			require.Equal(t, group.ID, *access.GroupID)
+			require.True(t, access.Group.AllowImageGeneration)
+			require.Equal(t, platform, access.Group.Platform)
 		})
 	}
 }
 
-func TestQQBotManagedImageKeyCreatesSeparateKeyInCallerTransaction(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	mock.ExpectBegin()
-	tx, err := db.BeginTx(context.Background(), &sql.TxOptions{})
-	require.NoError(t, err)
-	mock.ExpectQuery("INSERT INTO api_keys").WithArgs(int64(7), sqlmock.AnyArg(), "QQ bot image app", int64(2), StatusActive, float64(40)).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(12))
-	p := setupProvider(nil)
-	groups, ok := p.groups.(qqSetupGroups)
-	require.True(t, ok)
-	groups.group.AllowImageGeneration = true
-	conn, err := p.PrepareImage(context.Background(), tx, 7, 2, 40, qqbot.Config{AppID: "app", AIConnection: "site", SiteAPIKeyID: 11, SiteGroupID: 2, SiteOwnerID: 7, APIKey: "chat-secret"})
-	require.NoError(t, err)
-	require.Equal(t, int64(12), conn.KeyID)
-	require.NotEmpty(t, conn.Key)
-	require.NotEqual(t, "chat-secret", conn.Key)
-	mock.ExpectRollback()
-	require.NoError(t, tx.Rollback())
-	require.NoError(t, mock.ExpectationsWereMet())
-}
-
-func TestQQBotManagedImageKeyKeepsAccessIdentityAndSpendingChecks(t *testing.T) {
-	for _, mode := range []string{"gate-disabled", "inactive", "exclusive", "subscription", "quota-change", "disabled-key", "expired-key", "exhausted-key", "rotated-key", "wrong-owner"} {
+func TestQQBotImageRechecksGroupAndOwner(t *testing.T) {
+	for _, mode := range []string{"gate-disabled", "inactive", "exclusive", "subscription", "owner-inactive", "owner-deleted", "wrong-owner", "no-group"} {
 		t.Run(mode, func(t *testing.T) {
-			groupID := int64(2)
-			key := &APIKey{ID: 12, UserID: 7, GroupID: &groupID, Key: APIKeyStoredValue("image-secret"), Status: StatusActive, Quota: 40, QuotaUsed: 9}
-			p := setupProvider(key)
-			groups, ok := p.groups.(qqSetupGroups)
-			require.True(t, ok)
-			group := groups.group
+			p := setupProvider(nil)
+			group := p.groups.(qqSetupGroups).group
+			user := p.users.(qqSetupUsers).user
 			group.AllowImageGeneration = true
-			quota := float64(40)
+			ctx := context.Background()
+			owner, groupID := user.ID, group.ID
+			require.NoError(t, p.ValidateImageGroup(ctx, owner, groupID))
 			switch mode {
 			case "gate-disabled":
 				group.AllowImageGeneration = false
@@ -165,49 +134,68 @@ func TestQQBotManagedImageKeyKeepsAccessIdentityAndSpendingChecks(t *testing.T) 
 				group.IsExclusive = true
 			case "subscription":
 				group.SubscriptionType = SubscriptionTypeSubscription
-			case "quota-change":
-				quota++
-			case "disabled-key":
-				key.Status = StatusDisabled
-			case "expired-key":
-				expired := time.Now().Add(-time.Hour)
-				key.ExpiresAt = &expired
-			case "exhausted-key":
-				key.QuotaUsed = 40
-			case "rotated-key":
-				key.Key = APIKeyStoredValue("rotated")
+			case "owner-inactive":
+				user.Status = StatusDisabled
+			case "owner-deleted":
+				now := time.Now()
+				user.DeletedAt = &now
 			case "wrong-owner":
-				key.UserID = 99
+				owner++
+			case "no-group":
+				groupID = 0
 			}
-			old := qqbot.Config{ImageAIConnection: "site", ImageSiteAPIKeyID: 12, ImageSiteGroupID: groupID, ImageSiteOwnerID: 7, ImageAPIKey: "image-secret"}
-			_, err := p.PrepareImage(context.Background(), nil, 7, groupID, quota, old)
+			access, err := p.keys.QQBotImageAccess(ctx, owner, groupID)
 			require.Error(t, err)
+			require.Nil(t, access)
+			require.Error(t, p.ValidateImageGroup(ctx, owner, groupID))
 		})
 	}
 }
 
-func TestQQBotManagedImageKeyCountsUncommittedChatKeyAgainstLimit(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	mock.ExpectBegin()
-	tx, err := db.BeginTx(context.Background(), nil)
-	require.NoError(t, err)
-	p := setupProvider(nil)
-	groups, ok := p.groups.(qqSetupGroups)
-	require.True(t, ok)
-	groups.group.AllowImageGeneration = true
-	p.keys.cfg.APIKeyCreate.MaxActivePerUser = 1
-	// The repository stub always sees zero committed keys. The caller's shared
-	// transaction sees the chat key before attempting the separate image key.
-	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM api_keys").WithArgs(int64(7)).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
-	mock.ExpectQuery("INSERT INTO api_keys").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(11))
-	_, err = p.Prepare(context.Background(), tx, 7, 2, 20, qqbot.Config{})
-	require.NoError(t, err)
-	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM api_keys").WithArgs(int64(7)).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
-	_, err = p.PrepareImage(context.Background(), tx, 7, 2, 40, qqbot.Config{})
-	require.ErrorIs(t, err, ErrAPIKeyCountExceeded)
-	mock.ExpectRollback()
-	require.NoError(t, tx.Rollback())
-	require.NoError(t, mock.ExpectationsWereMet())
+func TestQQBotImageUsageChargesOwnerWithoutKey(t *testing.T) {
+	for _, mode := range []string{"balance", "subscription"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			p := setupProvider(nil)
+			group := p.groups.(qqSetupGroups).group
+			price := 0.20
+			group.AllowImageGeneration, group.ImagePrice1K, group.RateMultiplier = true, &price, 0.5
+			subs := &openAIRecordUsageSubRepoStub{}
+			if mode == "subscription" {
+				group.SubscriptionType = SubscriptionTypeSubscription
+				subs.active = &UserSubscription{ID: 8, UserID: 7, GroupID: group.ID, Status: StatusActive, ExpiresAt: time.Now().Add(time.Hour)}
+				p.keys.userSubRepo = subs
+			}
+			access, err := p.keys.QQBotImageAccess(ctx, 7, group.ID)
+			require.NoError(t, err)
+			ctx = WithAPIKeyUsageSnapshot(ctx, access)
+			logs := &openAIRecordUsageLogRepoStub{inserted: true}
+			billing := &openAIRecordUsageBillingRepoStub{}
+			svc := newOpenAIRecordUsageServiceWithBillingRepoForTest(logs, billing, &openAIRecordUsageUserRepoStub{}, subs, nil)
+			err = svc.RecordUsage(ctx, &OpenAIRecordUsageInput{
+				Result: &OpenAIForwardResult{RequestID: "qq-image", Model: "gpt-image-2", ImageCount: 1, ImageSize: "1K"},
+				APIKey: access, User: access.User, Account: &Account{ID: 3, Platform: PlatformOpenAI},
+				Subscription: subs.active, InboundEndpoint: "/v1/images/generations", APIKeyService: p.keys,
+			})
+			require.NoError(t, err)
+			require.Equal(t, 1, billing.calls)
+			require.Zero(t, billing.lastCmd.APIKeyID)
+			require.Zero(t, billing.lastCmd.APIKeyQuotaCost)
+			require.Zero(t, billing.lastCmd.APIKeyRateLimitCost)
+			require.Equal(t, access.UserID, billing.lastCmd.UserID)
+			if mode == "subscription" {
+				require.Equal(t, 0.1, billing.lastCmd.SubscriptionCost)
+				require.Equal(t, &subs.active.ID, billing.lastCmd.SubscriptionID)
+				require.Zero(t, billing.lastCmd.BalanceCost)
+			} else {
+				require.Equal(t, 0.1, billing.lastCmd.BalanceCost)
+				require.Zero(t, billing.lastCmd.SubscriptionCost)
+			}
+			require.Equal(t, 1, logs.calls)
+			require.Equal(t, QQBotImageEndpoint, *logs.lastLog.InboundEndpoint)
+			require.Equal(t, access.UserID, logs.lastLog.UserID)
+			require.Equal(t, &group.ID, logs.lastLog.GroupID)
+			require.Zero(t, logs.lastLog.APIKeyID)
+		})
+	}
 }

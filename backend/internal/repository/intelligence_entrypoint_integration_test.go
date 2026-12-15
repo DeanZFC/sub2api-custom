@@ -35,6 +35,7 @@ type intelligenceIntegrationUpstream struct {
 	mu      sync.Mutex
 	calls   map[int64]int
 	replies map[int64][]intelligenceTestReply
+	paths   map[int64]string
 }
 
 func (up *intelligenceIntegrationUpstream) Do(req *http.Request, _ string, account int64, _ int) (*http.Response, error) {
@@ -42,6 +43,9 @@ func (up *intelligenceIntegrationUpstream) Do(req *http.Request, _ string, accou
 	index := up.calls[account]
 	up.calls[account]++
 	up.mu.Unlock()
+	if want := up.paths[account]; want != "" && !strings.HasSuffix(req.URL.Path, want) {
+		return nil, fmt.Errorf("expected %s, got %s", want, req.URL.Path)
+	}
 	if index >= len(up.replies[account]) {
 		return nil, fmt.Errorf("unexpected probe %d for account %d", index+1, account)
 	}
@@ -50,11 +54,18 @@ func (up *intelligenceIntegrationUpstream) Do(req *http.Request, _ string, accou
 	body := reply.text
 	if reply.status == http.StatusOK {
 		header.Set("Content-Type", "text/event-stream")
-		data, err := json.Marshal(map[string]string{"type": "response.output_text.delta", "delta": reply.text})
+		data, err := json.Marshal(reply.text)
 		if err != nil {
 			return nil, err
 		}
-		body = fmt.Sprintf("data: %s\n\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":20,\"output_tokens\":10}}}\n\n", data)
+		switch {
+		case strings.HasSuffix(req.URL.Path, "/messages"):
+			body = fmt.Sprintf("data: {\"type\":\"content_block_delta\",\"delta\":{\"text\":%s}}\n\ndata: {\"type\":\"message_stop\"}\n\n", data)
+		case strings.HasSuffix(req.URL.Path, ":streamGenerateContent"):
+			body = fmt.Sprintf("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":%s}]},\"finishReason\":\"STOP\"}]}\n\n", data)
+		default:
+			body = fmt.Sprintf("data: {\"type\":\"response.output_text.delta\",\"delta\":%s}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":20,\"output_tokens\":10}}}\n\n", data)
+		}
 	} else {
 		header.Set("Content-Type", "application/json")
 	}
@@ -88,9 +99,11 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 	}
 	g1, g2 := group(false), group(true)
 	both, private, imageOnly := account(), account(), account()
+	groupIDs := []int64{g1, g2}
+	accountIDs := []int64{both, private, imageOnly}
 	user := id(`INSERT INTO users(email,password_hash) VALUES($1,'test') RETURNING id`, uuid.NewString()+"@example.invalid")
 	t.Cleanup(func() {
-		accounts := pq.Array([]int64{both, private, imageOnly})
+		accounts := pq.Array(accountIDs)
 		exec(`WITH used AS (
  DELETE FROM quality_budget_days WHERE account_id=ANY($1) RETURNING day,requests,tokens,unknown_requests
 ), totals AS (SELECT day,sum(requests) requests,sum(tokens) tokens,sum(unknown_requests) unknown_requests FROM used GROUP BY day)
@@ -99,7 +112,7 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 		exec(`DELETE FROM quality_probe_attempts WHERE account_id=ANY($1)`, accounts)
 		exec(`DELETE FROM users WHERE id=$1`, user)
 		exec(`DELETE FROM accounts WHERE id=ANY($1)`, accounts)
-		exec(`DELETE FROM groups WHERE id=ANY($1)`, pq.Array([]int64{g1, g2}))
+		exec(`DELETE FROM groups WHERE id=ANY($1)`, pq.Array(groupIDs))
 	})
 	exec(`INSERT INTO account_groups(account_id,group_id) VALUES($1,$4),($1,$5),($2,$5),($3,$4),($3,$5)`, both, private, imageOnly, g1, g2)
 	// Shared API-key accounts must pass the same two checks as direct OAuth accounts.
@@ -131,8 +144,13 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 	router := gin.New()
 	handler := admin.NewScheduledTestHandler(svc)
 	router.POST("/admin/scheduled-test-plans", handler.Create)
-	create := func(model string) *httptest.ResponseRecorder {
-		body := fmt.Sprintf(`{"group_ids":[%d,%d],"model_ids":[%q],"protection":{"intelligence":{"auto_isolate":true}}}`, g1, g2, model)
+	create := func(model string, groups ...int64) *httptest.ResponseRecorder {
+		if len(groups) == 0 {
+			groups = []int64{g1, g2}
+		}
+		selected, err := json.Marshal(groups)
+		require.NoError(t, err)
+		body := fmt.Sprintf(`{"group_ids":%s,"model_ids":[%q],"protection":{"intelligence":{"auto_isolate":true}}}`, selected, model)
 		req := httptest.NewRequest(http.MethodPost, "/admin/scheduled-test-plans", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
@@ -268,6 +286,42 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 	require.EqualValues(t, 1, id(`SELECT count(*) FROM accounts WHERE id=$1 AND status='active'`, both))
 	require.EqualValues(t, 1, id(`SELECT count(*) FROM accounts WHERE id=$1 AND status='quality_paused'`, private))
 	require.EqualValues(t, 3, id(`SELECT count(*) FROM quality_probe_attempts WHERE intelligence_probe AND account_id=ANY($1)`, pq.Array([]int64{both, private, imageOnly})))
+
+	up.paths = map[int64]string{}
+	for _, tc := range []struct{ platform, model, path string }{
+		{"anthropic", "claude-sonnet-4-5", "/messages"},
+		{"gemini", "gemini-2.5-flash", "/gemini-2.5-flash:streamGenerateContent"},
+	} {
+		t.Run(tc.platform, func(t *testing.T) {
+			gid := id(`INSERT INTO groups(name,platform) VALUES($1,$2) RETURNING id`, uuid.NewString(), tc.platform)
+			groupIDs = append(groupIDs, gid)
+			// Even an empty group should pick the platform's default effort.
+			w := create(tc.model, gid)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			var native service.ScheduledTestPlan
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &native))
+			t.Cleanup(func() { exec(`DELETE FROM scheduled_test_plans WHERE id=$1`, native.ID) })
+			require.Empty(t, native.ReasoningEffort)
+			aid := id(`INSERT INTO accounts(name,type,platform,credentials) VALUES($1,'apikey',$2,'{"api_key":"fixture-only"}') RETURNING id`, uuid.NewString(), tc.platform)
+			accountIDs = append(accountIDs, aid)
+			exec(`INSERT INTO account_groups(account_id,group_id) VALUES($1,$2)`, aid, gid)
+			up.paths[aid] = tc.path
+			up.replies[aid] = []intelligenceTestReply{correct, art}
+			runner.RunPlanNow(ctx, &native)
+			got, err := svc.IntelligenceOverview(ctx, native.ID)
+			require.NoError(t, err)
+			require.Len(t, got.Results, 1)
+			require.Equal(t, aid, got.Results[0].AccountID)
+			require.Equal(t, tc.model, got.Results[0].Model)
+			require.Equal(t, "pass", got.Results[0].Verdict, "%+v", got.Results[0])
+			require.Equal(t, "default", got.Results[0].Artwork)
+			require.Equal(t, 2, up.calls[aid])
+			rounds, err := pub.PublicIntelligenceRounds(ctx, user, gid, tc.model)
+			require.NoError(t, err)
+			require.Len(t, rounds, 1)
+			require.Equal(t, "pass", rounds[0].State)
+		})
+	}
 
 	require.Equal(t, http.StatusOK, visibilityRequest(http.MethodPut, `{"enabled":false}`).Code)
 	getVisibility(false)

@@ -39,6 +39,12 @@ const groups = [
   { id: 1, name: 'Pro', platform: 'openai', status: 'active', model_allowlist: { enabled: true, models: ['gpt-*'] } },
   { id: 2, name: 'Plus', platform: 'openai', status: 'active' },
   { id: 3, name: 'Other', platform: 'anthropic', status: 'active' },
+  { id: 4, name: 'Claude Plus', platform: 'anthropic', status: 'active' },
+  { id: 5, name: 'Flash', platform: 'gemini', status: 'active' },
+  { id: 6, name: 'Disabled', platform: 'gemini', status: 'inactive' },
+  { id: 7, name: 'Router', platform: 'composite', status: 'active' },
+  { id: 8, name: 'Classifier', platform: 'typesafe', status: 'active' },
+  { id: 9, name: 'Unknown', platform: 'unknown', status: 'active' },
 ] as AdminGroup[]
 const accounts = [
   { id: 1, name: 'A', group_ids: [1, 3] },
@@ -102,9 +108,12 @@ function mountPanel(plans: TestPlan[] = [], initialPlanId?: number, catalogReady
 }
 beforeEach(() => {
   vi.resetAllMocks()
-  api.candidates.mockImplementation((id: number) =>
-    Promise.resolve(id === 1 ? ['gpt-a', 'gpt-b', 'gpt-pro', 'outside'] : ['gpt-a', 'gpt-b', 'outside']),
-  )
+  api.candidates.mockImplementation(async (id: number) => {
+    if (id === 3) return ['claude-sonnet', 'claude-opus']
+    if (id === 4) return ['claude-sonnet', 'claude-haiku']
+    if (id === 5) return ['gemini-flash']
+    return id === 1 ? ['gpt-a', 'gpt-b', 'gpt-pro'] : ['gpt-a', 'gpt-b', 'outside']
+  })
   api.scope.mockResolvedValue({ targets: 4, account_ids: [1, 2, 3], group_counts: { 1: 2, 2: 2 } })
   api.create.mockResolvedValue(plan)
   api.budget.mockResolvedValue({ config: { budget_enabled: false } })
@@ -112,6 +121,66 @@ beforeEach(() => {
   api.art.mockResolvedValue('<svg/>')
 })
 describe('intelligence monitoring policy', () => {
+  it('offers active text platforms, restricts selection to one platform and saves only shared models', async () => {
+    const w = mountPanel()
+    await w.get('[data-new-policy]').trigger('click')
+    for (const id of [6, 7, 8, 9]) expect(w.find(`input[value="${id}"]`).exists()).toBe(false)
+    expect(w.text()).toContain('Anthropic')
+    expect(w.text()).toContain('Gemini')
+    await w.get('input[value="3"]').setValue(true)
+    await flushPromises()
+    expect(api.candidates).toHaveBeenCalledWith(3, 'anthropic', { intelligence: true })
+    for (const id of [1, 5]) expect(w.get(`input[value="${id}"]`).attributes('disabled')).toBeDefined()
+    await w.get('input[value="claude-opus"]').setValue(true)
+    await flushPromises()
+    await w.get('input[value="4"]').setValue(true)
+    await flushPromises()
+    expect(w.find('input[value="claude-opus"]').exists()).toBe(false)
+    expect(w.find('input[value="claude-haiku"]').exists()).toBe(false)
+    expect(api.scope).toHaveBeenLastCalledWith([3, 4], ['claude-sonnet'], [], expect.any(AbortSignal))
+    expect(api.scope).not.toHaveBeenCalledWith([3, 4], ['claude-opus'], [], expect.any(AbortSignal))
+    const select = w.get<HTMLSelectElement>('[data-intelligence-effort]').element
+    expect(select.disabled).toBe(true)
+    expect(Array.from(select.options, o => o.value)).toEqual(['default'])
+    expect(w.find('[role=status]').exists()).toBe(false)
+    await w.get('[data-save-policy]').trigger('click')
+    await flushPromises()
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
+      group_ids: [3, 4], model_ids: ['claude-sonnet'], reasoning_effort: 'default',
+      protection: expect.objectContaining({ intelligence: expect.objectContaining({ model_default_effort: true }) }),
+    }))
+    w.unmount()
+  })
+  it('clears stale scope and models when switching platforms in an existing policy', async () => {
+    const w = mountPanel([{ ...plan, reasoning_effort: 'medium' }])
+    await w.get('[data-edit-policy]').trigger('click')
+    await flushPromises()
+    expect(w.get<HTMLSelectElement>('[data-intelligence-effort]').element.value).toBe('medium')
+    const gemini = w.get('input[value="5"]')
+    expect(gemini.attributes('disabled')).toBeDefined()
+    await w.get('input[value="1"]').setValue(false)
+    expect(gemini.attributes('disabled')).toBeUndefined()
+    expect(w.find('input[value="gpt-a"]').exists()).toBe(false)
+    expect(w.get('[data-save-policy]').attributes('disabled')).toBeDefined()
+    expect(w.find('aside dl').exists()).toBe(false)
+    await gemini.setValue(true)
+    await flushPromises()
+    expect(api.candidates).toHaveBeenLastCalledWith(5, 'gemini', { intelligence: true })
+    expect(api.scope).toHaveBeenLastCalledWith([5], ['gemini-flash'], [], expect.any(AbortSignal))
+    const saved = { ...plan, group_ids: [5], model_ids: ['gemini-flash'], reasoning_effort: '' }
+    api.update.mockResolvedValue(saved)
+    await w.get('[data-save-policy]').trigger('click')
+    await flushPromises()
+    expect(api.update).toHaveBeenCalledWith(9, expect.objectContaining({
+      group_ids: [5], model_ids: ['gemini-flash'], reasoning_effort: 'default',
+    }))
+    await w.get('[data-edit-policy]').trigger('click')
+    await flushPromises()
+    expect(w.get<HTMLInputElement>('input[value="5"]').element.checked).toBe(true)
+    expect(w.get<HTMLInputElement>('input[value="gemini-flash"]').element.checked).toBe(true)
+    expect(w.get<HTMLSelectElement>('[data-intelligence-effort]').element.value).toBe('default')
+    w.unmount()
+  })
   it('previews the server-supported account-model pairs across multiple groups and saves the selected policy', async () => {
     const w = mountPanel()
     await flushPromises()

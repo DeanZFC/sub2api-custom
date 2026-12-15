@@ -73,6 +73,20 @@ func (_c *APIKeyCreate) SetUserID(v int64) *APIKeyCreate {
 	return _c
 }
 
+// SetQqBotManaged sets the "qq_bot_managed" field.
+func (_c *APIKeyCreate) SetQqBotManaged(v bool) *APIKeyCreate {
+	_c.mutation.SetQqBotManaged(v)
+	return _c
+}
+
+// SetNillableQqBotManaged sets the "qq_bot_managed" field if the given value is not nil.
+func (_c *APIKeyCreate) SetNillableQqBotManaged(v *bool) *APIKeyCreate {
+	if v != nil {
+		_c.SetQqBotManaged(*v)
+	}
+	return _c
+}
+
 // SetKey sets the "key" field.
 func (_c *APIKeyCreate) SetKey(v string) *APIKeyCreate {
 	_c.mutation.SetKey(v)
@@ -402,6 +416,10 @@ func (_c *APIKeyCreate) defaults() error {
 		v := apikey.DefaultUpdatedAt()
 		_c.mutation.SetUpdatedAt(v)
 	}
+	if _, ok := _c.mutation.QqBotManaged(); !ok {
+		v := apikey.DefaultQqBotManaged
+		_c.mutation.SetQqBotManaged(v)
+	}
 	if _, ok := _c.mutation.Status(); !ok {
 		v := apikey.DefaultStatus
 		_c.mutation.SetStatus(v)
@@ -451,6 +469,9 @@ func (_c *APIKeyCreate) check() error {
 	}
 	if _, ok := _c.mutation.UserID(); !ok {
 		return &ValidationError{Name: "user_id", err: errors.New(`ent: missing required field "APIKey.user_id"`)}
+	}
+	if _, ok := _c.mutation.QqBotManaged(); !ok {
+		return &ValidationError{Name: "qq_bot_managed", err: errors.New(`ent: missing required field "APIKey.qq_bot_managed"`)}
 	}
 	if _, ok := _c.mutation.Key(); !ok {
 		return &ValidationError{Name: "key", err: errors.New(`ent: missing required field "APIKey.key"`)}
@@ -541,6 +562,10 @@ func (_c *APIKeyCreate) createSpec() (*APIKey, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.DeletedAt(); ok {
 		_spec.SetField(apikey.FieldDeletedAt, field.TypeTime, value)
 		_node.DeletedAt = &value
+	}
+	if value, ok := _c.mutation.QqBotManaged(); ok {
+		_spec.SetField(apikey.FieldQqBotManaged, field.TypeBool, value)
+		_node.QqBotManaged = value
 	}
 	if value, ok := _c.mutation.Key(); ok {
 		_spec.SetField(apikey.FieldKey, field.TypeString, value)
@@ -1130,6 +1155,9 @@ func (u *APIKeyUpsertOne) UpdateNewValues() *APIKeyUpsertOne {
 	u.create.conflict = append(u.create.conflict, sql.ResolveWith(func(s *sql.UpdateSet) {
 		if _, exists := u.create.mutation.CreatedAt(); exists {
 			s.SetIgnore(apikey.FieldCreatedAt)
+		}
+		if _, exists := u.create.mutation.QqBotManaged(); exists {
+			s.SetIgnore(apikey.FieldQqBotManaged)
 		}
 	}))
 	return u
@@ -1788,6 +1816,9 @@ func (u *APIKeyUpsertBulk) UpdateNewValues() *APIKeyUpsertBulk {
 		for _, b := range u.create.builders {
 			if _, exists := b.mutation.CreatedAt(); exists {
 				s.SetIgnore(apikey.FieldCreatedAt)
+			}
+			if _, exists := b.mutation.QqBotManaged(); exists {
+				s.SetIgnore(apikey.FieldQqBotManaged)
 			}
 		}
 	}))

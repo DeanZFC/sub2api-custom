@@ -25,16 +25,7 @@ func TestPersonalQueryWriteFailuresNeverPublishResults(t *testing.T) {
 				c := accountQueryConfig()
 				c.HistoryMessages, c.ImageEnabled = 0, false
 				j := Job{ID: "current", AppID: c.AppID, EventType: groupAtMessageCreate, GroupID: "group", MemberID: "trusted-member", MessageID: "message", CreatedAt: time.Now()}
-				mock.ExpectBegin()
-				mock.ExpectExec("SELECT pg_advisory_xact_lock_shared").WillReturnResult(sqlmock.NewResult(0, 1))
-				expectAccountQueryConfig(t, mock, c)
-				mock.ExpectExec("SELECT pg_advisory_xact_lock").WillReturnResult(sqlmock.NewResult(0, 1))
-				mock.ExpectQuery("SELECT COUNT").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
-				for range 3 {
-					mock.ExpectQuery("INSERT INTO qq_bot_daily_usage").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
-				}
-				mock.ExpectExec("UPDATE qq_bot_jobs SET kind").WillReturnResult(sqlmock.NewResult(0, 1))
-				mock.ExpectCommit()
+				// An exact refresh uses the read-only query. No chat quota or model call.
 				previous, err := json.Marshal(SiteQueryDecision{Kind: kind, Page: 1, Status: "succeeded"})
 				require.NoError(t, err)
 				mock.ExpectQuery("SELECT site_query,status").WillReturnRows(sqlmock.NewRows([]string{"site_query", "status"}).AddRow(previous, "completed"))

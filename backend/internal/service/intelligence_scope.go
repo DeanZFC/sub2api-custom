@@ -19,7 +19,7 @@ type IntelligenceScope struct {
 var legacyGPTModel = regexp.MustCompile(`^gpt-[1-4]($|[.o-])`)
 
 func intelligenceFallbackEfforts(model string) []string {
-	if !intelligenceTextModel(model) {
+	if !IsIntelligenceTextModel(model) {
 		return nil
 	}
 	levels := ScheduledTestReasoningEfforts(model)
@@ -81,7 +81,15 @@ func BuildIntelligenceScope(groups []int64, models []string, excludedIDs []int64
 		scope.GroupCounts[group] = 0
 		for i := range accounts {
 			a := &accounts[i]
-			if excluded[a.ID] || !a.IntelligenceMonitoringEligible(now) {
+			if !a.IntelligenceMonitoringEligible(now, group) {
+				continue
+			}
+			if !a.IsOpenAI() {
+				// Native protocols use their model default, irrespective of
+				// Codex metadata that may be present on a similarly named model.
+				scope.ReasoningEfforts = []string{}
+			}
+			if excluded[a.ID] {
 				continue
 			}
 			n, ok := seen[a.ID]
@@ -125,7 +133,7 @@ func (s *ScheduledTestService) validateIntelligenceEffort(ctx context.Context, p
 		if s.accountRepo == nil {
 			return nil, nil
 		}
-		return s.accountRepo.ListAllWithFilters(ctx, PlatformOpenAI, "", "", "", group, "")
+		return s.accountRepo.ListAllWithFilters(ctx, "", "", "", "", group, "")
 	})
 	if err != nil {
 		return fmt.Errorf("无法读取检测范围，请稍后重试")

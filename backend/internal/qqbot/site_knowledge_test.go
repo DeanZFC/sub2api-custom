@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -25,9 +26,9 @@ func TestSiteKnowledgeValidationAndLegacyConfig(t *testing.T) {
 		{"disabled draft", SiteKnowledgeConfig{Content: "保留草稿"}, ""},
 		{"enabled empty", SiteKnowledgeConfig{Enabled: true}, "启用站点知识前请填写知识内容"},
 		{"enabled whitespace", SiteKnowledgeConfig{Enabled: true, Content: " \n\t\u3000"}, "启用站点知识前请填写知识内容"},
-		{"unicode boundary", SiteKnowledgeConfig{Enabled: true, Content: strings.Repeat("泳🙂", maxSiteKnowledgeChars/2)}, ""},
-		{"enabled over limit", SiteKnowledgeConfig{Enabled: true, Content: strings.Repeat("中", maxSiteKnowledgeChars+1)}, "站点知识最多 12000 字"},
-		{"disabled over limit", SiteKnowledgeConfig{Content: strings.Repeat("x", maxSiteKnowledgeChars+1)}, "站点知识最多 12000 字"},
+		{"unicode boundary", SiteKnowledgeConfig{Enabled: true, Content: strings.Repeat("泳🙂", 6000)}, ""},
+		{"enabled over limit", SiteKnowledgeConfig{Enabled: true, Content: strings.Repeat("中", maxSiteKnowledgeChars+1)}, "站点知识最多 120000 字"},
+		{"disabled over limit", SiteKnowledgeConfig{Content: strings.Repeat("x", maxSiteKnowledgeChars+1)}, "站点知识最多 120000 字"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := DefaultConfig()
@@ -149,7 +150,7 @@ func TestSiteKnowledgeEntriesValidationAndDrafts(t *testing.T) {
 		"bad id":            {Entries: []SiteKnowledgeEntry{knowledgeEntry("role\n", "title")}},
 		"title control":     {Entries: []SiteKnowledgeEntry{knowledgeEntry("one", "title\nrole")}},
 		"huge title":        {Entries: []SiteKnowledgeEntry{knowledgeEntry("one", strings.Repeat("中", 121))}},
-		"global limit":      {Content: strings.Repeat("中", 12000), Entries: []SiteKnowledgeEntry{valid}},
+		"global limit":      {Content: strings.Repeat("中", 12001), Entries: []SiteKnowledgeEntry{valid}},
 		"active empty body": {Entries: []SiteKnowledgeEntry{{ID: "one", Title: "title", Enabled: true}}},
 	}
 	for _, badURL := range []string{"javascript:alert(1)", "https://user:password@example.test/guide", "https://example.test/a b", "//example.test", "https:///guide"} {
@@ -158,8 +159,8 @@ func TestSiteKnowledgeEntriesValidationAndDrafts(t *testing.T) {
 		tests[badURL] = SiteKnowledgeConfig{Entries: []SiteKnowledgeEntry{entry}}
 	}
 	tooMany := SiteKnowledgeConfig{}
-	for i := 0; i < 41; i++ {
-		tooMany.Entries = append(tooMany.Entries, knowledgeEntry(strings.Repeat("a", i+1), "title"))
+	for i := 0; i < maxKnowledgeEntries+1; i++ {
+		tooMany.Entries = append(tooMany.Entries, knowledgeEntry(strconv.Itoa(i+1), "title"))
 	}
 	tests["too many"] = tooMany
 	for name, c := range tests {
@@ -210,7 +211,7 @@ func TestSiteKnowledgeSelectionIsBoundedStableAndWholeWord(t *testing.T) {
 		c.Entries = append(c.Entries, entry)
 	}
 	first := siteKnowledgeSourcesForQuestion(c, "API 教程怎么设置？")
-	require.Len(t, first, 3)
+	require.Len(t, first, 4)
 	require.Equal(t, "first", first[0].ID)
 	require.Equal(t, "third", first[2].ID)
 	require.Equal(t, first, siteKnowledgeSourcesForQuestion(c, "API 教程怎么设置？"))

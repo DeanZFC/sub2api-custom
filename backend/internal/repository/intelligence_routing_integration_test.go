@@ -13,6 +13,54 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func testIntelligencePlatforms(t *testing.T, ctx context.Context, db *sql.DB, plans *scheduledTestPlanRepository, results *scheduledTestResultRepository, pelican int64) {
+	exec := func(query string, args ...any) {
+		t.Helper()
+		_, err := db.ExecContext(ctx, query, args...)
+		require.NoError(t, err)
+	}
+	p := genericRoutingPlan(pelican, 8, 9)
+	p.Protection = service.ScheduledTestProtectionConfig{Intelligence: &service.IntelligencePolicy{ModelDefaultEffort: true}}
+	for _, platform := range []string{"anthropic", "gemini", "antigravity", "deepseek", "grok", "openai"} {
+		exec(`UPDATE groups SET platform=$1 WHERE id IN (8,9)`, platform)
+		require.NoError(t, plans.validateTarget(ctx, p), platform)
+	}
+	for _, platform := range []string{"composite", "typesafe", "unknown"} {
+		exec(`UPDATE groups SET platform=$1 WHERE id IN (8,9)`, platform)
+		require.Error(t, plans.validateTarget(ctx, p), platform)
+	}
+
+	exec(`UPDATE groups SET platform='gemini',model_allowlist='{"enabled":true,"models":["gemini-*"]}' WHERE id IN (8,9);
+UPDATE groups SET model_allowlist='{"enabled":true,"models":["gemini-2.5-flash"]}' WHERE id=9;
+UPDATE accounts SET platform='gemini' WHERE id IN (62,63)`)
+	p.ModelID = "gemini-2.5-flash"
+	created, err := plans.Create(ctx, p)
+	require.NoError(t, err)
+	require.Equal(t, p.GroupIDs, created.GroupIDs)
+	require.Equal(t, []string{p.ModelID}, created.ModelIDs)
+	ids, err := results.ListPlanTargetAccountIDs(ctx, created, nil)
+	require.NoError(t, err)
+	require.Equal(t, []int64{62, 63}, ids)
+
+	for _, tc := range []struct{ model, reason string }{
+		{"gemini-2.5-pro", "未在所选分组中全部开放"},
+		{"gemini-*", "具体的文本模型"},
+		{"gemini-2.5-flash-image", "具体的文本模型"},
+	} {
+		invalid := *created
+		invalid.ModelIDs = []string{p.ModelID, tc.model}
+		_, err = plans.Update(ctx, &invalid)
+		require.ErrorContains(t, err, tc.reason)
+	}
+	created.ReasoningEffort = "high"
+	require.ErrorContains(t, plans.validateTarget(ctx, created), "默认推理强度")
+	created.ReasoningEffort = ""
+	exec(`UPDATE groups SET platform='anthropic' WHERE id=9`)
+	require.ErrorContains(t, plans.validateTarget(ctx, created), "one concrete platform")
+	exec(`UPDATE groups SET platform='gemini',status='inactive' WHERE id=9`)
+	require.ErrorContains(t, plans.validateTarget(ctx, created), "active")
+}
+
 func testIntelligenceRouting(t *testing.T, ctx context.Context, db *sql.DB, plans *scheduledTestPlanRepository, results *scheduledTestResultRepository, pelican int64) {
 	p := genericRoutingPlan(pelican, 8, 9)
 	p.ModelID, p.ModelIDs = "model-a", []string{"model-a", "model-b"}

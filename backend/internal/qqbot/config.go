@@ -78,7 +78,7 @@ func (s *Service) loadConfig(ctx context.Context, db queryRower) (Config, error)
 	if err = json.Unmarshal([]byte(raw), &c); err != nil {
 		return c, fmt.Errorf("QQ 配置读取失败")
 	}
-	for _, p := range []*string{&c.AppSecret, &c.APIKey, &c.ImageAPIKey} {
+	for _, p := range []*string{&c.AppSecret, &c.APIKey, &c.ImageAPIKey, &c.FallbackAPIKey} {
 		if *p != "" {
 			*p, err = s.encryptor.Decrypt(*p)
 			if err != nil {
@@ -107,6 +107,9 @@ func validateURL(raw string) error {
 	return nil
 }
 func validateConfig(c Config) error {
+	if err := c.validateAssistant(); err != nil {
+		return err
+	}
 	if err := validateOptionalCoupon(c.InviteCouponTemplateID, c.InviteCouponQuantity); err != nil {
 		return err
 	}
@@ -126,11 +129,8 @@ func validateConfig(c Config) error {
 	if q.StartHour < 0 || q.StartHour > 23 || q.EndHour < 0 || q.EndHour > 23 || (q.Enabled && q.StartHour == q.EndHour) {
 		return errors.New("通知静默开始与结束小时须在 0～23 之间且不能相同")
 	}
-	if c.Enabled && c.ImageEnabled {
-		base, key := imageConnection(c)
-		if base == "" || key == "" {
-			return errors.New("启用生图须配置可用的生图地址和密钥（或复用聊天连接）")
-		}
+	if (c.ImageAIConnection == "site" || (c.Enabled && c.ImageEnabled)) && !imageConnectionReady(c) {
+		return errors.New("请选择可用的本站生图分组、配置外部生图连接或复用聊天连接")
 	}
 	if err := validateGroupPolicies(c); err != nil {
 		return err
@@ -236,6 +236,7 @@ func (s *Service) SaveBasicConfig(ctx context.Context, c Config) (Config, error)
 		// Knowledge has its own independently versioned module. Legacy clients
 		// saving the full basic configuration must not erase or overwrite it.
 		c.SiteKnowledge = old.SiteKnowledge
+		c.Assistant, c.FallbackAPIKey, c.ClearFallbackAPIKey = old.Assistant, old.FallbackAPIKey, false
 		c.RewardBudgetDaily = old.RewardBudgetDaily
 		c.AIConnection, c.SiteAPIKeyID, c.SiteGroupID, c.SiteOwnerID = old.AIConnection, old.SiteAPIKeyID, old.SiteGroupID, old.SiteOwnerID
 		preserveImageConnectionMetadata(&c, old)
@@ -338,6 +339,13 @@ func (s *Service) saveConfigTransaction(ctx context.Context, update func(*sql.Tx
 			*dst = prev
 		}
 	}
+	c.Assistant.FallbackURL = strings.TrimRight(strings.TrimSpace(c.Assistant.FallbackURL), "/")
+	if old.Assistant.FallbackURL != c.Assistant.FallbackURL && old.FallbackAPIKey != "" && (c.FallbackAPIKey == "" || c.FallbackAPIKey == old.FallbackAPIKey) && !c.ClearFallbackAPIKey {
+		return c, errors.New("修改备用地址时请重新填写该服务的密钥或清除旧密钥")
+	}
+	merge(&c.FallbackAPIKey, old.FallbackAPIKey, c.ClearFallbackAPIKey)
+	c.ClearFallbackAPIKey = false
+	c.FallbackAPIKeySet = false
 	merge(&c.AppSecret, old.AppSecret, c.ClearAppSecret)
 	merge(&c.APIKey, old.APIKey, c.ClearAPIKey)
 	merge(&c.ImageAPIKey, old.ImageAPIKey, c.ClearImageAPIKey)
@@ -363,6 +371,9 @@ func (s *Service) saveConfigTransaction(ctx context.Context, update func(*sql.Tx
 			return c, err
 		}
 	}
+	if err = cleanupAssistantPreferences(ctx, tx, old, c); err != nil {
+		return c, err
+	}
 	if err = resetAutonomous(ctx, tx, old, c); err != nil {
 		return c, err
 	}
@@ -371,6 +382,20 @@ func (s *Service) saveConfigTransaction(ctx context.Context, update func(*sql.Tx
 	}
 	if err = s.resetPriceNotifications(ctx, tx, old, c); err != nil {
 		return c, err
+	}
+	// The short-lived group transcript and follow-up pointer predate sandbox
+	// tagging. Discard these on a switch, keeping usage and reward counters.
+	changedEnvironment := old.AppID != "" && (old.AppID != c.AppID || old.Sandbox != c.Sandbox)
+	if changedEnvironment {
+		if _, err = tx.ExecContext(ctx, `UPDATE qq_bot_jobs SET status='cancelled',decision_reason='config_changed',finished_at=NOW(),payload='{}' WHERE app_id=$1 AND status='queued' AND conversation_sandbox IS NOT NULL`, old.AppID); err != nil {
+			return c, err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE qq_bot_autonomous_state SET last_reply_member='',last_reply_kind='',last_reply_trigger='' WHERE app_id=$1`, old.AppID); err != nil {
+			return c, err
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM qq_bot_group_messages WHERE app_id=$1`, old.AppID); err != nil {
+			return c, err
+		}
 	}
 	if c.AppID != "" && (c.HistoryMessages == 0 || !c.Enabled) {
 		if _, err = tx.ExecContext(ctx, `DELETE FROM qq_bot_group_messages WHERE app_id=$1`, c.AppID); err != nil {
@@ -405,7 +430,7 @@ func (s *Service) saveConfigTransaction(ctx context.Context, update func(*sql.Tx
 		}
 	}
 	stored := c
-	for _, p := range []*string{&stored.AppSecret, &stored.APIKey, &stored.ImageAPIKey} {
+	for _, p := range []*string{&stored.AppSecret, &stored.APIKey, &stored.ImageAPIKey, &stored.FallbackAPIKey} {
 		if *p != "" {
 			if !s.encryptionReady {
 				return c, errors.New("请先配置固定 TOTP_ENCRYPTION_KEY，再保存机器人密钥")

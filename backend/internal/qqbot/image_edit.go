@@ -53,8 +53,7 @@ func (s *Service) editImage(ctx context.Context, c Config, prompt string, source
 	if err = writer.Close(); err != nil {
 		return nil, err
 	}
-	base, key := imageConnection(c)
-	raw, _, err := s.requestBody(ctx, http.MethodPost, endpoint(base, "/images/edits"), key, &body, writer.FormDataContentType(), 32<<20)
+	raw, err := s.requestImage(ctx, c, "/images/edits", writer.FormDataContentType(), &body)
 	if err != nil {
 		return nil, err
 	}

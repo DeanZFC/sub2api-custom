@@ -15,7 +15,9 @@ func (h *QQBotHandler) PreviewChat(c *gin.Context) {
 	if !requireQQBotAdmin(c) {
 		return
 	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
+	// A 6,000-character question and four 2,500-character exchanges can
+	// exceed 32 KiB in Chinese. Each field is also validated by the service.
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 128<<10)
 	decoder := json.NewDecoder(c.Request.Body)
 	decoder.DisallowUnknownFields()
 	var req qqbot.ChatPreviewRequest
