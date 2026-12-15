@@ -51,7 +51,16 @@ func (u *openAIResponsesFailoverCancelUpstream) calls() []int64 {
 
 func newOpenAIResponsesFailoverTestHandler(t *testing.T, upstream service.HTTPUpstream, repositories ...service.AccountRepository) *OpenAIGatewayHandler {
 	t.Helper()
-	accounts := []service.Account{
+	cfg := &config.Config{RunMode: config.RunModeSimple}
+	accountRepo := service.AccountRepository(openAIImagesFailoverAccountRepo{accounts: openAIResponsesFailoverTestAccounts()})
+	if len(repositories) > 0 {
+		accountRepo = repositories[0]
+	}
+	return newOpenAIResponsesFailoverTestHandlerWithRepo(t, upstream, cfg, accountRepo)
+}
+
+func openAIResponsesFailoverTestAccounts() []service.Account {
+	return []service.Account{
 		{
 			ID:          1,
 			Name:        "responses-account-1",
@@ -75,11 +84,16 @@ func newOpenAIResponsesFailoverTestHandler(t *testing.T, upstream service.HTTPUp
 			Credentials: map[string]any{"access_token": "token-2"},
 		},
 	}
-	var accountRepo service.AccountRepository = openAIImagesFailoverAccountRepo{accounts: accounts}
-	if len(repositories) > 0 {
-		accountRepo = repositories[0]
-	}
-	cfg := &config.Config{RunMode: config.RunModeSimple}
+}
+
+func newOpenAIResponsesFailoverTestHandlerWithAccounts(t *testing.T, upstream service.HTTPUpstream, cfg *config.Config, accounts []service.Account) *OpenAIGatewayHandler {
+	t.Helper()
+	return newOpenAIResponsesFailoverTestHandlerWithRepo(t, upstream, cfg,
+		openAIImagesFailoverAccountRepo{accounts: accounts})
+}
+
+func newOpenAIResponsesFailoverTestHandlerWithRepo(t *testing.T, upstream service.HTTPUpstream, cfg *config.Config, accountRepo service.AccountRepository) *OpenAIGatewayHandler {
+	t.Helper()
 	gatewayService := service.NewOpenAIGatewayService(
 		accountRepo,
 		nil,
