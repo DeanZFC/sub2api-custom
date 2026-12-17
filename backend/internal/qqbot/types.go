@@ -262,13 +262,6 @@ type BindRequest struct {
 	Nickname  string    `json:"nickname"`
 	ExpiresAt time.Time `json:"expires_at"`
 }
-type Reward struct {
-	ID        int64     `json:"id"`
-	UserID    int64     `json:"user_id"`
-	Kind      string    `json:"kind"`
-	Amount    float64   `json:"amount"`
-	CreatedAt time.Time `json:"created_at"`
-}
 type Group struct {
 	ID         string    `json:"id"`
 	LastEvent  string    `json:"last_event"`
@@ -280,7 +273,6 @@ type Runtime struct {
 	AutonomousStats   []AutonomousStat   `json:"autonomous_stats"`
 	Groups            []Group            `json:"groups"`
 	Jobs              []Job              `json:"jobs"`
-	Rewards           []Reward           `json:"rewards"`
 	Bindings          int                `json:"bindings"`
 	EncryptionReady   bool               `json:"encryption_ready"`
 }

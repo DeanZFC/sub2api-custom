@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { loadCheckinConfig, saveCheckinSettings, saveGrowthSettings, validCheckinDistribution } from '../checkinSettings'
+import { loadCheckinConfig, saveCheckinSettings, saveGrowthSettings, validCheckinDistribution, validCheckinRewardTiers } from '../checkinSettings'
 import type { QQCheckinConfig } from '@/api/qqbot'
 const api = vi.hoisted(() => ({ checkinConfig: vi.fn(), saveCheckin: vi.fn() }))
 vi.mock('@/api/qqbot', () => ({ qqbotAPI: api }))
@@ -36,6 +36,42 @@ describe('check-in draft revision protection', () => {
   it('keeps the original section revision while refreshing unrelated fields', async () => {
     await saveCheckinSettings({ ...draft(), _version: 'old-whole-config', _sections: { checkin: 'old-checkin' } })
     expect(api.saveCheckin).toHaveBeenCalledWith(expect.objectContaining({ _version: 'old-checkin', _section: 'checkin' }))
+  })
+  it('keeps tier edits local to the check-in draft and persists explicit removal', async () => {
+    const reward_tiers = [{ min_amount: 1, max_amount: 1.5, eligibility: { operator: 'and', groups: [{ operator: 'and', conditions: [{ kind: 'usage_amount_24h', target: 20 }] }] } }]
+    api.checkinConfig.mockResolvedValue({ ...draft(), reward_tiers, _sections: { tasks: 'tasks-v1', checkin: 'checkin-v1' } })
+    await saveCheckinSettings(draft())
+    expect(api.saveCheckin.mock.lastCall![0].reward_tiers).toEqual(reward_tiers)
+    const config = await loadCheckinConfig()
+    config.reward_tiers![0]!.eligibility.groups[0]!.conditions[0]!.target = 30
+    await saveGrowthSettings(config)
+    const growth = api.saveCheckin.mock.lastCall![0]
+    expect(growth.reward_tiers[0].eligibility.groups[0].conditions[0].target).toBe(20)
+    expect(growth._version).toBe('tasks-v1')
+    await saveCheckinSettings(config)
+    const saved = api.saveCheckin.mock.lastCall![0]
+    config.reward_tiers![0]!.eligibility.groups[0]!.conditions[0]!.target = 40
+    expect(saved.reward_tiers[0].eligibility.groups[0].conditions[0].target).toBe(30)
+    expect(saved._version).toBe('checkin-v1')
+    config.reward_tiers = []
+    await saveCheckinSettings(config)
+    expect(api.saveCheckin.mock.lastCall![0].reward_tiers).toEqual([])
+  })
+  it('validates tier ranges, required conditions and shared limits', () => {
+    const tier = (count: number) => ({
+      min_amount: 0, max_amount: 0,
+      eligibility: { operator: 'and' as const, groups: [{ operator: 'and' as const, conditions: Array.from({ length: count }, () => ({ kind: 'usage_amount_24h' as const, target: 20 })) }] }
+    })
+    expect(validCheckinRewardTiers([])).toBe(true)
+    expect(validCheckinRewardTiers(Array(8).fill(tier(4)))).toBe(true)
+    expect(validCheckinRewardTiers(Array(9).fill(tier(1)))).toBe(false)
+    expect(validCheckinRewardTiers([tier(17), tier(16)])).toBe(false)
+    expect(validCheckinRewardTiers([tier(0)])).toBe(false)
+    expect(validCheckinRewardTiers([{ ...tier(1), eligibility: { operator: 'and', groups: [] } }])).toBe(false)
+    expect(validCheckinRewardTiers([{ ...tier(1), max_amount: 0.00000001 }])).toBe(true)
+    for (const max_amount of [-1, NaN, Infinity, 1001, 0.000000001]) {
+      expect(validCheckinRewardTiers([{ ...tier(1), max_amount }])).toBe(false)
+    }
   })
   it('defaults older configurations and saves edited probabilities with the draft revision', async () => {
     const config = await loadCheckinConfig()

@@ -286,7 +286,7 @@ func TestRankingCommandSendsBothBoardsWithoutBindingOrModelCalls(t *testing.T) {
 	bot, err := s.Config(ctx)
 	require.NoError(t, err)
 	// An upgraded installation can still have the former visibility switch set.
-	_, err = db.Exec(`INSERT INTO settings(key,value) VALUES($1,'{"enabled":false,"rewards_enabled":false}')`, rankingConfigKey+bot.AppID)
+	_, err = db.Exec(`INSERT INTO settings(key,value) VALUES($1,'{"enabled":false,"rewards_enabled":false}')`, "qq_bot_ranking_config:"+bot.AppID)
 	require.NoError(t, err)
 	for i, email := range []string{"123456789@qq.com", "second_person@example.com"} {
 		uid := user(t, db)
@@ -321,4 +321,154 @@ func TestRankingCommandSendsBothBoardsWithoutBindingOrModelCalls(t *testing.T) {
 	require.Zero(t, count)
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM qq_bot_reward_codes`).Scan(&count))
 	require.Zero(t, count)
+}
+
+func TestSiteRankingsShareOnlyMaskedResultsUntilMidnight(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	s := New(db, testEncryptor{}, true, nil)
+	insightsUsageTable(t, db)
+	uid := user(t, db)
+	_, err := db.Exec(`UPDATE users SET email='abcdef@example.com' WHERE id=$1`, uid)
+	require.NoError(t, err)
+	now := rankingTime(t, "2026-10-21T23:59:50+08:00")
+	rankingUsage(t, db, uid, 30, "1", now.Add(-time.Minute))
+	ranking, err := s.siteRankingsAt(ctx, now)
+	require.NoError(t, err)
+	raw, err := json.Marshal(ranking)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"date":"2026-10-21","amount":[{"rank":1,"email":"abc****ef@example.com"}],"tokens":[{"rank":1,"email":"abc****ef@example.com"}]}`, string(raw))
+
+	// A caller cannot mutate a cached board, and a bot query reuses its snapshot.
+	ranking.Amount[0].Email = "overwritten"
+	_, err = db.Exec(`DELETE FROM usage_logs`)
+	require.NoError(t, err)
+	report, err := s.todayRankings(ctx, now.Add(time.Second))
+	require.NoError(t, err)
+	require.Equal(t, "abc****ef@example.com", report.Boards[1].Rows[0].Email)
+	midnight, err := s.siteRankingsAt(ctx, now.Add(10*time.Second))
+	require.NoError(t, err)
+	raw, err = json.Marshal(midnight)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"date":"2026-10-22","tokens":[],"amount":[]}`, string(raw))
+}
+
+func TestSiteRankingWithoutBotUsesBudgetAndKeepsSettlements(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	s := New(db, testEncryptor{}, true, nil)
+	insightsUsageTable(t, db)
+	uid := user(t, db)
+	start := rankingTime(t, "2026-10-21T00:00:00+08:00")
+	cfg := defaultRankingConfig()
+	cfg.RewardsEnabled = true
+	cfg.TokenRewards = []RankingPrize{{1, GrowthReward{Type: "balance", Amount: 2}}}
+	saved, err := s.saveRankingConfigAt(ctx, cfg, start.Add(-time.Hour))
+	require.NoError(t, err)
+	rankingUsage(t, db, uid, 30, "1", start)
+	// A zero budget must also stop a site-only automatic settlement.
+	bot := DefaultConfig()
+	limit := 0.
+	bot.RewardBudgetDaily = &limit
+	_, err = s.SaveConfig(ctx, bot)
+	require.NoError(t, err)
+	now := start.AddDate(0, 0, 1).Add(10 * time.Minute)
+	require.ErrorIs(t, s.settleDueRankings(ctx, now), ErrRewardBudget)
+	limit = 10.
+	_, err = s.SaveConfig(ctx, bot)
+	require.NoError(t, err)
+	require.NoError(t, s.settleDueRankings(ctx, now))
+	var balance float64
+	require.NoError(t, db.QueryRow(`SELECT balance FROM users WHERE id=$1`, uid).Scan(&balance))
+	require.Equal(t, 2., balance)
+
+	// Adding a disabled bot and a binding cannot reset the rules or the day.
+	bot.AppID = "app"
+	bot.AllowedGroups = []string{"group"}
+	_, err = s.SaveConfig(ctx, bot)
+	require.NoError(t, err)
+	bind(t, db, uid, "winner")
+	current, err := s.RankingConfig(ctx)
+	require.NoError(t, err)
+	require.Equal(t, saved, current)
+	rankingUsage(t, db, uid, 20, "1", now)
+	require.NoError(t, s.settleDueRankings(ctx, now.AddDate(0, 0, 1)))
+	require.NoError(t, db.QueryRow(`SELECT balance FROM users WHERE id=$1`, uid).Scan(&balance))
+	require.Equal(t, 4., balance)
+	var n int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM qq_bot_ranking_settlements`).Scan(&n))
+	require.Equal(t, 2, n)
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM qq_bot_jobs WHERE event_type=$1`, rankingNotificationEvent).Scan(&n))
+	require.Zero(t, n)
+}
+
+func TestSiteRankingMigrationPreservesCurrentRulesAndPaidDays(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	s := savedBot(t, db)
+	insightsUsageTable(t, db)
+	uid := user(t, db)
+	cfg := defaultRankingConfig()
+	cfg.RewardsEnabled = true
+	cfg.TokenRewards = []RankingPrize{{1, GrowthReward{Type: "balance", Amount: 2}}}
+	cfg.EffectiveDay = "2026-10-20"
+	raw, err := json.Marshal(cfg)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO settings(key,value) VALUES('qq_bot_ranking_config:app',$1),('qq_bot_ranking_config:old','{}')`, string(raw))
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO qq_bot_ranking_config_versions(app_id,effective_day,config)
+ VALUES('app','2026-10-20',$1),('old','2026-10-21','{}')`, string(raw))
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO qq_bot_ranking_settlements(app_id,ranking_day,rules) VALUES('app','2026-10-20',$1)`, string(raw))
+	require.NoError(t, err)
+	seedPendingRankingReward(t, db, uid, "tokens", GrowthReward{Type: "balance", Amount: 1})
+	_, err = db.Exec(`INSERT INTO qq_bot_ranking_claims(app_id,ranking_day,ranking_kind,rank,user_id,source_key,reward)
+ SELECT 'old',ranking_day,ranking_kind,rank,user_id,'old:'||source_key,reward FROM qq_bot_ranking_claims`)
+	require.NoError(t, err)
+	migration, err := migrations.FS.ReadFile("396_site_ranking_rules.sql")
+	require.NoError(t, err)
+	for range 2 {
+		_, err = db.Exec(string(migration))
+		require.NoError(t, err)
+	}
+	bot, err := s.Config(ctx)
+	require.NoError(t, err)
+	bot.AppID = "replacement"
+	_, err = s.SaveConfig(ctx, bot)
+	require.NoError(t, err)
+	current, err := s.RankingConfig(ctx)
+	require.NoError(t, err)
+	require.Equal(t, cfg, current)
+	start := rankingTime(t, "2026-10-20T00:00:00+08:00")
+	rankingUsage(t, db, uid, 10, "1", start)
+	rankingUsage(t, db, uid, 20, "1", start.AddDate(0, 0, 1))
+	for range 2 {
+		require.NoError(t, s.settleDueRankings(ctx, start.AddDate(0, 0, 2).Add(10*time.Minute)))
+	}
+	var balance float64
+	require.NoError(t, db.QueryRow(`SELECT balance FROM users WHERE id=$1`, uid).Scan(&balance))
+	require.Equal(t, 3., balance, "original frozen reward plus a single new day")
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM qq_bot_ranking_settlements`).Scan(&count))
+	require.Equal(t, 2, count)
+	tx, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	history, err := rankingGrowthTasks(ctx, tx, uid)
+	require.NoError(t, err)
+	require.NoError(t, tx.Rollback())
+	require.Len(t, history, 2)
+}
+
+func TestSiteRankingTemplateWithoutBot(t *testing.T) {
+	ctx := context.Background()
+	s := New(testDB(t), testEncryptor{}, true, nil)
+	templates, err := s.ActivityTemplates(ctx)
+	require.NoError(t, err)
+	budget := 5.
+	_, err = s.ApplyActivityTemplate(ctx, ActivityTemplateRequest{Template: "active", Confirmed: true, Version: templates["current"].Version, Budget: &budget})
+	require.NoError(t, err)
+	cfg, err := s.RankingConfig(ctx)
+	require.NoError(t, err)
+	require.True(t, cfg.RewardsEnabled)
+	require.Equal(t, templates["active"].Ranking.TokenRewards, cfg.TokenRewards)
 }

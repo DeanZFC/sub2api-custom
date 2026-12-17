@@ -6,8 +6,9 @@
     <p v-if="dirty" class="text-sm text-amber-700">{{ t('qqbot.workspace.unsaved') }}</p>
     <form v-if="form" class="card space-y-5 p-6" @submit.prevent="save">
       <label class="flex items-center gap-2"><input v-model="form.enabled" type="checkbox" />{{ t('qqbot.enableCheckin') }}</label>
-      <QQBotRewardItems :model-value="form" prefix="checkin" :allowed-types="['balance', 'coupon']" amount-field="min_amount" range amount-test-id="min-amount" max-amount-test-id="max-amount" @remove="resetDistribution">
+      <QQBotRewardItems :model-value="form" prefix="checkin" :allowed-types="['balance', 'coupon']" amount-field="min_amount" range :balance-configured="!!form.reward_tiers?.length" amount-test-id="min-amount" max-amount-test-id="max-amount" @remove="resetBalance">
         <template #balance-extra>
+          <QQBotCheckinRewardTiers v-model="form.reward_tiers" :min="form.min_amount" :max="form.max_amount" :disabled="busy" />
           <QQBotCheckinDistribution v-if="form.reward_distribution" v-model="form.reward_distribution" :disabled="busy" />
         </template>
       </QQBotRewardItems>
@@ -54,6 +55,7 @@
 </template>
 <script setup lang="ts">
 import QQBotCheckinDistribution from './QQBotCheckinDistribution.vue'
+import QQBotCheckinRewardTiers from './QQBotCheckinRewardTiers.vue'
 import QQBotCheckinEligibility from './QQBotCheckinEligibility.vue'
 import { validCheckinEligibility } from './checkinEligibility'
 import QQBotRewardItems from './QQBotRewardItems.vue'
@@ -61,7 +63,7 @@ import { useQQDraft } from './useQQDraft'
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { QQCheckinConfig } from '@/api/qqbot'
-import { defaultCheckinDistribution, loadCheckinConfig, saveCheckinSettings, validCheckinDistribution } from './checkinSettings'
+import { defaultCheckinDistribution, loadCheckinConfig, saveCheckinSettings, validCheckinDistribution, validCheckinRewardTiers } from './checkinSettings'
 import QQBotGrowthRewardFields from './QQBotGrowthRewardFields.vue'
 import { normalizeGrowthReward, validGrowthReward } from './growthReward'
 import { validCouponReward, validRewardAmount, type RewardKind } from './rewardItems'
@@ -73,8 +75,10 @@ const { dirty, markSaved } = useQQDraft(form)
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
-function resetDistribution(kind: RewardKind) {
-  if (kind === 'balance' && form.value) form.value.reward_distribution = defaultCheckinDistribution()
+function resetBalance(kind: RewardKind) {
+  if (kind !== 'balance' || !form.value) return
+  form.value.reward_distribution = defaultCheckinDistribution()
+  form.value.reward_tiers = []
 }
 function addMilestone(days: number) {
   if (!form.value || busy.value || form.value.milestones.length >= maxMilestones) return
@@ -85,6 +89,7 @@ async function save() {
   error.value = ''; notice.value = ''
   if (!validCheckinDistribution(form.value.reward_distribution)) { error.value = t('qqbot.invalidCheckinDistribution'); return }
   if (!validRewardAmount(form.value.min_amount) || !validRewardAmount(form.value.max_amount) || form.value.min_amount > form.value.max_amount) { error.value = t('qqbot.invalidRange'); return }
+  if (!validCheckinRewardTiers(form.value.reward_tiers)) { error.value = t('qqbot.rewardTiers.invalid'); return }
   if (!validCouponReward(form.value)) { error.value = t('qqbot.rewardEditor.invalidCoupon'); return }
   if (!validCheckinEligibility(form.value.eligibility)) { error.value = t('qqbot.eligibility.invalid'); return }
   if (!validCheckinEligibility(form.value.counting_eligibility)) { error.value = t('qqbot.eligibility.invalid'); return }

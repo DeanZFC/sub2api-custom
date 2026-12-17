@@ -125,9 +125,6 @@ type Overview struct {
 	ImageUsed      int               `json:"image_used"`
 	ChatRemaining  int               `json:"chat_remaining"`
 	ImageRemaining int               `json:"image_remaining"`
-	RewardAmount   float64           `json:"reward_amount"`
-	PendingRewards int               `json:"pending_rewards"`
-	RewardAlert    bool              `json:"reward_alert"`
 	Checks         []DiagnosticCheck `json:"checks"`
 }
 type DiagnosticCheck struct {
@@ -199,13 +196,7 @@ func (s *Service) Overview(ctx context.Context) (Overview, error) {
 	}
 	out.ChatRemaining = max(0, c.TotalDailyChatLimit-out.ChatUsed)
 	out.ImageRemaining = max(0, c.TotalDailyImageLimit-out.ImageUsed)
-	err = s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(amount),0) FROM qq_bot_rewards WHERE app_id=$1 AND (created_at AT TIME ZONE 'Asia/Shanghai')::date=$2::date`, c.AppID, out.Day).Scan(&out.RewardAmount)
-	if err != nil {
-		return out, err
-	}
-	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM qq_bot_reward_codes WHERE app_id=$1 AND status='pending'`, c.AppID).Scan(&out.PendingRewards)
-	out.RewardAlert = c.RewardAlertDaily > 0 && out.RewardAmount >= c.RewardAlertDaily
-	return out, err
+	return out, nil
 }
 
 type Diagnosis struct {

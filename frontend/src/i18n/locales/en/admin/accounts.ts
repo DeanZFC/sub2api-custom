@@ -33,7 +33,7 @@ export default {
         backfill: "Tag past usage",
         from: "Start date",
         to: "End date (inclusive)",
-        backfillHint: "Select completed days in {timezone}. Only untagged usage in this period will change. Current account tags, balances and charges stay the same.",
+        backfillHint: "Select dates through today in {timezone}. This batch includes only untagged usage recorded by the time you confirm. Later records, existing tags, balances and charges stay unchanged. To tag the same account and dates again, undo the original batch in Tagging history first.",
         backfillPreview: "Eligible records · {count} · User spend ${actual} · Account cost ${cost}",
         confirmBackfill: "I verified these records belong to “{name}” and want to apply this tag.",
         applyBackfill: "Apply tag",

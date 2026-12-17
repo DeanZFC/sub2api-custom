@@ -312,6 +312,10 @@ func TestActivityTemplateAtomicVersionAndConfirmation(t *testing.T) {
 	s := savedBot(t, db)
 	bundles, err := s.ActivityTemplates(ctx)
 	require.NoError(t, err)
+	c, err := s.Config(ctx)
+	require.NoError(t, err)
+	// A separate alert edit does not stale a preview or become part of a preset.
+	require.NoError(t, s.SaveActivityBudget(ctx, activityBudgetVersion(c), c.RewardBudgetDaily, 1.5))
 	budget := 2.0
 	req := ActivityTemplateRequest{Template: "active", Version: bundles["current"].Version, Budget: &budget}
 	_, err = s.ApplyActivityTemplate(ctx, req)
@@ -320,6 +324,14 @@ func TestActivityTemplateAtomicVersionAndConfirmation(t *testing.T) {
 	saved, err := s.ApplyActivityTemplate(ctx, req)
 	require.NoError(t, err)
 	require.Equal(t, budget, *saved.RewardBudgetDaily)
+	require.Equal(t, 1.5, saved.RewardAlertDaily)
+	var history []ConfigChange
+	_, err = readActivityConfig(ctx, db, activityTemplateHistoryKey, &history)
+	require.NoError(t, err)
+	require.Len(t, history, 1)
+	changes, err := s.ConfigHistory(ctx)
+	require.NoError(t, err)
+	require.Empty(t, changes)
 	current, err := s.ActivityTemplates(ctx)
 	require.NoError(t, err)
 	require.Equal(t, .05, current["current"].Invite.InviteReward)
@@ -450,31 +462,67 @@ func TestSetupManagedBudgetCannotRoundToUnlimitedOrProvisionMissingLink(t *testi
 	require.EqualValues(t, 102, saved.SiteAPIKeyID)
 }
 
-func TestLegacyLimitsClientCannotClearDailyBudgetByOmission(t *testing.T) {
+func TestActivityBudgetIsIndependentOfQQSettings(t *testing.T) {
 	ctx := context.Background()
 	db := testDB(t)
 	s := savedBot(t, db)
 	c, err := s.Config(ctx)
 	require.NoError(t, err)
-	budget := 2.0
-	c.RewardBudgetDaily = &budget
-	_, err = s.SaveConfig(ctx, c)
-	require.NoError(t, err)
-	c, err = s.Config(ctx)
-	require.NoError(t, err)
 	draft := c.Public()
-	draft.RewardBudgetDaily = nil
+	site := New(db, nil, false, nil)
+	budget := 2.0
+	version := activityBudgetVersion(c)
+	require.NoError(t, site.SaveActivityBudget(ctx, version, &budget, 1.25))
+	require.ErrorIs(t, site.SaveActivityBudget(ctx, version, nil, 0), ErrConfigConflict)
 	draft.DailyChatLimit = 40
-	saved, err := s.SaveConfigSection(ctx, "limits", sectionVersion(c, "limits"), draft, true)
+	draft.RewardBudgetDaily, draft.RewardAlertDaily = nil, 0
+	saved, err := s.SaveConfigSection(ctx, "limits", draft.SectionVersions["limits"], draft)
 	require.NoError(t, err)
-	require.Equal(t, budget, *saved.RewardBudgetDaily)
-	c, err = s.Config(ctx)
+	require.Equal(t, 40, saved.DailyChatLimit)
+	require.Equal(t, &budget, saved.RewardBudgetDaily)
+	require.Equal(t, 1.25, saved.RewardAlertDaily)
+	changes, err := s.ConfigHistory(ctx)
 	require.NoError(t, err)
-	_, err = s.SaveConfigSection(ctx, "limits", sectionVersion(c, "limits"), draft, false)
+	require.Len(t, changes, 1)
+	require.NotContains(t, changes[0].Before, "reward_budget_daily")
+	require.NotContains(t, changes[0].After, "reward_alert_daily")
+
+	current, err := s.Config(ctx)
 	require.NoError(t, err)
+	require.Equal(t, c.AppSecret, current.AppSecret)
+	require.Equal(t, c.APIKey, current.APIKey)
+	req := setupRequest(current, "limits")
+	req.Config.RewardBudgetDaily, req.Config.RewardAlertDaily = nil, 0
+	req.Config.TotalDailyChatLimit = 123
+	_, err = s.SaveSetup(ctx, 1, req)
+	require.NoError(t, err)
+	_, err = s.SaveBasicConfig(ctx, draft)
+	require.NoError(t, err)
+	overview, err := site.ActivityOverview(ctx)
+	require.NoError(t, err)
+	require.Equal(t, &budget, overview.RewardBudgetDaily)
+	require.Equal(t, 1.25, overview.RewardAlertDaily)
+	require.Equal(t, activityBudgetVersion(current), overview.Version)
+	require.NoError(t, site.SaveActivityBudget(ctx, overview.Version, nil, 0))
 	c, err = s.Config(ctx)
 	require.NoError(t, err)
 	require.Nil(t, c.RewardBudgetDaily)
+	require.Zero(t, c.RewardAlertDaily)
+	require.Equal(t, 40, c.DailyChatLimit)
+}
+
+func TestActivityBudgetBeforeQQSetup(t *testing.T) {
+	ctx := context.Background()
+	s := New(testDB(t), nil, false, nil)
+	before, err := s.ActivityOverview(ctx)
+	require.NoError(t, err)
+	zero := 0.
+	require.NoError(t, s.SaveActivityBudget(ctx, before.Version, &zero, 0))
+	c, err := s.Config(ctx)
+	require.NoError(t, err)
+	expected := DefaultConfig()
+	expected.RewardBudgetDaily = &zero
+	require.Equal(t, expected, c)
 }
 
 func TestSetupManagedBudgetRequiresExistingOwnerAndConnection(t *testing.T) {
@@ -509,4 +557,23 @@ func TestSetupManagedBudgetRequiresExistingOwnerAndConnection(t *testing.T) {
 	after, err := s.Config(ctx)
 	require.NoError(t, err)
 	require.Equal(t, c.SiteAPIKeyID, after.SiteAPIKeyID)
+}
+
+func TestQQHistoryHidesLegacyActivitySettings(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	s := savedBot(t, db)
+	_, err := db.Exec(`INSERT INTO settings(key,value,updated_at) VALUES($1,$2,NOW())
+ ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, configHistoryKey, `[
+ {"section":"activity-template","before":{"rules":{}},"after":{"rules":{}}},
+ {"section":"limits","before":{"reward_budget_daily":1},"after":{"reward_budget_daily":2}},
+ {"section":"limits","before":{"daily_chat_limit":10,"reward_alert_daily":5},"after":{"daily_chat_limit":15,"reward_alert_daily":20}}
+]`)
+	require.NoError(t, err)
+	changes, err := s.ConfigHistory(ctx)
+	require.NoError(t, err)
+	require.Len(t, changes, 1)
+	require.Equal(t, "limits", changes[0].Section)
+	require.Equal(t, map[string]json.RawMessage{"daily_chat_limit": json.RawMessage("10")}, changes[0].Before)
+	require.Equal(t, map[string]json.RawMessage{"daily_chat_limit": json.RawMessage("15")}, changes[0].After)
 }

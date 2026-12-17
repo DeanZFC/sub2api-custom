@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -119,4 +120,30 @@ func TestUsageChannelTagBackfillRequiresConfirmation(t *testing.T) {
 	require.Equal(t, 23*time.Hour, r.backfill.End.Sub(r.backfill.Start))
 	require.Equal(t, 200, call(scope+`,"preview":false,"expected_count":2}`))
 	require.EqualValues(t, 2, *r.expected)
+}
+
+func TestUsageChannelTagBackfillThroughLocalToday(t *testing.T) {
+	for _, zone := range []string{"Asia/Shanghai", "America/Los_Angeles"} {
+		t.Run(zone, func(t *testing.T) {
+			loc, err := time.LoadLocation(zone)
+			require.NoError(t, err)
+			now := time.Now().In(loc)
+			today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+			tomorrow := today.AddDate(0, 0, 1)
+			r := &usageTagCapture{}
+			call := func(start, end time.Time, preview bool) int {
+				body := fmt.Sprintf(`{"account_ids":[1],"channel_tag_id":12,"start_date":"%s","end_date":"%s","timezone":"%s","preview":%t,"expected_count":2}`,
+					start.Format(time.DateOnly), end.Format(time.DateOnly), zone, preview)
+				return r.request(service.RoleAdmin, false, "POST /history", body).Code
+			}
+			for _, preview := range []bool{true, false} {
+				require.Equal(t, 200, call(today, today, preview))
+				require.Equal(t, today, r.backfill.Start)
+				require.Equal(t, tomorrow, r.backfill.End)
+				require.Equal(t, 200, call(today.AddDate(0, 0, -1), today, preview))
+				require.Equal(t, 400, call(today, tomorrow, preview))
+				require.Equal(t, 400, call(today, today.AddDate(0, 0, -1), preview))
+			}
+		})
+	}
 }

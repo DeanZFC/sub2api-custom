@@ -1,6 +1,6 @@
 export default {
  unavailableSelected: '所选优惠券已不可用，请重新选券或选择不使用优惠券',
- sources: { admin: '管理员发放', qq_checkin: 'QQ 签到', qq_invite: 'QQ 邀请', qq_lottery: 'QQ 抽奖', qq_growth: 'QQ 成长任务', qq_streak: 'QQ 连续签到', qq_ranking: '排行榜奖励' },
+ sources: { admin: '管理员发放', qq_checkin: '每日签到', qq_invite: 'QQ 群邀请', qq_lottery: '抽奖', qq_growth: '成长任务', qq_streak: '连续签到', qq_ranking: '排行榜奖励' },
  awardedQuantity: '充值优惠券 × {count}',
  reviewRequired: '付款已收到，优惠券使用冲突，请联系管理员审核到账',
  honorConfirm: '该订单付款已收到，但优惠券已被其他订单占用或作废。确认继续按原订单金额到账？这将由平台承担此次额外优惠，处理记录将保留。',

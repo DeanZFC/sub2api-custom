@@ -91,8 +91,7 @@ func (s *Service) assistantAccountStatus(ctx context.Context, c Config, j Job, k
 		}
 		return summary.text(), nil
 	case "checkin_status":
-		var done bool
-		err = s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM qq_bot_rewards WHERE app_id=$1 AND user_id=$2 AND kind='checkin' AND (created_at AT TIME ZONE 'Asia/Shanghai')::date=$3::date)`, c.AppID, uid, day(at)).Scan(&done)
+		done, _, err := checkinToday(ctx, s.db, uid, c.AppID, j.MemberID, at)
 		if err != nil {
 			return "", err
 		}

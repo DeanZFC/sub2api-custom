@@ -31,9 +31,13 @@ export function normalizeCheckinEligibility(config: Pick<QQCheckinConfig, 'eligi
   return { operator: 'or', groups: conditions.length ? [{ operator: 'or', conditions }] : [] }
 }
 
+export function checkinConditionCount(rules: QQCheckinEligibility) {
+  return rules.groups.reduce((sum, group) => sum + group.conditions.length, 0)
+}
+
 export function validCheckinEligibility(rules: QQCheckinEligibility | undefined): boolean {
   if (!rules || !['and', 'or'].includes(rules.operator) || rules.groups.length > maxEligibilityGroups) return false
-  if (rules.groups.reduce((sum, group) => sum + group.conditions.length, 0) > maxEligibilityConditions) return false
+  if (checkinConditionCount(rules) > maxEligibilityConditions) return false
   const money = (value: number) => Number.isFinite(value) && value >= .01 && value <= 1_000_000_000 && Number(value.toFixed(2)) === value
   return rules.groups.every(group => ['and', 'or'].includes(group.operator) && group.conditions.length > 0 && group.conditions.every(condition => {
     if (!checkinConditionKinds.includes(condition.kind)) return false

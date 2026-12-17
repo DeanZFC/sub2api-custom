@@ -15,7 +15,8 @@
 | 渠道标签 | 管理员可批量标记账号、按请求时归属查看用量与成本分布、补标历史记录及撤销 | [使用说明](channel-tags.md) |
 | 价格与渠道管理 | 模型独立价目同步；默认价拆分；手工价格优先；模型价格与别名适配；账号近期请求及分组页签 | frontend/src/views/admin/ChannelsView.vue；backend/internal/service/billing_service.go |
 | QQ 聊天与群治理 | 验签去重、持久化队列、成员上下文、站点知识与状态查询、自主接话、看图、生图、改图、意图复核、防刷屏与群策略；排队与生成共享截止时间 | backend/internal/qqbot/；qq-bot.md |
-| QQ 账户及运营 | 账户绑定、邮箱确认转账、签到、邀请、抽奖和保底、一次性与周期成长、排行榜、奖励与价格健康通知、成员目录 | backend/internal/qqbot/growth.go；backend/internal/qqbot/lottery.go；qq-bot.md |
+| 站点活动 | 网站与 QQ 共享签到、抽奖和保底、成长任务、排行与奖励，支持核对 QQ 群邀请、统一活动管理与奖励报表 | [活动中心](qq-bot.md#站点活动中心) |
+| QQ 账户及通知 | 账户绑定、邮箱确认转账、奖励与价格健康通知、成员目录 | backend/internal/qqbot/；qq-bot.md |
 | QQ 群信息展示 | 管理端读取群信息、缓存群名及群选择器名称回填 | backend/internal/qqbot/group_info.go；frontend/src/composables/useQQGroupNames.ts |
 | 固定 IPv6 出口 | 保留旧绑定与恢复；独立 OVH 分配、预留、账号独占、单审计 Key 独占、退役重试和存储统计；排除轮转池 | ovh-ipv6-compatibility.md；deploy/ovh-ipv6-egress/ |
 | VM Bridge 退休保护 | VM 传输及入口已移除；保留旧绑定审计与停用隔离，需恢复原路由后手动启用 | openai-vm.md |

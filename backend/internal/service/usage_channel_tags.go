@@ -108,12 +108,13 @@ func (s *UsageService) BackfillChannelTags(ctx context.Context, b UsageTagBackfi
 		return nil, infraerrors.BadRequest("INVALID_TIMEZONE", "Invalid timezone")
 	}
 	start, err1 := time.ParseInLocation(time.DateOnly, b.StartDate, loc)
-	end, err2 := time.ParseInLocation(time.DateOnly, b.EndDate, loc)
-	end = end.AddDate(0, 0, 1)
-	if err1 != nil || err2 != nil || !start.Before(end) || end.After(time.Now()) {
-		return nil, infraerrors.BadRequest("INVALID_TAG_BACKFILL_DATES", "请选择已结束的日期范围")
+	lastDay, err2 := time.ParseInLocation(time.DateOnly, b.EndDate, loc)
+	if err1 != nil || err2 != nil || start.After(lastDay) || lastDay.After(time.Now()) {
+		return nil, infraerrors.BadRequest("INVALID_TAG_BACKFILL_DATES", "请选择有效的日期范围，结束日期最晚为今天")
 	}
-	b.Start, b.End = start, end
+	// Keep the exclusive calendar boundary even for today. The confirmation
+	// snapshot limits membership to rows already committed at that point.
+	b.Start, b.End = start, lastDay.AddDate(0, 0, 1)
 	return repo.BackfillUsageTags(ctx, b, actor, expected)
 }
 

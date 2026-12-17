@@ -260,6 +260,12 @@ const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: true, requiresAdmin: false, title: 'Channel Quality Checks', titleKey: 'tests.title', descriptionKey: 'tests.description' }
   },
   {
+    path: '/activities',
+    name: 'Activities',
+    component: () => import('@/views/user/ActivitiesView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: false, title: 'Activities', titleKey: 'activities.title' }
+  },
+  {
     path: '/redeem',
     name: 'Redeem',
     component: () => import('@/views/user/RedeemView.vue'),
@@ -625,8 +631,7 @@ const routes: RouteRecordRaw[] = [
   },
   {
     path: '/admin/qqbot/reports', name: 'AdminQQBotReports',
-    component: () => import('@/views/admin/QQBotReportsView.vue'),
-    meta: { requiresAuth: true, requiresAdmin: true, title: 'QQ Reward Reports', titleKey: 'qqbot.reports.title' }
+    redirect: '/admin/activities/reports'
   },
   {
     path: '/admin/qqbot/groups', name: 'AdminQQBotGroups',
@@ -653,29 +658,49 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/admin/qqbot/runtime',
     name: 'AdminQQBotRuntime',
-    redirect: '/admin/qqbot/records'
+    component: () => import('@/views/admin/QQBotRuntimeView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'QQ Bot Records & Diagnostics', titleKey: 'qqbot.workspace.records' }
   },
   {
     path: '/admin/qqbot/records',
     name: 'AdminQQBotRecords',
+    // Old bookmarks mixed participation records with bot diagnostics.
+    redirect: to => ['activities', 'checkin', 'lottery', 'invite'].includes(String(to.query.tab))
+      ? '/admin/activities/records'
+      : '/admin/qqbot/runtime'
+  },
+  {
+    path: '/admin/activities',
+    name: 'AdminActivities',
+    component: () => import('@/views/admin/QQBotActivitiesView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'Activity Management', titleKey: 'nav.activityManagement', descriptionKey: 'qqbot.activitiesHelp' }
+  },
+  {
+    path: '/admin/activities/records',
+    name: 'AdminActivityRecords',
     component: () => import('@/views/admin/QQBotRecordsView.vue'),
-    meta: { requiresAuth: true, requiresAdmin: true, title: 'QQ Activity Records', titleKey: 'qqbot.recordsTitle' }
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'Participation Records', titleKey: 'qqbot.recordsTitle' }
+  },
+  {
+    path: '/admin/activities/reports',
+    name: 'AdminActivityReports',
+    component: () => import('@/views/admin/QQBotReportsView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'Reward Reports', titleKey: 'qqbot.reports.title' }
   },
   {
     path: '/admin/qqbot/activities',
     name: 'AdminQQBotActivities',
-    component: () => import('@/views/admin/QQBotActivitiesView.vue'),
-    meta: { requiresAuth: true, requiresAdmin: true, title: 'QQ Activity Settings', titleKey: 'qqbot.activitiesTitle', descriptionKey: 'qqbot.activitiesHelp' }
+    redirect: '/admin/activities'
   },
   {
     path: '/admin/qqbot/checkin',
     name: 'AdminQQBotCheckin',
-    redirect: { path: '/admin/qqbot/activities', query: { tab: 'checkin' } }
+    redirect: { path: '/admin/activities', query: { tab: 'checkin' } }
   },
   {
     path: '/admin/qqbot/lottery',
     name: 'AdminQQBotLottery',
-    redirect: { path: '/admin/qqbot/activities', query: { tab: 'lottery' } }
+    redirect: { path: '/admin/activities', query: { tab: 'lottery' } }
   },
   {
     path: '/admin/announcements',

@@ -11,8 +11,8 @@ import (
 )
 
 type rewardAmount struct {
-	Label  string
-	Amount float64
+	Label  string  `json:"label"`
+	Amount float64 `json:"amount"`
 }
 
 type rewardSummary struct {
@@ -44,10 +44,14 @@ func (s *Service) myRewards(ctx context.Context, c Config, j Job) (*rewardSummar
 }
 
 func (s *Service) readRewardSummary(ctx context.Context, uid int64) (*rewardSummary, error) {
-	var summary rewardSummary
+	return accountRewardSummary(ctx, s.db, uid)
+}
+
+func accountRewardSummary(ctx context.Context, db queryRower, uid int64) (*rewardSummary, error) {
+	summary := rewardSummary{Sources: []rewardAmount{}}
 	var err error
 	var lottery, invite, checkin, redemption, growth, streak, ranking float64
-	err = s.db.QueryRowContext(ctx, `SELECT
+	err = db.QueryRowContext(ctx, `SELECT
  COALESCE(SUM(amount) FILTER (WHERE kind='lottery'),0),
  COALESCE(SUM(amount) FILTER (WHERE kind='invite'),0),
  COALESCE(SUM(amount) FILTER (WHERE kind='checkin'),0),
@@ -68,7 +72,7 @@ func (s *Service) readRewardSummary(ctx context.Context, uid int64) (*rewardSumm
 	if redemption > 0 {
 		summary.Sources = append(summary.Sources, rewardAmount{"历史奖励", redemption})
 	}
-	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*),COUNT(*) FILTER (WHERE status='available' AND expires_at>NOW()) FROM user_recharge_coupons WHERE user_id=$1 AND source LIKE 'qq\_%' ESCAPE '\'`, uid).Scan(&summary.CouponTotal, &summary.CouponAvailable)
+	err = db.QueryRowContext(ctx, `SELECT COUNT(*),COUNT(*) FILTER (WHERE status='available' AND expires_at>NOW()) FROM user_recharge_coupons WHERE user_id=$1 AND source LIKE 'qq\_%' ESCAPE '\'`, uid).Scan(&summary.CouponTotal, &summary.CouponAvailable)
 	if err != nil {
 		return nil, err
 	}

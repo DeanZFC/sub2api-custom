@@ -13,8 +13,18 @@ func rankingClaimName(date, kind string, rank int) string {
 	return fmt.Sprintf("%s %s 第 %d 名", date, rankingTitle(kind), rank)
 }
 
-func rankingGrowthTasks(ctx context.Context, tx *sql.Tx, appID string, uid int64) ([]activityRow, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT r.ranking_day::text,r.ranking_kind,r.rank,r.reward,r.claimed_at,COALESCE(a.status,'') FROM qq_bot_ranking_claims r LEFT JOIN qq_bot_reward_codes a ON a.source_key=r.source_key WHERE r.app_id=$1 AND r.user_id=$2 ORDER BY r.ranking_day DESC,r.id DESC LIMIT 10`, appID, uid)
+// A legacy bot change could leave two frozen claims for the same account,
+// date and board. Pay only the earliest one if neither has been paid.
+const pendingRankingClaimSQL = `NOT EXISTS (
+   SELECT 1 FROM qq_bot_ranking_claims prior
+   WHERE prior.user_id=r.user_id AND prior.ranking_day=r.ranking_day AND prior.ranking_kind=r.ranking_kind
+   AND (prior.claimed_at IS NOT NULL OR prior.id<r.id))`
+
+func rankingGrowthTasks(ctx context.Context, tx *sql.Tx, uid int64) ([]activityRow, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT r.ranking_day::text,r.ranking_kind,r.rank,r.reward,r.claimed_at,COALESCE(a.status,'')
+ FROM qq_bot_ranking_claims r LEFT JOIN qq_bot_reward_codes a ON a.source_key=r.source_key
+ WHERE r.user_id=$1 AND (r.claimed_at IS NOT NULL OR `+pendingRankingClaimSQL+`)
+ ORDER BY r.ranking_day DESC,r.id DESC LIMIT 10`, uid)
 	if err != nil {
 		return nil, err
 	}
@@ -67,11 +77,11 @@ func (s *Service) settlePendingRankingRewards(ctx context.Context, c Config, at 
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	current, err := s.lockConfig(ctx, tx)
+	current, err := lockActivitySettings(ctx, tx)
 	if err != nil {
 		return err
 	}
-	if !current.Enabled || current.AppID != c.AppID {
+	if current.AppID != c.AppID {
 		return nil
 	}
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,272))`, c.AppID); err != nil {
@@ -79,7 +89,8 @@ func (s *Service) settlePendingRankingRewards(ctx context.Context, c Config, at 
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.user_id,r.ranking_day::text,r.ranking_kind,r.rank,r.source_key,r.reward
  FROM qq_bot_ranking_claims r JOIN users u ON u.id=r.user_id AND u.status='active' AND u.deleted_at IS NULL
- WHERE r.app_id=$1 AND r.claimed_at IS NULL ORDER BY r.user_id,r.id LIMIT 100`, c.AppID)
+ WHERE r.claimed_at IS NULL AND `+pendingRankingClaimSQL+`
+ ORDER BY r.user_id,r.id LIMIT 100`)
 	if err != nil {
 		return err
 	}

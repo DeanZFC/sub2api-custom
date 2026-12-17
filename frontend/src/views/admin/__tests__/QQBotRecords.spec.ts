@@ -20,22 +20,42 @@ const invitation: QQActivityRecord = {
 function page(items: QQActivityRecord[] = [], total = items.length, current = 1) { return { items, total, page: current, page_size: 20 } }
 async function setup(locale: 'zh' | 'en' = 'zh', query = '?tab=checkin') {
   const router = createRouter({ history: createMemoryHistory(), routes: [
-    { path: '/admin/qqbot/records', component: QQBotRecordsView },
-    { path: '/admin/qqbot/activities', component: { template: '<div />' } }
+    { path: '/admin/activities/records', component: QQBotRecordsView },
+    { path: '/admin/activities', component: { template: '<div />' } },
+    { path: '/admin/activities/reports', component: { template: '<div />' } },
+    { path: '/activities', component: { template: '<div />' } }
   ] })
-  await router.push(`/admin/qqbot/records${query}`)
+  await router.push(`/admin/activities/records${query}`)
   const translation = createI18n({ legacy: false, locale, messages: { zh, en } })
   const wrapper = mount(QQBotRecordsView, { global: { plugins: [translation, router] } })
   await flushPromises()
   return { wrapper, router, t: translation.global.t }
 }
 
-describe('QQ activity records', () => {
+describe('Site activity records', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     api.activityRecords.mockResolvedValue(page())
   })
   afterEach(() => vi.restoreAllMocks())
+
+  it.each(['checkin', 'lottery'])('labels website %s without a QQ group or a false binding warning', async kind => {
+    const account = { ...participant, user_id: 9, email: 'user@example.org', member_id: '', user_status: 'active' }
+    api.activityRecords.mockResolvedValue({
+      ...page([{ ...invitation, inviter: undefined, group_id: '', participant: account, status: 'credited' }]),
+      group_context: { app_id: 'app', sandbox: false, labels: {} }
+    })
+    const { wrapper: w, t } = await setup('zh', '?tab=' + kind)
+    for (const selector of ['article', 'tbody tr']) {
+      const text = w.get(selector).text()
+      expect(text).toContain(t('qqbot.website'))
+      expect(text).toContain('user@example.org')
+      expect(text).not.toContain(t('qqbot.recordUnbound'))
+      expect(text).not.toContain(t('qqbot.missingGroupName'))
+    }
+    expect(api.groupInfo).not.toHaveBeenCalled()
+    w.unmount()
+  })
 
   it('labels known and unnamed identities on both record layouts using the page bot scope', async () => {
     api.activityRecords.mockResolvedValue({
@@ -60,7 +80,7 @@ describe('QQ activity records', () => {
     const { wrapper: w, router, t } = await setup(locale, '?tab=invite')
     expect(w.findAll('[role="tab"]')).toHaveLength(3)
     expect(api.activityRecords).toHaveBeenCalledWith('invite', '', 1)
-    const settingsLink = w.get('a[href^="/admin/qqbot/activities"]')
+    const settingsLink = w.get('a[href^="/admin/activities"]')
     expect(router.resolve(settingsLink.attributes('href')).query).toEqual({ tab: 'invite' })
     expect(w.text()).toContain(t('qqbot.recordsTitle'))
     expect(w.text()).toContain(t('qqbot.inviteRecordsHelp'))
@@ -154,7 +174,7 @@ describe('QQ activity records', () => {
     expect(w.get('#records-tab-checkin').attributes('aria-selected')).toBe('true')
     finish(page([invitation])); await flushPromises()
     expect(w.text()).not.toContain('inviter-openid')
-    await router.push('/admin/qqbot/records?tab=unknown'); await flushPromises()
+    await router.push('/admin/activities/records?tab=unknown'); await flushPromises()
     expect(w.get('#records-tab-checkin').attributes('aria-selected')).toBe('true')
     await w.get('#records-tab-invite').trigger('click'); await flushPromises()
     expect(w.text()).toContain('inviter-openid')

@@ -165,6 +165,40 @@ func TestUsageChannelTagAttribution(t *testing.T) {
 	require.NoError(t, svc.RevokeChannelTagBackfill(ctx, batch.ID, owner.ID))
 	require.ErrorIs(t, svc.RevokeChannelTagBackfill(ctx, batch.ID, owner.ID), service.ErrUsageTagBatchNotFound)
 	check(2, 3, 3.5)
+	t.Run("today freezes committed records even when more arrive with the same timestamp", func(t *testing.T) {
+		now := time.Now().UTC().Truncate(time.Second)
+		date := now.Format(time.DateOnly)
+		scope := service.UsageTagBackfill{ChannelTagID: second.ID, AccountIDs: []int64{one.ID}, StartDate: date, EndDate: date, Timezone: "UTC"}
+		insert := func(request string, tag *int64) {
+			t.Helper()
+			ok, err := r.Create(ctx, &service.UsageLog{UserID: owner.ID, APIKeyID: key.ID, AccountID: one.ID, Model: "today", RequestID: request, CreatedAt: now, ChannelTagID: tag})
+			require.NoError(t, err)
+			require.True(t, ok)
+		}
+		insert("today-before", nil)
+		insert("today-labelled", &first.ID)
+		preview, err := svc.BackfillChannelTags(ctx, scope, owner.ID, nil)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, preview.Requests)
+		insert("today-between", nil)
+		_, err = svc.BackfillChannelTags(ctx, scope, owner.ID, &preview.Requests)
+		require.ErrorIs(t, err, service.ErrUsageTagPreviewChanged)
+		preview, err = svc.BackfillChannelTags(ctx, scope, owner.ID, nil)
+		require.NoError(t, err)
+		require.EqualValues(t, 2, preview.Requests)
+		batch, err := svc.BackfillChannelTags(ctx, scope, owner.ID, &preview.Requests)
+		require.NoError(t, err)
+		insert("today-after", nil)
+		rows, _, err := r.ListWithFilters(ctx, pagination.PaginationParams{Page: 1, PageSize: 10}, UsageLogFilters{UserID: owner.ID, Model: "today", IncludeChannelTag: true})
+		require.NoError(t, err)
+		got := make(map[string]int64)
+		for _, row := range rows {
+			require.NotNil(t, row.ChannelTagID)
+			got[row.RequestID] = *row.ChannelTagID
+		}
+		require.Equal(t, map[string]int64{"today-before": second.ID, "today-between": second.ID, "today-labelled": first.ID, "today-after": 0}, got)
+		require.NoError(t, svc.RevokeChannelTagBackfill(ctx, batch.ID, owner.ID))
+	})
 	// Current account changes and tag presentation must not rewrite history.
 	first.Name, first.Archived = "renamed-and-retired", true
 	_, err = accounts.SaveAccountChannelTag(ctx, *first)

@@ -24,7 +24,7 @@ export function useQQDirtyGuard(dirty: Readonly<{ value: boolean }>) {
     registry = new Set()
     registries.set(router, registry)
     router.beforeEach((to, from) => {
-      const preservesDrafts = to.path === from.path && ['/admin/qqbot/activities', '/admin/qqbot/config', '/admin/qqbot/groups'].includes(to.path)
+      const preservesDrafts = to.path === from.path && ['/admin/activities', '/admin/qqbot/config', '/admin/qqbot/groups'].includes(to.path)
       return preservesDrafts || ![...registries.get(router)!].some(check => check()) || requestConfirmation(t('qqbot.workspace.leaveConfirm'), { danger: true })
     })
   }

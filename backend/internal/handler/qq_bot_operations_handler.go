@@ -21,21 +21,14 @@ func (h *QQBotHandler) SaveConfigSection(c *gin.Context) {
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 	var req struct {
-		Version string          `json:"version"`
-		Config  json.RawMessage `json:"config"`
+		Version string        `json:"version"`
+		Config  *qqbot.Config `json:"config"`
 	}
-	if c.ShouldBindJSON(&req) != nil {
+	if c.ShouldBindJSON(&req) != nil || req.Config == nil {
 		response.BadRequest(c, "配置格式不正确")
 		return
 	}
-	var config qqbot.Config
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(req.Config, &config) != nil || json.Unmarshal(req.Config, &fields) != nil || fields == nil {
-		response.BadRequest(c, "配置格式不正确")
-		return
-	}
-	_, hasBudget := fields["reward_budget_daily"]
-	out, err := h.bot.SaveConfigSection(c.Request.Context(), c.Param("section"), req.Version, config, !hasBudget)
+	out, err := h.bot.SaveConfigSection(c.Request.Context(), c.Param("section"), req.Version, *req.Config)
 	if errors.Is(err, qqbot.ErrConfigConflict) {
 		response.Error(c, http.StatusConflict, err.Error())
 		return
@@ -171,4 +164,41 @@ func (h *QQBotHandler) ListModerationRecords(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "no-store")
 	response.Success(c, out)
+}
+
+func (h *QQBotHandler) ActivityOverview(c *gin.Context) {
+	if !requireQQBotAdmin(c) {
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	out, err := h.bot.ActivityOverview(c.Request.Context())
+	if err != nil {
+		response.InternalError(c, "读取活动总览失败")
+		return
+	}
+	response.Success(c, out)
+}
+
+func (h *QQBotHandler) SaveActivityBudget(c *gin.Context) {
+	if !requireQQBotAdmin(c) {
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+	var req struct {
+		Version string          `json:"version"`
+		Budget  json.RawMessage `json:"reward_budget_daily"`
+		Alert   *float64        `json:"reward_alert_daily"`
+	}
+	// Explicit null removes the hard cap. An omitted field must never do so.
+	var budget *float64
+	if c.ShouldBindJSON(&req) != nil || req.Alert == nil || json.Unmarshal(req.Budget, &budget) != nil {
+		response.BadRequest(c, "请填写每日奖励预算和预警线")
+		return
+	}
+	if err := h.bot.SaveActivityBudget(c.Request.Context(), req.Version, budget, *req.Alert); err != nil {
+		qqBotConfigError(c, err)
+		return
+	}
+	response.Success(c, gin.H{"saved": true})
 }

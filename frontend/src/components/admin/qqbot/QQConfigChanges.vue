@@ -37,7 +37,7 @@ const labels: Record<Field, string> = {
   moderation: 'moderation.title', autonomous: 'autonomous.title', custom_commands: 'customCommands',
   price_notifications: 'simplified.priceNotice', health_notifications: 'health.title', notification_quiet_hours: 'workspace.quietHours',
   daily_chat_limit: 'dailyChat', daily_image_limit: 'dailyImage', total_daily_chat_limit: 'totalChat',
-  total_daily_image_limit: 'totalImage', cooldown_seconds: 'cooldown', reward_alert_daily: 'workspace.rewardAlert', reward_budget_daily: 'editor.rewardBudget'
+  total_daily_image_limit: 'totalImage', cooldown_seconds: 'cooldown'
 }
 const assistantLabels: Partial<Record<keyof QQAssistantConfig, string>> = {
   history_tokens: 'historyTokens', fallback_protocol: 'protocol', fallback_url: 'address', fallback_model: 'backupModel', embedding_model: 'embedding'

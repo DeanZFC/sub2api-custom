@@ -63,7 +63,7 @@ func (s *Service) ListActivityRecords(ctx context.Context, kind, search string, 
 	if page < 1 || page > 1000000 || pageSize < 1 || pageSize > 100 {
 		return out, errors.New("分页参数不正确")
 	}
-	c, err := s.Config(ctx)
+	c, err := activitySettings(ctx, s.db)
 	if err != nil {
 		return out, err
 	}
@@ -107,7 +107,7 @@ func listParticipationRecords(ctx context.Context, tx *sql.Tx, appID, kind, sear
 	}
 	from := ` FROM ` + table + ` r JOIN users u ON u.id=r.user_id
  LEFT JOIN qq_bot_bindings b ON b.app_id=r.app_id AND b.member_id=r.member_id AND b.user_id=r.user_id`
-	filter := ` WHERE r.app_id=$1` + extraFilter + ` AND ($2='' OR r.user_id::text=$2
+	filter := ` WHERE (r.app_id=$1 OR r.group_id='')` + extraFilter + ` AND ($2='' OR r.user_id::text=$2
  OR strpos(lower(u.email),lower($2))>0 OR strpos(lower(r.member_id),lower($2))>0
  OR strpos(lower(r.group_id),lower($2))>0 OR strpos(lower(COALESCE(NULLIF(b.nickname,''),u.username,'')),lower($2))>0)`
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*)`+from+filter, appID, search).Scan(&out.Total); err != nil {

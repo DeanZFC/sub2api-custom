@@ -89,7 +89,7 @@ func TestGrowthChallengeInvitesUseSettledDistinctAccountsAndWindow(t *testing.T)
 	}
 	_, err := db.Exec(`INSERT INTO qq_bot_rewards(reward_key,app_id,group_id,member_id,user_id,kind,source_user_id,amount,created_at) VALUES('future','app','group','member',$1,'invite',$2,1,$3),('other','app','group','member',$4,'invite',$2,1,$5)`, uid, other, at.AddDate(0, 0, 1), other, at)
 	require.NoError(t, err)
-	progress, err := loadGrowthProgress(ctx, db, uid, "", []GrowthTask{
+	progress, err := loadGrowthProgress(ctx, db, uid, nil, []GrowthTask{
 		{Kind: "invite_count"}, {Kind: "invite_count", Period: "daily"}, {Kind: "invite_count", Period: "weekly"},
 	}, at, false)
 	require.NoError(t, err)
@@ -165,7 +165,7 @@ func TestGrowthChallengeSettlesPreviousDayAndWeekAcrossMidnight(t *testing.T) {
 	other := user(t, db)
 	_, err = db.Exec(`INSERT INTO usage_logs(user_id,model,actual_cost,created_at) VALUES($1,'new-midnight',0.01,$2)`, other, growthPeriodStart("daily", afterReset))
 	require.NoError(t, err)
-	progress, err := loadGrowthProgress(ctx, db, other, "", cfg.Growth.Tasks, growthPreviousPeriodEnd("daily", afterReset), false)
+	progress, err := loadGrowthProgress(ctx, db, other, nil, cfg.Growth.Tasks, growthPreviousPeriodEnd("daily", afterReset), false)
 	require.NoError(t, err)
 	require.Zero(t, progress["daily"].usage)
 	require.Zero(t, progress["weekly"].days)

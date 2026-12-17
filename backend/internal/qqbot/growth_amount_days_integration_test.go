@@ -32,7 +32,7 @@ func TestGrowthAmountDaysUsageAggregationAndThresholds(t *testing.T) {
 		{ID: "large", Kind: "usage_amount_days", Target: 2, DailyAmount: 5},
 		{ID: "streak", Kind: "usage_amount_streak", Target: 2, DailyAmount: 5},
 	}
-	progress, err := loadGrowthProgress(ctx, db, uid, "", tasks, at, false)
+	progress, err := loadGrowthProgress(ctx, db, uid, nil, tasks, at, false)
 	require.NoError(t, err)
 	p := progress["once"]
 	require.Equal(t, at, p.at)

@@ -9,7 +9,7 @@ import QQBotModerationSettings from '../QQBotModerationSettings.vue'
 import QQJobRecords from '../QQJobRecords.vue'
 import QQModerationRecords from '../QQModerationRecords.vue'
 import QQBotOverviewView from '@/views/admin/QQBotOverviewView.vue'
-import QQBotRecordsView from '@/views/admin/QQBotRecordsView.vue'
+import QQBotRuntimeView from '@/views/admin/QQBotRuntimeView.vue'
 
 const api = vi.hoisted(() => ({ members: vi.fn(), jobs: vi.fn(), moderationRecords: vi.fn(), config: vi.fn(), runtime: vi.fn(), overview: vi.fn(), diagnose: vi.fn() }))
 vi.mock('@/api/qqbot', async original => ({ ...await original<typeof import('@/api/qqbot')>(), qqbotAPI: api }))
@@ -29,7 +29,7 @@ function deferred<T>() {
   return { promise, resolve }
 }
 const overviewConfig = { app_id: 'app', enabled: true, allowed_groups: ['first', 'second'], group_policies: [{ group_id: 'first', label: 'First group' }], total_daily_chat_limit: 100, total_daily_image_limit: 10 }
-const overviewData = { day: '2026-10-24', checks: [], chat_remaining: 100, image_remaining: 10, failed: 0, pending_rewards: 0, reward_amount: 0, queued: 0, running: 0, chat_used: 0, image_used: 0 }
+const overviewData = { day: '2026-10-24', checks: [], chat_remaining: 100, image_remaining: 10, failed: 0, queued: 0, running: 0, chat_used: 0, image_used: 0 }
 
 describe('QQ member selection entry points', () => {
   beforeEach(() => {
@@ -91,10 +91,23 @@ describe('QQ member selection entry points', () => {
     expect(api[method]).toHaveBeenLastCalledWith(expect.objectContaining({ group_id: 'first', member_id: '' }))
   })
 
+  it('shows only six bot metrics and keeps activity reports out of the bot overview', async () => {
+    api.config.mockResolvedValue(overviewConfig)
+    api.overview.mockResolvedValue(overviewData)
+    api.runtime.mockResolvedValue({ groups: [], jobs: [] })
+    const wrapper = mount(QQBotOverviewView, { global: global() })
+    wrappers.push(wrapper); await flushPromises()
+    expect(wrapper.findAll('article')).toHaveLength(6)
+    expect(wrapper.text()).toContain(zh.qqbot.workspace.chatRemaining)
+    expect(wrapper.text()).toContain(zh.qqbot.workspace.imageUsed)
+    expect(wrapper.text()).not.toContain(zh.qqbot.reports.title)
+    expect(wrapper.find('[to^="/admin/activities"]').exists()).toBe(false)
+  })
+
   it('diagnoses the selected member and group, then clears identity after group and app changes', async () => {
     const config = { app_id: 'app', enabled: true, allowed_groups: ['first', 'second'], group_policies: [{ group_id: 'first', label: 'First group' }], total_daily_chat_limit: 100, total_daily_image_limit: 10 }
     api.config.mockResolvedValue(config)
-    api.overview.mockResolvedValue({ day: '2026-10-24', checks: [], chat_remaining: 100, image_remaining: 10, failed: 0, pending_rewards: 0, reward_amount: 0, queued: 0, running: 0, chat_used: 0, image_used: 0 })
+    api.overview.mockResolvedValue(overviewData)
     api.runtime.mockResolvedValue({ groups: [], jobs: [] })
     api.diagnose.mockResolvedValue({ checks: [], jobs: [] })
     const wrapper = mount(QQBotOverviewView, { global: global() })
@@ -138,11 +151,13 @@ describe('QQ member selection entry points', () => {
   it.each(['tasks', 'moderation'])('the %s records page waits for the saved app before fetching member choices', async mode => {
     const configRequest = deferred<{ app_id: string }>()
     api.config.mockReturnValueOnce(configRequest.promise)
-    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/admin/qqbot/records', component: QQBotRecordsView }] })
-    await router.push(`/admin/qqbot/records?tab=${mode}`)
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/admin/qqbot/runtime', component: QQBotRuntimeView }] })
+    await router.push(`/admin/qqbot/runtime?tab=${mode}`)
     const options = global(router)
-    const wrapper = mount(QQBotRecordsView, { global: { ...options, plugins: options.plugins } })
+    const wrapper = mount(QQBotRuntimeView, { global: { ...options, plugins: options.plugins } })
     wrappers.push(wrapper); await flushPromises()
+    expect(wrapper.get('nav').text()).not.toContain(zh.qqbot.recordsTitle)
+    expect(wrapper.find('[to^="/admin/activities"]').exists()).toBe(false)
     expect(api.members).not.toHaveBeenCalled()
     expect(api.jobs).not.toHaveBeenCalled()
     expect(api.moderationRecords).not.toHaveBeenCalled()

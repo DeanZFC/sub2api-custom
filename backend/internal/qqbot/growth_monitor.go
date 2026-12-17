@@ -20,7 +20,7 @@ func (s *Service) startGrowthMonitor(ctx context.Context) {
 		scan := func() {
 			q, cancel := context.WithTimeout(ctx, 45*time.Second)
 			defer cancel()
-			c, err := s.Config(q)
+			c, err := activitySettings(q, s.db)
 			if err == nil {
 				if appID != c.AppID {
 					after, appID = 0, c.AppID
@@ -47,17 +47,16 @@ func (s *Service) startGrowthMonitor(ctx context.Context) {
 // early accounts from starving later accounts. Recheck eligibility in the grant
 // transaction; this candidate query cannot authorize a reward by itself.
 func (s *Service) settleGrowthBatch(ctx context.Context, c Config, after int64) (int64, error) {
-	if !c.Enabled || c.AppID == "" {
-		return 0, nil
-	}
 	cfg, err := loadCheckinConfig(ctx, s.db, c.CheckinReward)
 	if err != nil {
 		return after, err
 	}
 	var ids []string
+	bindingOnly := true
 	at := time.Now()
 	for _, task := range cfg.Growth.tasks() {
 		if task.Enabled && task.reward().enabled() {
+			bindingOnly = bindingOnly && task.Kind == "binding"
 			ids = append(ids, growthTaskKeySuffix(task, at))
 			if period := growthTaskPeriod(task); period != "once" {
 				ids = append(ids, growthTaskKeySuffix(task, growthPreviousPeriodEnd(period, at)))
@@ -74,40 +73,42 @@ func (s *Service) settleGrowthBatch(ctx context.Context, c Config, after int64) 
 	if len(ids) == 0 && !periodic {
 		return 0, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT b.user_id,b.member_id,b.group_id FROM qq_bot_bindings b
- JOIN users u ON u.id=b.user_id AND u.status='active' AND u.deleted_at IS NULL
- WHERE b.app_id=$1 AND b.user_id>$2 AND b.group_id=ANY($3)
+	bindingOnly = bindingOnly && !periodic
+	if bindingOnly && !c.Enabled {
+		return 0, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT u.id FROM users u
+ WHERE u.status='active' AND u.deleted_at IS NULL AND u.id>$2
+ AND (NOT $6 OR EXISTS(SELECT 1 FROM qq_bot_bindings b WHERE b.app_id=$1 AND b.user_id=u.id AND b.group_id=ANY($3)))
  AND ($5 OR EXISTS(SELECT 1 FROM unnest($4::text[]) task_id
- WHERE NOT EXISTS(SELECT 1 FROM qq_bot_reward_codes r WHERE r.source_key='qq-growth:'||b.user_id::text||':'||task_id)
- AND NOT EXISTS(SELECT 1 FROM qq_bot_lottery_chance_grants g WHERE g.source_key='qq-growth:'||b.user_id::text||':'||task_id)))
- ORDER BY b.user_id LIMIT 100`, c.AppID, after, pq.Array(c.AllowedGroups), pq.Array(ids), periodic)
+ WHERE NOT EXISTS(SELECT 1 FROM qq_bot_reward_codes r WHERE r.source_key='qq-growth:'||u.id::text||':'||task_id)
+ AND NOT EXISTS(SELECT 1 FROM qq_bot_lottery_chance_grants g WHERE g.source_key='qq-growth:'||u.id::text||':'||task_id)))
+ ORDER BY u.id LIMIT 100`, c.AppID, after, pq.Array(c.AllowedGroups), pq.Array(ids), periodic, bindingOnly)
 	if err != nil {
 		return after, err
 	}
-	type candidate struct {
-		uid int64
-		job Job
-	}
-	var candidates []candidate
+	var candidates []int64
 	for rows.Next() {
-		var candidate candidate
-		if err = rows.Scan(&candidate.uid, &candidate.job.MemberID, &candidate.job.GroupID); err != nil {
+		var uid int64
+		if err = rows.Scan(&uid); err != nil {
 			break
 		}
-		candidates = append(candidates, candidate)
+		candidates = append(candidates, uid)
 	}
 	err = errors.Join(err, rows.Err(), rows.Close())
 	if err != nil {
 		return after, err
 	}
 	var failures error
-	for _, candidate := range candidates {
+	for _, uid := range candidates {
 		if ctx.Err() != nil {
 			return after, errors.Join(failures, ctx.Err())
 		}
-		_, _, err = s.processGrowthTasks(ctx, c, candidate.job, time.Now(), false)
-		failures = errors.Join(failures, err)
-		after = candidate.uid
+		_, _, err = s.growthForActor(ctx, activityActor{siteUserID: uid}, time.Now(), false)
+		if !errors.Is(err, ErrActivityAccount) {
+			failures = errors.Join(failures, err)
+		}
+		after = uid
 	}
 	if len(candidates) < 100 {
 		after = 0

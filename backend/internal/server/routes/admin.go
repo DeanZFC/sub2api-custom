@@ -34,11 +34,17 @@ func RegisterAdminRoutes(
 	admin.Use(h.Admin.Account.ScopedAdminKeyAccounts)
 	{
 		if h.QQBot != nil {
+			activities := admin.Group("/activities")
+			activities.GET("/overview", h.QQBot.ActivityOverview)
+			activities.GET("/reports", h.QQBot.SiteRewardReport)
+			activities.PUT("/budget", h.QQBot.SaveActivityBudget)
+			registerActivityManagementRoutes(activities, h.QQBot)
+
 			bot := admin.Group("/qqbot")
+			// Keep existing clients on the same handlers and admin middleware.
+			registerActivityManagementRoutes(bot, h.QQBot)
 			bot.GET("/config", h.QQBot.GetConfig)
 			bot.GET("/setup/options", h.QQBot.SetupOptions)
-			bot.GET("/activity-templates", h.QQBot.ActivityTemplates)
-			bot.POST("/activity-templates", h.QQBot.ApplyActivityTemplate)
 			bot.GET("/setup/checks", h.QQBot.SetupChecks)
 			bot.PUT("/setup", h.QQBot.SaveSetup)
 			bot.POST("/setup/probe/:kind", h.QQBot.SetupProbe)
@@ -54,7 +60,6 @@ func RegisterAdminRoutes(
 			bot.GET("/moderation-records", h.QQBot.ListModerationRecords)
 			bot.GET("/diagnosis", h.QQBot.Diagnose)
 			bot.GET("/commands", h.QQBot.Commands)
-			bot.GET("/activity-preview", h.QQBot.PreviewActivities)
 			bot.DELETE("/groups", h.QQBot.DeleteDiscoveredGroup)
 			bot.GET("/groups/:group_id/info", h.QQBot.GroupInfo)
 			bot.GET("/groups/:group_id/pet", h.QQBot.GroupPet)
@@ -63,24 +68,11 @@ func RegisterAdminRoutes(
 			bot.PUT("/groups/:group_id/pet/tuanzi", h.QQBot.GroupPet)
 			bot.PUT("/groups/:group_id/pet", h.QQBot.GroupPet)
 			bot.DELETE("/groups/:group_id/pet/cues/:cue", h.QQBot.GroupPet)
-			bot.GET("/records/:kind", h.QQBot.ListActivityRecords)
-			bot.GET("/checkin", h.QQBot.GetCheckinConfig)
-			bot.PUT("/checkin", h.QQBot.SaveCheckinConfig)
-			bot.GET("/rankings", h.QQBot.GetRankingConfig)
-			bot.PUT("/rankings", h.QQBot.SaveRankingConfig)
-			bot.GET("/invite", h.QQBot.GetInviteConfig)
-			bot.PUT("/invite", h.QQBot.SaveInviteConfig)
 			bot.GET("/transfer", h.QQBot.GetTransferConfig)
 			bot.GET("/transfers", h.QQBot.TransferHistory)
 			bot.PUT("/transfer", h.QQBot.SaveTransferConfig)
-			bot.GET("/lottery", h.QQBot.GetLotteryConfig)
-			bot.PUT("/lottery", h.QQBot.SaveLotteryConfig)
 			bot.GET("/recommendations", h.QQBot.GetRecommendationConfig)
 			bot.PUT("/recommendations", h.QQBot.SaveRecommendationConfig)
-			bot.GET("/lottery/draws", h.QQBot.ListLotteryDraws)
-			bot.GET("/lottery/users/:user_id", h.QQBot.LotteryState)
-			bot.GET("/reward-codes", h.QQBot.ListRewardCodes)
-			bot.PATCH("/reward-codes/:id", h.QQBot.UpdateRewardCode)
 			bot.GET("/bindings", h.QQBot.ListBindings)
 			bot.DELETE("/bindings/:user_id", h.QQBot.Unbind)
 			bot.POST("/test/:kind", h.QQBot.Probe)
@@ -191,6 +183,25 @@ func RegisterAdminRoutes(
 		// 操作审计日志
 		registerAuditLogRoutes(admin, h, stepUpAuth)
 	}
+}
+
+func registerActivityManagementRoutes(group *gin.RouterGroup, h *handler.QQBotHandler) {
+	group.GET("/activity-templates", h.ActivityTemplates)
+	group.POST("/activity-templates", h.ApplyActivityTemplate)
+	group.GET("/activity-preview", h.PreviewActivities)
+	group.GET("/records/:kind", h.ListActivityRecords)
+	group.GET("/checkin", h.GetCheckinConfig)
+	group.PUT("/checkin", h.SaveCheckinConfig)
+	group.GET("/rankings", h.GetRankingConfig)
+	group.PUT("/rankings", h.SaveRankingConfig)
+	group.GET("/invite", h.GetInviteConfig)
+	group.PUT("/invite", h.SaveInviteConfig)
+	group.GET("/lottery", h.GetLotteryConfig)
+	group.PUT("/lottery", h.SaveLotteryConfig)
+	group.GET("/lottery/draws", h.ListLotteryDraws)
+	group.GET("/lottery/users/:user_id", h.LotteryState)
+	group.GET("/reward-codes", h.ListRewardCodes)
+	group.PATCH("/reward-codes/:id", h.UpdateRewardCode)
 }
 
 func registerPromptAuditRoutes(admin *gin.RouterGroup, h *handler.Handlers) {

@@ -115,6 +115,22 @@ describe('QQ module settings', () => {
   expect((w.get('#qqbot-settings-panel-connection input[autocomplete="off"]').element as HTMLInputElement).value).toBe('unsaved-app')
   expect(w.get('#qqbot-settings-tab-connection').text()).toContain('•')
  })
+ it('saves chat and image limits independently of activity budgets and alerts', async () => {
+  Object.assign(server, { reward_alert_daily: 25, reward_budget_daily: 45 })
+  const w = await mountView('zh', '/admin/qqbot/config?tab=limits')
+  const panel = w.get('#qqbot-settings-panel-limits')
+  expect(panel.findAll('select')).toHaveLength(4)
+  expect(panel.text()).not.toContain('奖励')
+  await panel.get('input[aria-label="' + zh.qqbot.dailyChat + '"]').setValue('31')
+  await panel.get('input[aria-label="' + zh.qqbot.totalImage + '"]').setValue('21')
+  await w.get('form').trigger('submit'); await flushPromises()
+  expect(api.saveSection).toHaveBeenCalledWith('limits', 'limits-1', expect.objectContaining({
+   daily_chat_limit: 31, total_daily_image_limit: 21, cooldown_seconds: 5
+  }))
+  expect(api.saveSection.mock.calls.at(-1)?.[2]).not.toHaveProperty('reward_alert_daily')
+  expect(api.saveSection.mock.calls.at(-1)?.[2]).not.toHaveProperty('reward_budget_daily')
+  expect(server).toMatchObject({ reward_alert_daily: 25, reward_budget_daily: 45 })
+ })
  it('saves assistant routing and opt-ins only from chat, masking the backup secret', async () => {
   api.runtime.mockResolvedValue({ groups: [], rewards: [], bindings: 0, encryption_ready: true,
    jobs: [{ status: 'completed', chat_execution: { attempts: 2, retries: 1, fallback: true, primary_error: 'http_401' } }] })

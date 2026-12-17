@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -117,16 +118,16 @@ func (h *QQBotHandler) ApplyActivityTemplate(c *gin.Context) {
 		response.BadRequest(c, "模板参数不正确")
 		return
 	}
-	_, err := h.bot.ApplyActivityTemplate(c.Request.Context(), req)
+	saved, err := h.bot.ApplyActivityTemplate(c.Request.Context(), req)
 	if err != nil {
 		qqBotConfigError(c, err)
 		return
 	}
-	out, err := h.bot.Config(c.Request.Context())
-	if err != nil {
-		response.InternalError(c, "模板已保存，重新读取配置失败")
+	c.Header("Cache-Control", "no-store")
+	if strings.HasSuffix(c.FullPath(), "/qqbot/activity-templates") {
+		// Older QQ administration clients expect the public config after applying.
+		response.Success(c, saved)
 		return
 	}
-	c.Header("Cache-Control", "no-store")
-	response.Success(c, out.Public())
+	response.Success(c, gin.H{"saved": true})
 }

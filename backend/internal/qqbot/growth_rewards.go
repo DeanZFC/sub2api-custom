@@ -165,7 +165,7 @@ func grantActivityReward(ctx context.Context, tx *sql.Tx, c Config, j Job, uid i
 		if err != nil {
 			return false, err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO redeem_codes(code,type,value,status,used_by,used_at,notes) VALUES($1,'admin_balance',$2,'used',$3,$4,$5)`, "QQ"+randomID(), reward.Amount, uid, at, fmt.Sprintf("QQ %s reward #%d", source, id))
+		_, err = tx.ExecContext(ctx, `INSERT INTO redeem_codes(code,type,value,status,used_by,used_at,notes) VALUES($1,'admin_balance',$2,'used',$3,$4,$5)`, "QQ"+randomID(), reward.Amount, uid, at, fmt.Sprintf("Activity %s reward #%d", source, id))
 	}
 	return err == nil, err
 }

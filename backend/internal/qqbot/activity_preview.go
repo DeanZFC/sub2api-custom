@@ -11,6 +11,9 @@ import (
 )
 
 type PreviewTask struct {
+	Percent  int    `json:"percent"`
+	Chances  int    `json:"chances,omitempty"`
+	Period   string `json:"period"`
 	ID       string `json:"id"`
 	Name     string `json:"name"`
 	Progress string `json:"progress"`
@@ -53,31 +56,48 @@ func lotteryExpected(c LotteryConfig) float64 {
 
 // Preview runs in a read-only transaction and never settles rewards or consumes chances.
 func (s *Service) PreviewActivities(ctx context.Context, uid int64) (ActivityPreview, error) {
-	out := ActivityPreview{UserID: uid, Tasks: []PreviewTask{}, CheckinMilestones: []PreviewTask{}}
-	if uid <= 0 {
-		return out, errors.New("网站用户 ID 不正确")
-	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
-		return out, err
+		return ActivityPreview{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	c, err := s.loadConfig(ctx, tx)
+	snapshot, err := previewAccount(ctx, tx, uid, time.Now(), false)
+	if err != nil {
+		return ActivityPreview{}, err
+	}
+	return snapshot.ActivityPreview, tx.Commit()
+}
+
+// Only the selected public fields of this snapshot leave the service.
+type activitySnapshot struct {
+	ActivityPreview
+	config        Config
+	checkin       CheckinConfig
+	lottery       LotteryConfig
+	member        string
+	reason        string
+	counted       bool
+	streak        int
+	participation siteConditions
+	rewardTier    int
+	rewardTiers   []siteCheckinRewardTier
+}
+
+func previewAccount(ctx context.Context, tx *sql.Tx, uid int64, at time.Time, publishedOnly bool) (activitySnapshot, error) {
+	out := activitySnapshot{ActivityPreview: ActivityPreview{UserID: uid, Tasks: []PreviewTask{}, CheckinMilestones: []PreviewTask{}}}
+	if uid <= 0 {
+		return out, ErrActivityAccount
+	}
+	c, err := activitySettings(ctx, tx)
 	if err != nil {
 		return out, err
 	}
-	var active bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND status='active' AND deleted_at IS NULL)`, uid).Scan(&active)
+	out.config = c
+	out.member, err = siteMember(ctx, tx, c.AppID, uid)
 	if err != nil {
 		return out, err
 	}
-	if !active {
-		return out, errors.New("用户不存在或已停用")
-	}
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM qq_bot_bindings WHERE app_id=$1 AND user_id=$2)`, c.AppID, uid).Scan(&out.Bound)
-	if err != nil {
-		return out, err
-	}
+	out.Bound = out.member != ""
 	checkin, err := loadCheckinConfig(ctx, tx, c.CheckinReward)
 	if err != nil {
 		return out, err
@@ -86,7 +106,10 @@ func (s *Service) PreviewActivities(ctx context.Context, uid int64) (ActivityPre
 	if err != nil {
 		return out, err
 	}
-	eligible, _, err := checkin.checkEligibility(ctx, tx, uid, time.Now(), false)
+	out.checkin, out.lottery = checkin, lottery
+	out.participation = emptyConditions()
+	eligible, reason, err := checkin.checkEligibilityProgress(ctx, tx, uid, at, false, &out.participation)
+	out.reason = reason
 	if err != nil {
 		return out, err
 	}
@@ -94,19 +117,40 @@ func (s *Service) PreviewActivities(ctx context.Context, uid int64) (ActivityPre
 	if checkin.CouponQuantity > 0 {
 		out.CheckinRule += fmt.Sprintf("；每次签到发放充值优惠券 × %d", checkin.CouponQuantity)
 	}
-	out.CheckinEligible = out.Bound && c.Enabled && checkin.Enabled && eligible
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM qq_bot_rewards WHERE app_id=$1 AND user_id=$2 AND kind='checkin' AND (created_at AT TIME ZONE 'Asia/Shanghai')::date=$3::date)`, c.AppID, uid, day(time.Now())).Scan(&out.CheckinDone)
+	out.CheckinEligible = checkin.Enabled && eligible
+	out.CheckinDone, out.counted, err = checkinToday(ctx, tx, uid, c.AppID, out.member, at)
 	if err != nil {
 		return out, err
 	}
 	invite := c.inviteRechargeRequirement()
-	invEligibility, err := invite.eligibility(ctx, tx, uid, false)
-	if err != nil {
-		return out, err
+	var invEligibility RechargeEligibility
+	if invite.enabled() {
+		invEligibility, err = invite.eligibility(ctx, tx, uid, false)
+		if err != nil {
+			return out, err
+		}
 	}
 	out.InviteRule = invite.describe() + "；每位有效受邀者奖励：" + c.inviteRewardDescription()
 	out.InviteEligible = out.Bound && c.Enabled && c.InviteEnabled && c.inviteHasReward() && c.InviteDailyLimit > 0 && invite.satisfied(invEligibility)
-	out.CheckinExpected = checkinExpectedAmount(checkin)
+	if len(checkin.RewardTiers) > 0 && (checkin.Enabled || !publishedOnly) {
+		var view *[]siteCheckinRewardTier
+		if publishedOnly {
+			view = &out.rewardTiers
+		}
+		out.rewardTier, err = checkin.matchRewardTier(ctx, tx, uid, at, false, view)
+		if err != nil {
+			return out, err
+		}
+		if !publishedOnly {
+			label := "默认档"
+			if out.rewardTier > 0 {
+				tier := checkin.RewardTiers[out.rewardTier-1]
+				label = fmt.Sprintf("第 %d 档（%s）", out.rewardTier, tier.Eligibility.describe(""))
+			}
+			out.CheckinRule += "\n当前签到奖励：" + label + " · " + checkin.rewardForTier(out.rewardTier).rewardRangeText()
+		}
+	}
+	out.CheckinExpected = checkinExpectedAmount(checkin.rewardForTier(out.rewardTier))
 	out.LotteryExpected = lotteryExpected(lottery)
 	out.Lottery, err = lotteryState(ctx, tx, lottery, uid)
 	if err != nil {
@@ -116,23 +160,42 @@ func (s *Service) PreviewActivities(ctx context.Context, uid int64) (ActivityPre
 	if out.Lottery.DrawsUntilGuarantee == 1 {
 		out.LotteryNextExpected = expectedPrize(lottery.GuaranteePrizes)
 	}
-	at := time.Now()
-	total, _, err := checkinProgress(ctx, tx, uid, at)
+	out.CheckinTotal, out.streak, err = checkinProgress(ctx, tx, uid, at)
 	if err != nil {
 		return out, err
 	}
-	out.CheckinTotal = total
+	if publishedOnly {
+		// Do not disclose inactive tasks or compute their account metrics.
+		filter := func(tasks []GrowthTask) []GrowthTask {
+			active := make([]GrowthTask, 0, len(tasks))
+			for _, t := range tasks {
+				if t.Enabled && t.reward().enabled() && !t.retiredLotteryRecharge && (t.Kind != "binding" || c.Enabled) {
+					active = append(active, t)
+				}
+			}
+			return active
+		}
+		checkin.Growth.Tasks = filter(checkin.Growth.tasks())
+		checkin.Growth.PeriodicTasks = filter(checkin.Growth.PeriodicTasks)
+		var milestones []CheckinMilestone
+		for _, m := range checkin.Milestones {
+			if checkin.Enabled && m.Enabled && m.reward().enabled() {
+				milestones = append(milestones, m)
+			}
+		}
+		checkin.Milestones = milestones
+	}
 	allTasks := append(append([]GrowthTask{}, checkin.Growth.tasks()...), checkin.Growth.PeriodicTasks...)
 	for _, m := range checkin.Milestones {
 		allTasks = append(allTasks, m.task())
 	}
-	progressByWindow, err := loadGrowthProgress(ctx, tx, uid, c.AppID, allTasks, at, false)
+	progressByWindow, err := loadGrowthProgress(ctx, tx, uid, &c, allTasks, at, false)
 	if err != nil {
 		return out, err
 	}
 	for _, task := range checkin.Growth.tasks() {
 		progress := progressByWindow[growthProgressKey(task)]
-		ok, description := progress.task(task)
+		ok, description, pct := progress.taskProgress(task)
 		snapshot, status, e := activityRewardSnapshot(ctx, tx, growthTaskRewardKey(uid, task, at))
 		if e != nil {
 			return out, e
@@ -140,8 +203,9 @@ func (s *Service) PreviewActivities(ctx context.Context, uid int64) (ActivityPre
 		reward := task.reward()
 		if status != "" {
 			reward = snapshot
+			pct = 100
 		}
-		out.Tasks = append(out.Tasks, PreviewTask{ID: task.ID, Name: task.Name, Progress: description, Eligible: out.Bound && c.Enabled && ok && task.Enabled && reward.enabled() && status == "", Status: status, Reward: reward.description()})
+		out.Tasks = append(out.Tasks, PreviewTask{Percent: pct, Chances: reward.lotteryChances(), Period: growthTaskPeriod(task), ID: task.ID, Name: task.Name, Progress: description, Eligible: ok && task.Enabled && reward.enabled() && status == "", Status: status, Reward: reward.description()})
 	}
 	for _, task := range checkin.Growth.PeriodicTasks {
 		progress := progressByWindow[growthProgressKey(task)]
@@ -156,13 +220,13 @@ func (s *Service) PreviewActivities(ctx context.Context, uid int64) (ActivityPre
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return out, err
 			}
-			ok, description := previewPeriodicAmountDays(task, progress, cursor, at)
+			ok, description, pct := previewPeriodicAmountDays(task, progress, cursor, at)
 			reward := task.reward()
 			status := fmt.Sprintf("已结算 %d 轮", cycles)
 			if ok {
 				status += "；待结算"
 			}
-			out.Tasks = append(out.Tasks, PreviewTask{ID: "periodic:" + task.ID, Name: task.Name, Progress: description, Eligible: out.Bound && c.Enabled && task.Enabled && reward.enabled() && ok, Status: status, Reward: reward.description()})
+			out.Tasks = append(out.Tasks, PreviewTask{Percent: pct, Chances: reward.lotteryChances(), Period: "periodic", ID: "periodic:" + task.ID, Name: task.Name, Progress: description, Eligible: task.Enabled && reward.enabled() && ok, Status: status, Reward: reward.description()})
 			continue
 		}
 		consumed, cycles, err := periodicLedger(ctx, tx, uid, task)
@@ -172,12 +236,13 @@ func (s *Service) PreviewActivities(ctx context.Context, uid int64) (ActivityPre
 		target := decimal.NewFromFloat(task.Target)
 		remaining := decimal.Max(decimal.Zero, progress.value(task.Kind).Sub(consumed))
 		reward := task.reward()
-		out.Tasks = append(out.Tasks, PreviewTask{ID: "periodic:" + task.ID, Name: task.Name, Progress: periodicProgressText(task.Kind, remaining, target), Eligible: out.Bound && c.Enabled && task.Enabled && reward.enabled() && target.IsPositive() && remaining.GreaterThanOrEqual(target), Status: fmt.Sprintf("已结算 %d 轮", cycles), Reward: reward.description()})
+		pct := progressPercent(remaining.InexactFloat64(), target.InexactFloat64())
+		out.Tasks = append(out.Tasks, PreviewTask{Percent: pct, Chances: reward.lotteryChances(), Period: "periodic", ID: "periodic:" + task.ID, Name: task.Name, Progress: periodicProgressText(task.Kind, remaining, target), Eligible: task.Enabled && reward.enabled() && target.IsPositive() && remaining.GreaterThanOrEqual(target), Status: fmt.Sprintf("已结算 %d 轮", cycles), Reward: reward.description()})
 	}
 	for _, milestone := range checkin.Milestones {
 		task := milestone.task()
 		progress := progressByWindow[growthProgressKey(task)]
-		ok, description := progress.task(task)
+		ok, description, pct := progress.taskProgress(task)
 		reward := milestone.Reward
 		status := ""
 		if milestone.Repeat {
@@ -189,6 +254,7 @@ func (s *Service) PreviewActivities(ctx context.Context, uid int64) (ActivityPre
 			remaining := decimal.Max(decimal.Zero, progress.value(milestone.kind()).Sub(consumed))
 			ok = target.IsPositive() && remaining.GreaterThanOrEqual(target)
 			description = periodicProgressText(milestone.kind(), remaining, target)
+			pct = progressPercent(remaining.InexactFloat64(), target.InexactFloat64())
 			status = fmt.Sprintf("已结算 %d 轮", cycles)
 		} else {
 			snapshot, claimed, e := activityRewardSnapshot(ctx, tx, fmt.Sprintf("qq-growth:%d:%s", uid, milestone.ID))
@@ -196,15 +262,26 @@ func (s *Service) PreviewActivities(ctx context.Context, uid int64) (ActivityPre
 				return out, e
 			}
 			if claimed != "" {
-				reward, status, ok = snapshot, claimed, false
+				reward, status, ok, pct = snapshot, claimed, false, 100
 			}
 		}
-		out.CheckinMilestones = append(out.CheckinMilestones, PreviewTask{ID: milestone.ID, Name: milestone.Name, Progress: description, Eligible: out.Bound && c.Enabled && checkin.Enabled && ok && milestone.Enabled && reward.enabled(), Status: status, Reward: reward.description()})
+		period := "once"
+		if milestone.Repeat {
+			period = "periodic"
+		}
+		out.CheckinMilestones = append(out.CheckinMilestones, PreviewTask{Percent: pct, Chances: reward.lotteryChances(), Period: period, ID: milestone.ID, Name: milestone.Name, Progress: description, Eligible: checkin.Enabled && ok && milestone.Enabled && reward.enabled(), Status: status, Reward: reward.description()})
 	}
-	return out, tx.Commit()
+	return out, nil
 }
 
-func previewPeriodicAmountDays(task GrowthTask, progress growthProgress, cursor, at time.Time) (bool, string) {
+func (r GrowthReward) lotteryChances() int {
+	if r.Type == "chances" {
+		return r.Quantity
+	}
+	return 0
+}
+
+func previewPeriodicAmountDays(task GrowthTask, progress growthProgress, cursor, at time.Time) (bool, string, int) {
 	dates := dailyGrowthDates(progress, task)
 	unsettled := make([]time.Time, 0, len(dates))
 	for _, date := range dates {
@@ -226,5 +303,5 @@ func previewPeriodicAmountDays(task GrowthTask, progress growthProgress, cursor,
 	if growthAmountDaySource(task.Kind) == "recharge" {
 		source = "有效充值"
 	}
-	return task.Target > 0 && float64(count) >= task.Target, fmt.Sprintf("%s %d/%.0f 天（每日%s满 USD %.2f）", label, count, task.Target, source, task.DailyAmount)
+	return task.Target > 0 && float64(count) >= task.Target, fmt.Sprintf("%s %d/%.0f 天（每日%s满 USD %.2f）", label, count, task.Target, source, task.DailyAmount), progressPercent(float64(count), task.Target)
 }

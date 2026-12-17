@@ -94,13 +94,6 @@ func (s *Service) SetupChecks(ctx context.Context, owner int64) (SetupReadiness,
 			}
 		}
 	}
-	if c.RewardBudgetDaily == nil {
-		add("reward_budget", "warning", "未设置余额奖励硬预算", "/admin/qqbot/activities?tab=templates")
-	} else if *c.RewardBudgetDaily == 0 {
-		add("reward_budget", "warning", "余额奖励预算为 0，暂停新增余额奖励", "/admin/qqbot/activities?tab=templates")
-	} else {
-		add("reward_budget", "ready", "每日余额奖励硬预算已设置", "/admin/qqbot/activities?tab=templates")
-	}
 	probes, e := readSetupProbes(ctx, s.db, c)
 	if e != nil {
 		return out, e

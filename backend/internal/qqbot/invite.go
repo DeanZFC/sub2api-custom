@@ -14,30 +14,38 @@ func (s *Service) myInvites(ctx context.Context, c Config, j Job) (string, error
 		return "", err
 	}
 	defer func() { _ = tx.Rollback() }()
-	// Scope by the authenticated QQ identity, even before it binds a website
-	// account. Read all relationships rather than a page of admin search results.
-	byMember := make(map[string]string)
-	err = visitInviteRecords(ctx, tx, c, inviteRelationshipSelect(false)+`
- WHERE m.app_id=$1 AND m.inviter_id=$2 AND m.inviter_id<>''`, []any{c.AppID, j.MemberID}, false, func(r ActivityRecord) {
-		previous, found := byMember[r.Participant.MemberID]
-		if !found || invitationStatusPriority(r.Status) < invitationStatusPriority(previous) {
-			byMember[r.Participant.MemberID] = r.Status
-		}
-	})
+	counts, err := invitationCounts(ctx, tx, c, j.MemberID)
 	if err != nil {
 		return "", err
 	}
 	if err = tx.Commit(); err != nil {
 		return "", err
 	}
-	counts := make(map[string]int)
-	for _, status := range byMember {
-		counts[status]++
-	}
 	return fmt.Sprintf("👥 **我的邀请**\n待进群：%d 人\n待绑定：%d 人\n已奖励：%d 人\n已退群：%d 人",
 		counts["pending_join"],
 		counts["both_unbound"]+counts["inviter_unbound"]+counts["invitee_unbound"],
 		counts["rewarded"], counts["left_group"]), nil
+}
+
+func invitationCounts(ctx context.Context, tx *sql.Tx, c Config, member string) (map[string]int, error) {
+	// Scope by the authenticated QQ identity, even before it binds a website
+	// account. Read all relationships rather than a page of admin search results.
+	byMember := make(map[string]string)
+	err := visitInviteRecords(ctx, tx, c, inviteRelationshipSelect(false)+`
+ WHERE m.app_id=$1 AND m.inviter_id=$2 AND m.inviter_id<>''`, []any{c.AppID, member}, false, func(r ActivityRecord) {
+		previous, found := byMember[r.Participant.MemberID]
+		if !found || invitationStatusPriority(r.Status) < invitationStatusPriority(previous) {
+			byMember[r.Participant.MemberID] = r.Status
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	counts := make(map[string]int)
+	for _, status := range byMember {
+		counts[status]++
+	}
+	return counts, nil
 }
 
 // Count each QQ invitee once across groups. A historical payout wins; otherwise

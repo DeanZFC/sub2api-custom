@@ -11,6 +11,8 @@ import QQBotActivityTemplates from '@/components/admin/qqbot/QQBotActivityTempla
 import { configSections, pickSection, cloneConfig, type ConfigSection } from '@/components/admin/qqbot/configSections'
 import type { QQBotConfig, QQSetupRequest } from '@/api/qqbot'
 const api = vi.hoisted(() => ({ config: vi.fn(), groupInfo: vi.fn(), runtime: vi.fn(), saveSetup: vi.fn(), setupOptions: vi.fn(), setupChecks: vi.fn(), setupProbe: vi.fn(), activityTemplates: vi.fn(), applyActivityTemplate: vi.fn(), saveSection: vi.fn() }))
+const management = vi.hoisted(() => ({ overview: vi.fn(), saveBudget: vi.fn() }))
+vi.mock('@/api/activities', () => ({ adminActivitiesAPI: management }))
 vi.mock('@/api/qqbot', async original => ({ ...await original<typeof import('@/api/qqbot')>(), qqbotAPI: api }))
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<main><slot /></main>' } }))
 let server: QQBotConfig
@@ -25,6 +27,7 @@ async function setup() {
 async function next(w: VueWrapper) { await w.get('form').trigger('submit'); await flushPromises() }
 beforeEach(() => {
  vi.resetAllMocks()
+ management.overview.mockResolvedValue({ version: 'budget-1', reward_budget_daily: 1, reward_alert_daily: 0 })
  vi.spyOn(dialogs, 'requestConfirmation').mockResolvedValue(true)
  server = { enabled: false, app_id: '', app_secret: '', app_secret_set: false, sandbox: false, allowed_groups: [], base_url: '', api_key: '', api_key_set: false, chat_model: '', chat_protocol: 'chat_completions', image_enabled: false, image_base_url: '', image_api_key: '', image_api_key_set: false, image_model: '', image_size: '1024x1024', system_prompt: '', max_output_tokens: 2048, history_messages: 12, daily_chat_limit: 30, daily_image_limit: 2, total_daily_chat_limit: 500, total_daily_image_limit: 20, cooldown_seconds: 5, checkin_reward: 0, invite_enabled: false, invite_reward: 0, invite_daily_limit: 10, custom_commands: [], section_versions: Object.fromEntries(Object.keys(configSections).map(key => [key, key + '-1'])) }
  api.config.mockImplementation(async () => cloneConfig(server))
@@ -48,6 +51,9 @@ describe('QQ quick setup', () => {
   await w.get('input[maxlength="60"]').setValue('客户交流群')
   expect(picker.text()).toContain('客户交流群')
   await next(w)
+  expect(w.text()).toContain(zh.qqbot.simple.capabilities)
+  expect(w.find('a[href^="/admin/activities"]').exists()).toBe(false)
+  expect(w.text()).not.toContain(zh.qqbot.simple.templates)
   await next(w)
   expect(server.allowed_groups).toEqual(['group'])
   expect(server.group_policies).toEqual([expect.objectContaining({ group_id: 'group', label: '客户交流群' })])
@@ -276,6 +282,22 @@ describe('QQ diagnostics and presets', () => {
  it('does not submit a probe when cost confirmation is declined', async () => {
   const w = mount(QQBotDiagnostics, { global: globals() }); wrappers.push(w); await flushPromises(); vi.mocked(dialogs.requestConfirmation).mockResolvedValue(false)
   await w.findAll('button').find(b => b.text() === '测试未通过的能力')!.trigger('click'); expect(api.setupProbe).not.toHaveBeenCalled()
+ })
+ it('requires explicit confirmation to remove an existing daily reward cap', async () => {
+  const bundle = { version: 'v1', budget: 1, checkin: {}, lottery: {}, invite: {}, ranking: {} }
+  api.activityTemplates.mockResolvedValue({ current: bundle, light: bundle, active: bundle })
+  const w = mount(QQBotActivityTemplates, { global: globals() })
+  wrappers.push(w)
+  await flushPromises()
+  await w.get('input[type="checkbox"]').setValue(true)
+  vi.mocked(dialogs.requestConfirmation).mockResolvedValueOnce(false)
+  await w.get('form').trigger('submit')
+  await flushPromises()
+  expect(management.saveBudget).not.toHaveBeenCalled()
+  await w.get('form').trigger('submit')
+  await flushPromises()
+  expect(management.saveBudget).toHaveBeenCalledWith({ version: 'budget-1', reward_budget_daily: null, reward_alert_daily: 0 })
+  expect(api.saveSection).not.toHaveBeenCalled()
  })
  it('keeps the edited budget when an asynchronous template confirmation is declined', async () => {
   const bundle = { version: 'v1', budget: 1, checkin: { min_amount: .01, max_amount: .05 }, lottery: { enabled: false }, invite: { enabled: false }, ranking: { rewards_enabled: false } }

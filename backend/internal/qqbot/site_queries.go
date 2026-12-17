@@ -258,16 +258,33 @@ func lotteryPrizeDescription(prize LotteryPrize) string {
 	return strings.Join(parts, " + ")
 }
 
-func siteCheckinRules(c CheckinConfig) string {
-	if !c.Enabled {
-		return "📅 **签到规则**\n签到活动未开启。"
-	}
+func (c CheckinConfig) rewardRangeText() string {
 	amount := siteRuleMoney(c.MinAmount)
 	if c.MinAmount != c.MaxAmount {
 		amount += "～" + siteRuleMoney(c.MaxAmount)
 	}
+	return amount
+}
+
+func siteCheckinRules(c CheckinConfig) string {
+	if !c.Enabled {
+		return "📅 **签到规则**\n签到活动未开启。"
+	}
+	amount := c.rewardRangeText()
+	if len(c.RewardTiers) > 0 {
+		lines := []string{"签到时按顺序取首个满足条件的档位，不叠加"}
+		for i, tier := range c.RewardTiers {
+			lines = append(lines, fmt.Sprintf("第 %d 档：%s → %s", i+1, tier.Eligibility.describe(""), c.rewardForTier(i+1).rewardRangeText()))
+		}
+		lines = append(lines, "默认档："+amount)
+		amount = strings.Join(lines, "\n")
+	}
 	if c.CouponQuantity > 0 {
-		amount += fmt.Sprintf(" + 充值优惠券 × %d", c.CouponQuantity)
+		if len(c.RewardTiers) > 0 {
+			amount += fmt.Sprintf("\n每次签到另发充值优惠券 × %d", c.CouponQuantity)
+		} else {
+			amount += fmt.Sprintf(" + 充值优惠券 × %d", c.CouponQuantity)
+		}
 	}
 	text := "📅 **签到规则**\n每日签到一次（北京时间）\n奖励：" + amount + "\n参与条件：" + c.describe() + "\n" + c.countingDescription() + "\n参与：签到"
 	if reward := c.streakReward(); reward.enabled() {

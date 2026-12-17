@@ -203,7 +203,6 @@ export interface QQBotRuntime {
   encryption_ready: boolean; bindings: number
   groups: { id: string; last_event: string; last_seen_at: string }[]
   jobs: { member_name?: string; autonomous_data?: QQAutonomousExecution; site_query?: QQSiteQueryDecision; chat_execution?: QQChatExecution; image_decision?: { tool?: string; review?: string; basis?: string; reason?: string; execution?: string; message_ref?: string; plan_ref?: string }; trigger_reason?: string; decision_reason?: string; id: string; group_id: string; member_id: string; kind: string; status: string; error: string; input_tokens: number; output_tokens: number; created_at: string }[]
-  rewards: { id: number; user_id: number; kind: string; amount: number; created_at: string }[]
 }
 export interface QQBindingRequest { group_name?: string; code?: string; member_id: string; group_id: string; nickname: string; expires_at: string }
 export interface QQEmailBindingPreview { group_name?: string; member_id: string; group_id: string; nickname: string; expires_at: string }
@@ -256,12 +255,18 @@ export interface QQCheckinEligibility {
   operator: QQCheckinOperator
   groups: { operator: QQCheckinOperator; conditions: QQCheckinCondition[] }[]
 }
+export interface QQCheckinRewardTier {
+  min_amount: number
+  max_amount: number
+  eligibility: QQCheckinEligibility
+}
 export interface QQCheckinConfig {
   readonly growth_history_cutoff?: string
   counting_eligibility?: QQCheckinEligibility
   eligibility?: QQCheckinEligibility
  coupon_template_id?: number; coupon_quantity?: number
   milestones: QQCheckinMilestone[]
+  reward_tiers?: QQCheckinRewardTier[]
   reward_distribution?: QQCheckinRewardDistribution
   _sections?: Record<string, string>
   _section?: string
@@ -344,7 +349,7 @@ export interface QQDiagnosticCheck { code: string; ok: boolean; message: string 
 export interface QQOverview {
   day: string; last_event: string | null; queued: number; running: number; failed: number
   chat_used: number; image_used: number; chat_remaining: number; image_remaining: number
-  reward_amount: number; pending_rewards: number; reward_alert: boolean; checks: QQDiagnosticCheck[]
+  checks: QQDiagnosticCheck[]
 }
 export interface QQJobPage { group_context?: QQGroupDisplayContext; items: QQBotRuntime['jobs']; total: number; page: number; page_size: number }
 export interface QQConfigChange { at: string; section: string; before: Partial<QQBotConfig>; after: Partial<QQBotConfig> }
@@ -368,6 +373,7 @@ export interface QQRewardReportFilter {
   reward_type: QQRewardReportType | ''; search: string; page?: number; page_size?: number
 }
 export interface QQRewardReportRecord {
+  historical_qq?: boolean
   id: string; kind: QQRewardReportKind; reward_type: QQRewardReportType; amount: number; quantity: number
   prize_name: string; status: 'fulfilled' | 'pending'; user_id: number; email: string; nickname: string
   member_id: string; group_id: string; created_at: string; fulfilled_at?: string | null
@@ -420,14 +426,14 @@ export const qqbotAPI = {
     await apiClient.put<{pet: QQGroupPet}>(petPath(group) + '/portrait', {preview_id: previous, draft_id: draft}, {params: {app_id: app, sandbox}})
   ).data.pet,
   adoptPet: async (app: string, sandbox: boolean, group: string, preview: string, profile: QQPetProfile, fit: QQPetFit) => (await apiClient.put<{pet: QQGroupPet}>(petPath(group), {preview_id: preview, profile, fit}, {params: {app_id: app, sandbox}})).data.pet,
-  reports: async (params: QQRewardReportFilter) => (await apiClient.get<QQRewardReport>('/admin/qqbot/reports', { params })).data,
+  reports: async (params: QQRewardReportFilter) => (await apiClient.get<QQRewardReport>('/admin/activities/reports', { params })).data,
   sendAnnouncement: async (request: QQAnnouncementRequest) => (await apiClient.post<QQAnnouncementResult>('/admin/qqbot/announcements', request)).data,
   setupOptions: async () => (await apiClient.get<QQSetupOptions>('/admin/qqbot/setup/options')).data,
   setupChecks: async () => (await apiClient.get<QQSetupReadiness>('/admin/qqbot/setup/checks')).data,
   saveSetup: async (request: QQSetupRequest) => (await apiClient.put<QQBotConfig>('/admin/qqbot/setup', request)).data,
   setupProbe: async (kind: string) => (await apiClient.post<QQSetupProbe>('/admin/qqbot/setup/probe/' + kind, {}, { timeout: 230000 })).data,
-  activityTemplates: async () => (await apiClient.get<Record<'current' | 'light' | 'active', QQActivityBundle>>('/admin/qqbot/activity-templates')).data,
-  applyActivityTemplate: async (request: { version: string; template: 'light' | 'active'; budget: number; confirmed: boolean }) => (await apiClient.post<QQBotConfig>('/admin/qqbot/activity-templates', request)).data,
+  activityTemplates: async () => (await apiClient.get<Record<'current' | 'light' | 'active', QQActivityBundle>>('/admin/activities/activity-templates')).data,
+  applyActivityTemplate: async (request: { version: string; template: 'light' | 'active'; budget: number; confirmed: boolean }) => (await apiClient.post<{ saved: boolean }>('/admin/activities/activity-templates', request)).data,
 
  groupInfo: async (appID: string, groupID: string, signal?: AbortSignal) => (await apiClient.get<QQGroupInfo>(`/admin/qqbot/groups/${encodeURIComponent(groupID)}/info`, { params: { app_id: appID }, signal, timeout: 10000 })).data,
  assistantLab: async (params: QQLabRequest, signal?: AbortSignal) => (await apiClient.post<QQLabComparison[]>('/admin/qqbot/assistant-lab', params, { timeout: 200000, signal })).data,
@@ -438,30 +444,30 @@ export const qqbotAPI = {
  members: async (params: { app_id?: string; group_id?: string; member_id?: string; search?: string; page?: number; page_size?: number }) => (await apiClient.get<QQMemberPage>('/admin/qqbot/members', { params })).data,
  moderationRecords: async (params: Record<string, string | number>) => (await apiClient.get<QQModerationPage>('/admin/qqbot/moderation-records', { params })).data,
  transferHistory: async (search: string, page: number) => (await apiClient.get<QQTransferHistory>('/admin/qqbot/transfers', { params: { search, page } })).data,
- activityPreview: async (user_id: number) => (await apiClient.get<QQActivityPreview>('/admin/qqbot/activity-preview', { params: { user_id } })).data,
+ activityPreview: async (user_id: number) => (await apiClient.get<QQActivityPreview>('/admin/activities/activity-preview', { params: { user_id } })).data,
   saveSection: async (section: string, version: string, config: Partial<QQBotConfig>) => (await apiClient.put<QQBotConfig>(`/admin/qqbot/config/${section}`, { version, config })).data,
   configHistory: async () => (await apiClient.get<QQConfigChange[]>('/admin/qqbot/config-history')).data,
   overview: async () => (await apiClient.get<QQOverview>('/admin/qqbot/overview')).data,
   jobs: async (params: Record<string, string | number>) => (await apiClient.get<QQJobPage>('/admin/qqbot/jobs', { params })).data,
   diagnose: async (group_id: string, member_id: string) => (await apiClient.get<{ checks: QQDiagnosticCheck[]; jobs: QQBotRuntime['jobs'] }>('/admin/qqbot/diagnosis', { params: { group_id, member_id } })).data,
   commands: async () => (await apiClient.get<QQCommandInfo[]>('/admin/qqbot/commands')).data,
-  rankingConfig: async () => versionedGet<QQRankingConfig>('/admin/qqbot/rankings'),
-  saveRankings: async (config: QQRankingConfig) => versionedPut('/admin/qqbot/rankings', config),
-  rewardCodes: async (search: string, status: string, page: number) => (await apiClient.get<QQRewardCodesPage>('/admin/qqbot/reward-codes', { params: { search, status, page } })).data,
-  updateRewardCode: async (id: number, action: 'disable' | 'fulfill', note = '') => (await apiClient.patch(`/admin/qqbot/reward-codes/${id}`, { action, note })).data,
-  activityRecords: async (kind: QQActivityKind, search: string, page: number) => (await apiClient.get<QQActivityRecordsPage>(`/admin/qqbot/records/${kind}`, { params: { search, page, page_size: 20 } })).data,
-  inviteConfig: async () => versionedGet<QQInviteConfig>('/admin/qqbot/invite'),
-  saveInvite: async (config: QQInviteConfig) => versionedPut('/admin/qqbot/invite', config),
-  checkinConfig: async () => versionedGet<QQCheckinConfig>('/admin/qqbot/checkin'),
-  saveCheckin: async (config: QQCheckinConfig) => versionedPut('/admin/qqbot/checkin', config),
+  rankingConfig: async () => versionedGet<QQRankingConfig>('/admin/activities/rankings'),
+  saveRankings: async (config: QQRankingConfig) => versionedPut('/admin/activities/rankings', config),
+  rewardCodes: async (search: string, status: string, page: number) => (await apiClient.get<QQRewardCodesPage>('/admin/activities/reward-codes', { params: { search, status, page } })).data,
+  updateRewardCode: async (id: number, action: 'disable' | 'fulfill', note = '') => (await apiClient.patch(`/admin/activities/reward-codes/${id}`, { action, note })).data,
+  activityRecords: async (kind: QQActivityKind, search: string, page: number) => (await apiClient.get<QQActivityRecordsPage>(`/admin/activities/records/${kind}`, { params: { search, page, page_size: 20 } })).data,
+  inviteConfig: async () => versionedGet<QQInviteConfig>('/admin/activities/invite'),
+  saveInvite: async (config: QQInviteConfig) => versionedPut('/admin/activities/invite', config),
+  checkinConfig: async () => versionedGet<QQCheckinConfig>('/admin/activities/checkin'),
+  saveCheckin: async (config: QQCheckinConfig) => versionedPut('/admin/activities/checkin', config),
   transferConfig: async () => versionedGet<QQTransferConfig>('/admin/qqbot/transfer'),
   saveTransfer: async (config: QQTransferConfig) => versionedPut('/admin/qqbot/transfer', config),
-  lotteryConfig: async () => versionedGet<QQLotteryConfig>('/admin/qqbot/lottery'),
-  saveLottery: async (config: QQLotteryConfig) => versionedPut('/admin/qqbot/lottery', config),
+  lotteryConfig: async () => versionedGet<QQLotteryConfig>('/admin/activities/lottery'),
+  saveLottery: async (config: QQLotteryConfig) => versionedPut('/admin/activities/lottery', config),
   recommendationConfig: async () => versionedGet<QQRecommendationConfig>('/admin/qqbot/recommendations'),
   saveRecommendations: async (config: QQRecommendationConfig) => versionedPut('/admin/qqbot/recommendations', config),
-  lotteryState: async (userID: number) => (await apiClient.get<QQLotteryState>(`/admin/qqbot/lottery/users/${userID}`)).data,
-  lotteryDraws: async (search: string, page: number) => (await apiClient.get<QQLotteryDrawsPage>('/admin/qqbot/lottery/draws', { params: { search, page } })).data,
+  lotteryState: async (userID: number) => (await apiClient.get<QQLotteryState>(`/admin/activities/lottery/users/${userID}`)).data,
+  lotteryDraws: async (search: string, page: number) => (await apiClient.get<QQLotteryDrawsPage>('/admin/activities/lottery/draws', { params: { search, page } })).data,
   config: async () => versionedGet<QQBotConfig>('/admin/qqbot/config'),
   save: async (config: QQBotConfig) => versionedPut('/admin/qqbot/config', config),
   runtime: async () => (await apiClient.get<QQBotRuntime>('/admin/qqbot/runtime')).data,

@@ -90,20 +90,21 @@ type ReportUser struct {
 }
 
 type ReportRecord struct {
-	ID          string     `json:"id"`
-	Kind        string     `json:"kind"`
-	RewardType  string     `json:"reward_type"`
-	Amount      float64    `json:"amount"`
-	Quantity    int64      `json:"quantity"`
-	PrizeName   string     `json:"prize_name"`
-	Status      string     `json:"status"`
-	UserID      int64      `json:"user_id"`
-	Email       string     `json:"email"`
-	Nickname    string     `json:"nickname"`
-	MemberID    string     `json:"member_id"`
-	GroupID     string     `json:"group_id"`
-	CreatedAt   time.Time  `json:"created_at"`
-	FulfilledAt *time.Time `json:"fulfilled_at"`
+	HistoricalQQ bool       `json:"historical_qq,omitempty"`
+	ID           string     `json:"id"`
+	Kind         string     `json:"kind"`
+	RewardType   string     `json:"reward_type"`
+	Amount       float64    `json:"amount"`
+	Quantity     int64      `json:"quantity"`
+	PrizeName    string     `json:"prize_name"`
+	Status       string     `json:"status"`
+	UserID       int64      `json:"user_id"`
+	Email        string     `json:"email"`
+	Nickname     string     `json:"nickname"`
+	MemberID     string     `json:"member_id"`
+	GroupID      string     `json:"group_id"`
+	CreatedAt    time.Time  `json:"created_at"`
+	FulfilledAt  *time.Time `json:"fulfilled_at"`
 }
 
 type RewardReport struct {
@@ -130,38 +131,45 @@ const reportMetricSelect = `COUNT(*) AS reward_count,COUNT(DISTINCT user_id) AS 
 
 // Balance awards have one authoritative ledger. Non-balance fulfillment rows
 // and lottery snapshots add independent components, never another balance sum.
-// Historical chance grants without an application ID are excluded from app reports.
+// The site report includes every grant in the shared budget. Keep the old QQ
+// report scoped to its AppID. Never resolve old OpenIDs against the current bot.
 var rewardReportSQL = `WITH draw_records AS (
- SELECT d.id,d.user_id,d.member_id,d.group_id,d.prize_name,d.config_snapshot,r.created_at AS reward_at
+ SELECT d.id,d.app_id,d.user_id,d.member_id,d.group_id,d.prize_name,d.config_snapshot,r.created_at AS reward_at
  FROM qq_bot_rewards r JOIN qq_bot_lottery_draws d
  ON r.reward_key='lottery:'||d.id::text AND d.app_id=r.app_id AND d.user_id=r.user_id
- WHERE r.app_id=$1 AND r.kind='lottery' AND r.created_at>=$2 AND r.created_at<$3
+ WHERE ($10 OR r.app_id=$1 OR r.group_id='') AND r.kind='lottery' AND r.created_at>=$2 AND r.created_at<$3
  UNION ALL
- SELECT d.id,d.user_id,d.member_id,d.group_id,d.prize_name,d.config_snapshot,d.created_at
- FROM qq_bot_lottery_draws d WHERE d.app_id=$1 AND d.created_at>=$2 AND d.created_at<$3
+ SELECT d.id,d.app_id,d.user_id,d.member_id,d.group_id,d.prize_name,d.config_snapshot,d.created_at
+ FROM qq_bot_lottery_draws d WHERE ($10 OR d.app_id=$1 OR d.group_id='') AND d.created_at>=$2 AND d.created_at<$3
  AND NOT EXISTS(SELECT 1 FROM qq_bot_rewards r WHERE r.reward_key='lottery:'||d.id::text
  AND r.app_id=d.app_id AND r.user_id=d.user_id AND r.kind='lottery')
 ), raw_rewards AS (
  SELECT 'balance:'||r.id::text AS id,r.kind,'balance'::text AS reward_type,r.amount,0::bigint AS quantity,
- ''::text AS prize_name,'fulfilled'::text AS status,r.user_id,r.member_id,r.group_id,r.created_at,r.created_at AS fulfilled_at
- FROM qq_bot_rewards r WHERE r.app_id=$1 AND r.amount>0 AND r.created_at>=$2 AND r.created_at<$3
+ ''::text AS prize_name,'fulfilled'::text AS status,r.user_id,r.app_id,r.member_id,r.group_id,r.created_at,r.created_at AS fulfilled_at
+ FROM qq_bot_rewards r WHERE ($10 OR r.app_id=$1 OR r.group_id='') AND r.amount>0 AND r.created_at>=$2 AND r.created_at<$3
  UNION ALL
  SELECT 'reward:'||r.id::text,CASE WHEN r.source_kind='code' THEN 'redemption' ELSE r.source_kind END,
  r.reward_type,0::numeric,r.quantity::bigint,COALESCE(NULLIF(r.prize_name,''),r.batch_name),r.status,
- r.user_id,r.member_id,r.group_id,r.redeemed_at,r.fulfilled_at
- FROM qq_bot_reward_codes r WHERE r.app_id=$1 AND r.reward_type<>'balance' AND r.quantity>0
+ r.user_id,r.app_id,r.member_id,r.group_id,r.redeemed_at,r.fulfilled_at
+ FROM qq_bot_reward_codes r WHERE ($10 OR r.app_id=$1 OR r.group_id='') AND r.reward_type<>'balance' AND r.quantity>0
  AND r.status IN ('pending','fulfilled') AND r.redeemed_at>=$2 AND r.redeemed_at<$3
  UNION ALL
  SELECT 'draw:'||d.id::text||':'||v.reward_type,'lottery',v.reward_type,0::numeric,v.quantity,d.prize_name,'fulfilled',
- d.user_id,d.member_id,d.group_id,d.reward_at,d.reward_at
+ d.user_id,d.app_id,d.member_id,d.group_id,d.reward_at,d.reward_at
  FROM draw_records d
  CROSS JOIN LATERAL (VALUES
  ('chances',COALESCE((d.config_snapshot->>'awarded_chances')::bigint,0)),
  ('coupon',COALESCE((d.config_snapshot->>'coupon_quantity')::bigint,0))) v(reward_type,quantity)
  WHERE v.quantity>0
+), scoped_rewards AS (
+ SELECT id,kind,reward_type,amount,quantity,prize_name,status,user_id,created_at,fulfilled_at,
+ CASE WHEN app_id=$1 THEN member_id ELSE '' END AS member_id,
+ CASE WHEN app_id=$1 THEN group_id ELSE '' END AS group_id,
+ (app_id<>$1 AND group_id<>'') AS historical_qq
+ FROM raw_rewards
 ), report AS MATERIALIZED (
  SELECT r.*,u.email,COALESCE(NULLIF(b.nickname,''),NULLIF(u.username,''),` + recentMemberNicknameSQL("$1", "r.group_id", "r.member_id") + `,'') AS nickname,(r.created_at AT TIME ZONE 'Asia/Shanghai')::date::text AS date
- FROM raw_rewards r JOIN users u ON u.id=r.user_id
+ FROM scoped_rewards r JOIN users u ON u.id=r.user_id
  LEFT JOIN qq_bot_bindings b ON b.app_id=$1 AND b.user_id=r.user_id AND b.member_id=r.member_id
  WHERE ($4='' OR r.group_id=$4) AND ($5='' OR r.kind=$5) AND ($6='' OR r.reward_type=$6)
  AND ($7='' OR r.user_id::text=$7 OR strpos(lower(u.email),lower($7))>0
@@ -172,10 +180,18 @@ SELECT
  COALESCE((SELECT json_agg(m) FROM (SELECT date,` + reportMetricSelect + ` FROM report GROUP BY date ORDER BY date) m),'[]'),
  COALESCE((SELECT json_agg(m) FROM (SELECT kind,` + reportMetricSelect + ` FROM report GROUP BY kind ORDER BY balance_amount DESC,reward_count DESC,kind) m),'[]'),
  COALESCE((SELECT json_agg(m) FROM (SELECT user_id,MAX(email) AS email,MAX(nickname) AS nickname,` + reportMetricSelect + ` FROM report GROUP BY user_id ORDER BY balance_amount DESC,reward_count DESC,user_id LIMIT 10) m),'[]'),
- COALESCE((SELECT json_agg(m) FROM (SELECT id,kind,reward_type,amount,quantity,prize_name,status,user_id,email,nickname,member_id,group_id,created_at,fulfilled_at
+ COALESCE((SELECT json_agg(m) FROM (SELECT id,kind,reward_type,amount,quantity,prize_name,status,user_id,email,nickname,member_id,group_id,historical_qq,created_at,fulfilled_at
  FROM report ORDER BY created_at DESC,id DESC LIMIT $8 OFFSET $9) m),'[]')`
 
 func (s *Service) RewardReport(ctx context.Context, filter ReportFilter) (RewardReport, error) {
+	return s.rewardReport(ctx, filter, false)
+}
+
+func (s *Service) SiteRewardReport(ctx context.Context, filter ReportFilter) (RewardReport, error) {
+	return s.rewardReport(ctx, filter, true)
+}
+
+func (s *Service) rewardReport(ctx context.Context, filter ReportFilter, siteWide bool) (RewardReport, error) {
 	f, err := filter.Normalize(time.Now())
 	if err != nil {
 		return RewardReport{}, err
@@ -189,13 +205,13 @@ func (s *Service) RewardReport(ctx context.Context, filter ReportFilter) (Reward
 		return out, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	cfg, err := s.loadConfig(ctx, tx)
+	cfg, err := activitySettings(ctx, tx)
 	if err != nil {
 		return out, err
 	}
 	out.GroupContext = cfg.groupDisplayContext()
 	var raw [5][]byte
-	err = tx.QueryRowContext(ctx, rewardReportSQL, cfg.AppID, start, end.AddDate(0, 0, 1), f.GroupID, f.Kind, f.RewardType, f.Search, f.PageSize, (f.Page-1)*f.PageSize).Scan(&raw[0], &raw[1], &raw[2], &raw[3], &raw[4])
+	err = tx.QueryRowContext(ctx, rewardReportSQL, cfg.AppID, start, end.AddDate(0, 0, 1), f.GroupID, f.Kind, f.RewardType, f.Search, f.PageSize, (f.Page-1)*f.PageSize, siteWide).Scan(&raw[0], &raw[1], &raw[2], &raw[3], &raw[4])
 	if err != nil {
 		return out, err
 	}

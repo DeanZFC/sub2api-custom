@@ -60,6 +60,7 @@ const props = withDefaults(defineProps<{
   allowedTypes?: RewardKind[]
   amountField?: RewardAmountField
   range?: boolean
+  balanceConfigured?: boolean
   emptyText?: string
   amountTestId?: string
   maxAmountTestId?: string
@@ -74,7 +75,7 @@ const emit = defineEmits<{ remove: [kind: RewardKind] }>()
 const kinds = ref<RewardKind[]>([])
 watch(reward, value => {
   kinds.value = props.allowedTypes.filter(kind => kind === 'balance'
-    ? Boolean(value[props.amountField] || (props.range && value.max_amount))
+    ? Boolean(props.balanceConfigured || value[props.amountField] || (props.range && value.max_amount))
     : kind === 'chances' ? Boolean(value.chances) : Boolean(value.coupon_quantity || value.coupon_template_id))
 }, { immediate: true })
 

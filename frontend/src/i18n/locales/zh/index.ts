@@ -12,6 +12,7 @@ import admin from './admin'
 import misc from './misc'
 import invoice from './invoice'
 import coupon from './coupon'
+import activities from './activities'
 
 export default {
   ovhIPv6,
@@ -28,4 +29,5 @@ export default {
   ...misc,
   invoice,
   coupon,
+  activities,
 }

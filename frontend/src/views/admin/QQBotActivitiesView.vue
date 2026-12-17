@@ -1,14 +1,11 @@
 <template>
   <AppLayout>
     <div class="min-w-0 space-y-6">
-      <div v-if="recordsTab" class="flex justify-end">
-        <RouterLink data-testid="qq-activity-records-link" class="btn btn-secondary" :to="{ path: '/admin/qqbot/records', query: { tab: recordsTab } }">{{ t('qqbot.recordsTitle') }}</RouterLink>
-      </div>
-      <QQBotOperationsNav />
+      <QQBotOperationsNav :tab="recordsTab" />
       <nav
         role="tablist"
         :aria-label="t('qqbot.activitiesTitle')"
-        class="flex flex-wrap gap-1 rounded-xl border border-gray-200 bg-gray-50 p-1 dark:border-dark-700 dark:bg-dark-800"
+        class="tabs flex-wrap"
       >
         <button
           v-for="tab in tabs"
@@ -19,10 +16,8 @@
           :aria-selected="activeTab.key === tab.key"
           :aria-controls="`qqbot-panel-${tab.key}`"
           :tabindex="activeTab.key === tab.key ? 0 : -1"
-          class="min-h-[44px] min-w-[100px] flex-1 rounded-lg px-2 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
-          :class="activeTab.key === tab.key
-            ? 'bg-white text-primary-700 shadow-sm dark:bg-dark-700 dark:text-primary-300'
-            : 'text-gray-600 hover:bg-white/60 dark:text-gray-300 dark:hover:bg-dark-700/60'"
+          class="tab min-h-11 min-w-0 flex-1 basis-1/5 px-1 text-xs sm:basis-0 sm:px-2 sm:text-sm"
+          :class="{ 'tab-active': activeTab.key === tab.key }"
           @click="selectTab(tab.key)"
           @keydown="handleKeydown($event, tab.key)"
         >
@@ -38,7 +33,7 @@
           <component
             :is="activeTab.component"
             :key="activeTab.key"
-            v-bind="activeTab.key === 'overview' ? { beforeApply } : {}"
+            v-bind="tabProps"
             @applied="activityRevision++"
           />
         </KeepAlive>
@@ -75,7 +70,7 @@ function legacyTab(tab: unknown, section: unknown): string | undefined {
   return undefined
 }
 watch([() => route.path, () => route.query.tab, () => route.query.section], ([path, tab, section]) => {
-  if (path !== '/admin/qqbot/activities') return
+  if (path !== '/admin/activities') return
   if (tab === 'transfer') {
     void router.replace({ path: '/admin/qqbot/bindings', query: { tab: 'transfer' } })
     return
@@ -101,6 +96,11 @@ const activeTab = computed(() => {
   const tab = typeof route.query.tab === 'string' ? legacyTab(route.query.tab, route.query.section) ?? route.query.tab : undefined
   return tabs.find(item => item.key === tab) ?? tabs[0]
 })
+const tabProps = computed(() => {
+  if (activeTab.value.key === 'overview') return { beforeApply }
+  if (activeTab.value.key === 'rewards') return { pendingOnly: route.query.status === 'pending' }
+  return {}
+})
 const recordsTab = computed(() => {
   const tab = activeTab.value.key
   return tab === 'checkin' || tab === 'lottery' || tab === 'invite' ? tab : undefined
@@ -108,7 +108,7 @@ const recordsTab = computed(() => {
 
 async function selectTab(tab: ActivityTab) {
   if (activeTab.value.key !== tab) {
-    await router.push({ query: { ...route.query, tab, section: undefined } })
+    await router.push({ query: { ...route.query, tab, section: undefined, status: undefined } })
   }
 }
 async function handleKeydown(event: KeyboardEvent, tab: ActivityTab) {

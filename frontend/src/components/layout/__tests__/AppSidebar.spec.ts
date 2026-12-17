@@ -102,7 +102,7 @@ describe('Desktop sidebar', () => {
       'nav.workspaceSection', 'nav.billingSection', 'nav.settingsSection'
     ])
     expect(links()).toEqual([
-      '/dashboard', '/keys', '/usage', '/monitor', '/purchase', '/subscriptions', '/orders', '/redeem', '/profile'
+      '/dashboard', '/keys', '/usage', '/monitor', '/activities', '/purchase', '/subscriptions', '/orders', '/redeem', '/profile'
     ])
     expect(nav.get('.current').attributes('href')).toBe('/purchase')
     expect(wrapper.findAll('[data-tour="sidebar-my-keys"]')).toHaveLength(1)
@@ -110,6 +110,43 @@ describe('Desktop sidebar', () => {
     await nextTick()
     expect(links()).not.toContain('/purchase')
     expect(links()).not.toContain('/orders')
+  })
+
+  it('keeps site activities separate from bot administration across workspaces', async () => {
+    auth.isAdmin = true
+    const { wrapper, nav, links, router } = await mountSidebar('/admin/activities/reports', true)
+    const group = () => nav.get('button[aria-label="nav.activityManagement"]')
+    const section = group().element.closest('.nav-section')
+    expect(section?.querySelector('h2')?.textContent).toBe('nav.workspaceSection')
+    expect(group().attributes('aria-expanded')).toBe('true')
+    expect(links().filter(path => path.startsWith('/admin/activities'))).toEqual([
+      '/admin/activities', '/admin/activities/records', '/admin/activities/reports'
+    ])
+    expect(nav.get('.current').attributes('href')).toBe('/admin/activities/reports')
+    expect(nav.get('button[aria-label="qqbot.title"]').attributes('aria-expanded')).toBe('false')
+    expect(links()).not.toContain('/activities')
+
+    await wrapper.get('.sidebar-toggle').trigger('click')
+    expect(group().classes()).toContain('current')
+    await group().trigger('click')
+    await nav.get('.nav-flyout a[href="/admin/activities/records"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/activities/records')
+    expect(nav.find('.nav-flyout').exists()).toBe(false)
+    await wrapper.get('.sidebar-toggle').trigger('click')
+    expect(nav.get('.current').attributes('href')).toBe('/admin/activities/records')
+
+    await router.push('/admin/qqbot/bindings')
+    expect(group().attributes('aria-expanded')).toBe('false')
+    expect(nav.get('.current').attributes('href')).toBe('/admin/qqbot/bindings')
+    expect(links()).toContain('/admin/qqbot/runtime')
+    expect(links()).not.toContain('/admin/qqbot/activities')
+
+    await router.push('/activities')
+    expect(nav.get('.current').attributes('href')).toBe('/activities')
+    expect(nav.get('.current').text()).toBe('activities.title')
+    expect(nav.find('button[aria-label="nav.activityManagement"]').exists()).toBe(false)
+    expect(links()).not.toContain('/admin/activities')
   })
 
   it('keeps the active child visible and keyboard accessible in either sidebar state', async () => {
@@ -273,6 +310,7 @@ describe('Mobile console navigation', () => {
     await more().trigger('click')
     expect(links()).not.toContain('/monitor')
     expect(links()).toContain('/subscriptions')
+    expect(links()).toContain('/activities')
   })
 
   it('keeps the admin links separate when an administrator changes workspace', async () => {
@@ -289,6 +327,27 @@ describe('Mobile console navigation', () => {
     expect(links()).toContain('/keys')
     await more().trigger('click')
     expect(nav.find('a[href^="/admin/"]').exists()).toBe(false)
+  })
+
+  it('opens the activity management group from More and keeps the user center separate', async () => {
+    auth.isAdmin = true
+    const { router, nav, more, links } = await mountSidebar('/admin/dashboard')
+    await more().trigger('click')
+    const group = nav.get('button[aria-label="nav.activityManagement"]')
+    expect(group.attributes('aria-expanded')).toBe('false')
+    await group.trigger('click')
+    expect(links()).toContain('/admin/activities/records')
+    expect(links()).toContain('/admin/activities/reports')
+    await nav.get('a[href="/admin/activities"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/activities')
+    expect(more().attributes('aria-expanded')).toBe('false')
+    expect(more().classes()).toContain('selected')
+
+    await router.push('/activities')
+    await more().trigger('click')
+    expect(nav.get('.current').attributes('href')).toBe('/activities')
+    expect(nav.find('button[aria-label="nav.activityManagement"]').exists()).toBe(false)
   })
 
   it('opens a group in More, follows its child and allows collapsing the active group', async () => {

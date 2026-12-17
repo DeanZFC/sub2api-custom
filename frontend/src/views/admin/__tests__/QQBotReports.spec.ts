@@ -17,16 +17,16 @@ function result(page = 1): QQRewardReport {
     daily: [{ date: '2026-11-18', ...metrics }], by_kind: [{ kind: 'checkin', ...metrics }], top_users: [{ user_id: 7, nickname: '', email: 'recipient@example.com', ...metrics }],
     items: [{ id: 'r:1', kind: 'checkin', reward_type: 'balance', amount: 0.00000001, quantity: 0, prize_name: '', status: 'fulfilled', user_id: 7, email: 'recipient@example.com', nickname: '', member_id: 'member', group_id: 'group', created_at: '2026-11-17T16:00:00Z' }], total: 21, page, page_size: 20 }
 }
-async function setup(locale: 'zh' | 'en' = 'zh') {
+async function setup(locale: 'zh' | 'en' = 'zh', day?: string) {
   const translation = createI18n({ legacy: false, locale, messages: { zh, en } })
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }] })
-  await router.push('/admin/qqbot/reports')
+  await router.push({ path: '/admin/activities/reports', query: { day } })
   const wrapper = mount(QQBotReportsView, { global: { plugins: [translation, router] } })
   await flushPromises()
   return { wrapper, t: translation.global.t }
 }
 
-describe('QQ reward reports', () => {
+describe('Site reward reports', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     vi.useFakeTimers({ toFake: ['Date'] })
@@ -42,6 +42,35 @@ describe('QQ reward reports', () => {
     expect(w.text()).toContain(t('qqbot.reports.metrics.pending_quantity'))
     expect(w.text()).toContain('recipient@example.com')
     expect(w.text()).toContain(t('qqbot.reports.beijing'))
+    w.unmount()
+  })
+
+  it('opens the Beijing date selected in activity management', async () => {
+    const { wrapper: w } = await setup('zh', '2026-11-17')
+    expect(api.reports).toHaveBeenCalledWith(expect.objectContaining({ start_date: '2026-11-17', end_date: '2026-11-17' }))
+    w.unmount()
+  })
+
+  it('identifies a website check-in even when the member has linked QQ', async () => {
+    const report = result()
+    report.items[0]!.group_id = ''
+    api.reports.mockResolvedValue(report)
+    const { wrapper: w, t } = await setup()
+    const row = w.get('[data-testid="report-records"] tbody tr')
+    expect(row.text()).toContain(t('qqbot.website'))
+    expect(row.text()).toContain('recipient@example.com')
+    expect(w.get('a[href="/activities"]').text()).toBe(t('qqbot.viewActivities'))
+    w.unmount()
+  })
+
+  it('distinguishes a previous QQ application from a website grant', async () => {
+    const report = result()
+    Object.assign(report.items[0]!, { historical_qq: true, group_id: '', member_id: '' })
+    api.reports.mockResolvedValue(report)
+    const { wrapper: w, t } = await setup()
+    const row = w.get('[data-testid="report-records"] tbody tr')
+    expect(row.text()).toContain(t('qqbot.reports.historicalQQ'))
+    expect(row.text()).not.toContain(t('qqbot.website'))
     w.unmount()
   })
 

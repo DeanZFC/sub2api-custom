@@ -146,7 +146,7 @@ func settleCheckinMilestones(ctx context.Context, tx *sql.Tx, c Config, j Job, u
 			tasks = append(tasks, m.task())
 		}
 	}
-	progress, err := loadGrowthProgress(ctx, tx, uid, c.AppID, tasks, at, true)
+	progress, err := loadGrowthProgress(ctx, tx, uid, &c, tasks, at, true)
 	if err != nil {
 		return "", 0, false, err
 	}

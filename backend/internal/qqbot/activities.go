@@ -32,6 +32,7 @@ type CheckinConfig struct {
 	Enabled             bool                       `json:"enabled"`
 	MinAmount           float64                    `json:"min_amount"`
 	MaxAmount           float64                    `json:"max_amount"`
+	RewardTiers         []CheckinRewardTier        `json:"reward_tiers,omitempty"`
 	RewardDistribution  *CheckinRewardDistribution `json:"reward_distribution,omitempty"`
 	RechargeRequirement
 }
@@ -115,7 +116,7 @@ func loadCheckinConfig(ctx context.Context, db queryRower, legacy float64) (Chec
 	return c, err
 }
 func (s *Service) CheckinConfig(ctx context.Context) (CheckinConfig, error) {
-	c, err := s.Config(ctx)
+	c, err := activitySettings(ctx, s.db)
 	if err != nil {
 		return CheckinConfig{}, err
 	}
@@ -136,7 +137,7 @@ func validRewardAmount(n float64) bool {
 	return !math.IsNaN(n) && !math.IsInf(n, 0) && n >= 0 && n <= 1000 && math.Abs(n*1e8-math.Round(n*1e8)) <= .001
 }
 func (s *Service) InviteConfig(ctx context.Context) (InviteConfig, error) {
-	c, err := s.Config(ctx)
+	c, err := activitySettings(ctx, s.db)
 	requirement := c.inviteRechargeRequirement()
 	requirement.RechargeWindowDays = requirement.windowDays()
 	return InviteConfig{
@@ -191,8 +192,11 @@ func validateCheckin(c CheckinConfig) error {
 	if err := validateGrowth(c); err != nil {
 		return err
 	}
-	if !validRewardAmount(c.MinAmount) || !validRewardAmount(c.MaxAmount) || c.MinAmount > c.MaxAmount {
-		return errors.New("签到金额需在 0 到 1000 USD 之间，最多 8 位小数，最低金额不能高于最高金额")
+	if err := validateCheckinRange(c.MinAmount, c.MaxAmount); err != nil {
+		return err
+	}
+	if err := validateCheckinRewardTiers(c.RewardTiers); err != nil {
+		return err
 	}
 	if err := validateRechargeRequirement(c.RechargeRequirement); err != nil {
 		return err
@@ -254,7 +258,7 @@ func (s *Service) saveActivityConfig(ctx context.Context, key string, lock int64
 	}
 	switch key {
 	case checkinConfigKey:
-		bot, e := s.loadConfig(ctx, tx)
+		bot, e := activitySettings(ctx, tx)
 		if e != nil {
 			return e
 		}
@@ -275,6 +279,10 @@ func (s *Service) saveActivityConfig(ctx context.Context, key string, lock int64
 		// after taking the configuration lock and checking the draft revision.
 		if next.RewardDistribution == nil {
 			next.RewardDistribution = current.RewardDistribution
+		}
+		// Omitted by older editors. An explicit [] clears all overrides.
+		if next.RewardTiers == nil {
+			next.RewardTiers = current.RewardTiers
 		}
 		if next.Milestones == nil {
 			next.Milestones = current.Milestones
@@ -364,10 +372,14 @@ func (s *Service) SaveLotteryConfig(ctx context.Context, c LotteryConfig) error 
 }
 
 func lotteryPrizeAt(prizes []LotteryPrize, roll int64) LotteryPrize {
-	for _, p := range prizes {
+	return prizes[lotteryPrizeIndex(prizes, roll)]
+}
+
+func lotteryPrizeIndex(prizes []LotteryPrize, roll int64) int {
+	for i, p := range prizes {
 		roll -= int64(p.ProbabilityBPS)
 		if roll < 0 {
-			return p
+			return i
 		}
 	}
 	panic("lottery roll outside validated distribution")

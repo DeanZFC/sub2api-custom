@@ -33,7 +33,7 @@ export default {
         backfill: "历史补标",
         from: "开始日期",
         to: "结束日期（含）",
-        backfillHint: "按 {timezone} 选择已结束的日期。只补标这段时间内尚未标记的用量，不改变账号当前标签、余额和扣费。",
+        backfillHint: "按 {timezone} 选择日期，最晚可选今天。只补标确认时已写入的未标记用量，不覆盖已有标签，不影响余额和扣费。之后写入的记录不会加入本批次。如需重补同一账号的相同日期，请先在「补标记录」中撤销原批次。",
         backfillPreview: "符合条件的用量共 {count} 条，用户消费 ${actual}，账号成本 ${cost}。",
         confirmBackfill: "我已核实这些历史记录来自「{name}」，确认补标。",
         applyBackfill: "确认补标",

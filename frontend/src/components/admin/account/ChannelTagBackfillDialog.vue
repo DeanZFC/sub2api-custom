@@ -5,10 +5,10 @@
       <ChannelTagPicker v-model="tagId" :tags="tags" required :disabled="busy" @created="emit('saved', $event)" />
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label>{{ t('admin.accounts.channelTag.from') }}
-          <input v-model="start" class="input mt-1" type="date" :max="end || yesterday" :disabled="busy" />
+          <input v-model="start" class="input mt-1" type="date" :max="end && end < today ? end : today" :disabled="busy" />
         </label>
         <label>{{ t('admin.accounts.channelTag.to') }}
-          <input v-model="end" class="input mt-1" type="date" :min="start" :max="yesterday" :disabled="busy" />
+          <input v-model="end" class="input mt-1" type="date" :min="start" :max="today" :disabled="busy" />
         </label>
       </div>
       <p class="input-hint">{{ t('admin.accounts.channelTag.backfillHint', { timezone }) }}</p>
@@ -46,18 +46,16 @@ const props = defineProps<{ tags: ChannelTag[]; accountIds: number[] }>()
 const emit = defineEmits<{ close: []; saved: [tag: ChannelTag]; applied: [count: number] }>()
 const { t } = useI18n()
 const timezone = getBrowserTimeZone()
-const date = new Date()
-date.setDate(date.getDate() - 1)
-const yesterday = formatDateLocalInput(date)
+const today = formatDateLocalInput(new Date())
 const start = ref('')
-const end = ref(yesterday)
+const end = ref(today)
 const tagId = ref(0)
 const busy = ref(false)
 const preview = ref<ChannelTagBackfillResult>()
 const confirmed = ref(false)
 const error = ref('')
 const valid = computed(() => props.accountIds.length > 0 && tagId.value > 0 &&
-  !!start.value && start.value <= end.value && end.value <= yesterday)
+  !!start.value && start.value <= end.value && end.value <= today)
 
 watch([tagId, start, end, () => props.accountIds], () => {
   preview.value = undefined

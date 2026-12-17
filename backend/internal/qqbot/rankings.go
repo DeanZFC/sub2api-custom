@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -90,42 +92,97 @@ func rankingTitle(kind string) string {
 
 type rankingBoard struct {
 	Title string
-	Rows  []rankingPublicRow
+	Rows  []SiteRankingRow
 }
 
-type rankingPublicRow struct {
-	Rank  int
-	Email string // Already masked before the row reaches any renderer.
+type SiteRankingRow struct {
+	Rank  int    `json:"rank"`
+	Email string `json:"email"` // Already masked before the row reaches any renderer.
+}
+
+type SiteRankings struct {
+	Date   string           `json:"date"`
+	Tokens []SiteRankingRow `json:"tokens"`
+	Amount []SiteRankingRow `json:"amount"`
+}
+
+func (r SiteRankings) clone() SiteRankings {
+	r.Tokens = slices.Clone(r.Tokens)
+	r.Amount = slices.Clone(r.Amount)
+	return r
+}
+
+// Share one short-lived, masked result between website and bot queries.
+// Settlement always recomputes the complete day in its own transaction.
+type rankingCache struct {
+	once sync.Once
+	gate chan struct{}
+	at   time.Time
+	data SiteRankings
+}
+
+func (s *Service) SiteRankings(ctx context.Context) (SiteRankings, error) {
+	return s.siteRankingsAt(ctx, time.Now())
+}
+
+func (s *Service) siteRankingsAt(ctx context.Context, now time.Time) (SiteRankings, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	cache := &s.rankings
+	cache.once.Do(func() { cache.gate = make(chan struct{}, 1) })
+	select {
+	case cache.gate <- struct{}{}:
+		defer func() { <-cache.gate }()
+	case <-ctx.Done():
+		return SiteRankings{}, ctx.Err()
+	}
+	date := day(now)
+	if cache.data.Date == date && !now.Before(cache.at) && now.Sub(cache.at) < 30*time.Second {
+		return cache.data.clone(), nil
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return SiteRankings{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	entries, err := dailyRankingEntries(ctx, tx, beijingDayStart(now), now)
+	if err != nil {
+		return SiteRankings{}, err
+	}
+	cache.at, cache.data = now, makeSiteRankings(date, entries)
+	return cache.data.clone(), nil
+}
+
+func makeSiteRankings(date string, entries []rankingEntry) SiteRankings {
+	r := SiteRankings{Date: date, Tokens: []SiteRankingRow{}, Amount: []SiteRankingRow{}}
+	for _, entry := range entries {
+		row := SiteRankingRow{Rank: entry.Rank, Email: maskRankingEmail(entry.Email)}
+		switch entry.Kind {
+		case "tokens":
+			r.Tokens = append(r.Tokens, row)
+		case "amount":
+			r.Amount = append(r.Amount, row)
+		}
+	}
+	return r
 }
 
 func (s *Service) todayRankings(ctx context.Context, now time.Time) (activityReport, error) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	rankings, err := s.siteRankingsAt(ctx, now)
 	if err != nil {
 		return activityReport{}, err
 	}
-	defer func() { _ = tx.Rollback() }()
-	start := beijingDayStart(now)
-	entries, err := dailyRankingEntries(ctx, tx, start, now)
-	if err != nil {
-		return activityReport{}, err
-	}
-	return makeRankingsReport(start.Format("2006-01-02"), entries), nil
+	return rankings.report(), nil
 }
 
-func makeRankingsReport(date string, entries []rankingEntry) activityReport {
-	report := activityReport{Title: "今日排行榜", Command: "今日排行榜", Subtitle: date + " · 前 10 名（北京时间）", Footer: "仅展示脱敏邮箱和名次；已开启的奖励次日 00:10（北京时间）自动发放。"}
-	for _, kind := range []string{"tokens", "amount"} {
-		board := rankingBoard{Title: rankingTitle(kind)}
-		for _, entry := range entries {
-			if entry.Kind == kind {
-				board.Rows = append(board.Rows, rankingPublicRow{Rank: entry.Rank, Email: maskRankingEmail(entry.Email)})
-			}
-		}
-		report.Boards = append(report.Boards, board)
+func (r SiteRankings) report() activityReport {
+	return activityReport{
+		Title: "今日排行榜", Command: "今日排行榜", Subtitle: r.Date + " · 前 10 名（北京时间）", Footer: "仅展示脱敏邮箱和名次；已开启的奖励次日 00:10（北京时间）自动发放。",
+		Boards: []rankingBoard{
+			{Title: rankingTitle("tokens"), Rows: r.Tokens},
+			{Title: rankingTitle("amount"), Rows: r.Amount},
+		},
 	}
-	return report
 }
 
 func (s *Service) startRankingMonitor(ctx context.Context) {
@@ -155,19 +212,16 @@ func (s *Service) startRankingMonitor(ctx context.Context) {
 }
 
 func (s *Service) settleDueRankings(ctx context.Context, now time.Time) error {
-	c, err := s.Config(ctx)
+	c, err := activitySettings(ctx, s.db)
 	if err != nil {
 		return err
-	}
-	if !c.Enabled || c.AppID == "" {
-		return nil
 	}
 	// Allow ten minutes for asynchronous usage records to finish arriving.
 	cutoff := beijingDayStart(now.Add(-10*time.Minute)).AddDate(0, 0, -1)
 	rows, err := s.db.QueryContext(ctx, `SELECT d::date::text FROM generate_series(
- (SELECT MIN(effective_day)::timestamp FROM qq_bot_ranking_config_versions WHERE app_id=$1),$2::date::timestamp,INTERVAL '1 day') d
- WHERE NOT EXISTS(SELECT 1 FROM qq_bot_ranking_settlements s WHERE s.app_id=$1 AND s.ranking_day=d::date)
- ORDER BY d LIMIT 7`, c.AppID, cutoff.Format("2006-01-02"))
+ (SELECT MIN(effective_day)::timestamp FROM qq_bot_ranking_config_versions WHERE app_id=''),$1::date::timestamp,INTERVAL '1 day') d
+ WHERE NOT EXISTS(SELECT 1 FROM qq_bot_ranking_settlements s WHERE s.ranking_day=d::date)
+ ORDER BY d LIMIT 7`, cutoff.Format("2006-01-02"))
 	if err != nil {
 		return err
 	}
@@ -206,21 +260,21 @@ func (s *Service) settleRankingDay(ctx context.Context, appID, date string, now 
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	c, err := s.lockConfig(ctx, tx)
+	c, err := lockActivitySettings(ctx, tx)
 	if err != nil {
 		return err
 	}
-	if !c.Enabled || c.AppID != appID {
+	if c.AppID != appID {
 		return nil
 	}
 	// Keep binding metadata stable and use the same lock order as other grants.
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,272))`, appID); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,288))`, appID); err != nil {
+	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, rankingConfigLock); err != nil {
 		return err
 	}
-	cfg, err := rankingRulesForDay(ctx, tx, appID, date)
+	cfg, err := rankingRulesForDay(ctx, tx, date)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -231,7 +285,11 @@ func (s *Service) settleRankingDay(ctx context.Context, appID, date string, now 
 	if err != nil {
 		return err
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO qq_bot_ranking_settlements(app_id,ranking_day,rules,settled_at) VALUES($1,$2,$3::jsonb,$4) ON CONFLICT DO NOTHING`, appID, date, string(raw), now)
+	// Recheck under the site-wide lock. A different bot may already have
+	// settled this day, including before the site schedule was introduced.
+	result, err := tx.ExecContext(ctx, `INSERT INTO qq_bot_ranking_settlements(app_id,ranking_day,rules,settled_at)
+ SELECT $1,$2::date,$3::jsonb,$4 WHERE NOT EXISTS (SELECT 1 FROM qq_bot_ranking_settlements WHERE ranking_day=$2::date)
+ ON CONFLICT DO NOTHING`, appID, date, string(raw), now)
 	if err != nil {
 		return err
 	}
@@ -282,7 +340,7 @@ func (s *Service) settleRankingDay(ctx context.Context, appID, date string, now 
 		if err != nil {
 			return err
 		}
-		key := fmt.Sprintf("qq-ranking:%s:%s:%s:%d", appID, date, entry.Kind, uid)
+		key := fmt.Sprintf("site-ranking:%s:%s:%d", date, entry.Kind, uid)
 		if err = reward.validate(); err != nil {
 			return err
 		}
@@ -291,13 +349,18 @@ func (s *Service) settleRankingDay(ctx context.Context, appID, date string, now 
 			return marshalErr
 		}
 		result, err = tx.ExecContext(ctx, `INSERT INTO qq_bot_ranking_claims(app_id,ranking_day,ranking_kind,rank,user_id,source_key,reward,created_at,claimed_at)
- VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$8) ON CONFLICT DO NOTHING`, appID, date, entry.Kind, entry.Rank, uid, key, string(rewardJSON), now)
+ SELECT $1,$2::date,$3,$4,$5,$6,$7::jsonb,$8,$8 WHERE NOT EXISTS (
+   SELECT 1 FROM qq_bot_ranking_claims WHERE ranking_day=$2::date AND ranking_kind=$3 AND user_id=$5)
+ ON CONFLICT DO NOTHING`, appID, date, entry.Kind, entry.Rank, uid, key, string(rewardJSON), now)
 		if err != nil {
 			return err
 		}
 		count, err = result.RowsAffected()
 		if err != nil {
 			return err
+		}
+		if count == 0 {
+			continue
 		}
 		job, jobErr := rankingRewardJob(ctx, tx, appID, uid)
 		if jobErr != nil {

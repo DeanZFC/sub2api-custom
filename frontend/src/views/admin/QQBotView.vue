@@ -175,10 +175,6 @@
                 <div class="grid gap-4 sm:grid-cols-2">
                   <QQQuotaInput v-for="field in limitFields" :key="field.key" :label="t('qqbot.' + field.label)" :model-value="form[field.key]" :max="field.max" @update:model-value="form[field.key] = $event ?? 0" />
                   <label class="space-y-1">{{ t('qqbot.cooldown') }}<input v-model.number="form.cooldown_seconds" type="number" min="0" max="3600" required class="input" /><span class="block text-xs text-gray-500">{{ t('qqbot.simplified.cooldownHelp') }}</span></label>
-                  <div class="space-y-1">
-                    <QQQuotaInput :label="t('qqbot.workspace.rewardAlert')" :model-value="form.reward_alert_daily" :zero-label="t('qqbot.simplified.alertOff')" :max="1000000" :step="0.01" @update:model-value="form.reward_alert_daily = $event ?? 0" />
-                    <p class="text-xs text-gray-500">{{ t('qqbot.workspace.rewardAlertHelp') }}</p>
-                  </div>
                 </div>
               </section>
             </template>
@@ -432,7 +428,6 @@ function apply(c: QQBotConfig, updateBaseline = true) {
     notification_quiet_hours: c.notification_quiet_hours ?? { enabled: false, start_hour: 23, end_hour: 8 },
     chat_disabled: c.chat_disabled ?? false,
     group_policies: c.group_policies ?? [],
-    reward_alert_daily: c.reward_alert_daily ?? 0,
     custom_commands: (c.custom_commands ?? []).map(command => ({ ...command, command: command.command.replace(/^\//, '') })),
     site_knowledge: { ...defaultSiteKnowledgeConfig(), ...c.site_knowledge }
   })

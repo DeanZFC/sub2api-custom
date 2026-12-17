@@ -48,6 +48,7 @@ type Service struct {
 	groupBotMu            sync.Mutex
 	groupBots             map[string]groupBotIdentity
 	groupInfo             groupInfoCache
+	rankings              rankingCache
 	materialUploads       singleflight.Group
 	spamSourceDiagnostics spamSourceReceptionDiagnostics
 	imageDownload         func(context.Context, string) ([]byte, error)

@@ -196,6 +196,7 @@ export default {
     tests: 'Intelligence Test Management',
     redeem: 'Redeem',
     affiliate: 'Affiliate Rebates',
+    activityManagement: 'Activity management',
     affiliateManagement: 'Affiliate Rebates',
     affiliateInviteRecords: 'Invite Records',
     affiliateRebateRecords: 'Rebate Records',

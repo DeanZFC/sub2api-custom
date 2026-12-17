@@ -1,6 +1,6 @@
 export default {
  unavailableSelected: 'The selected coupon is unavailable. Choose another coupon or no coupon.',
- sources: { admin: 'Administrator', qq_checkin: 'QQ check-in', qq_invite: 'QQ invitation', qq_lottery: 'QQ lottery', qq_growth: 'QQ growth task', qq_streak: 'QQ check-in streak', qq_ranking: 'Ranking reward' },
+ sources: { admin: 'Administrator', qq_checkin: 'Daily check-in', qq_invite: 'QQ group invitation', qq_lottery: 'Lottery', qq_growth: 'Growth task', qq_streak: 'Check-in streak', qq_ranking: 'Ranking reward' },
  awardedQuantity: 'Recharge coupons × {count}',
  reviewRequired: 'Payment received; coupon conflict requires administrator review.',
  honorConfirm: 'Payment was received but this coupon was reused or revoked. Honor the original credit amount? The platform covers this extra benefit and the decision is audited.',

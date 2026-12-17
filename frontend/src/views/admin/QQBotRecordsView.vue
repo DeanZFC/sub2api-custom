@@ -1,25 +1,13 @@
 <template>
   <AppLayout>
     <div class="min-w-0 space-y-6">
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{ t('qqbot.workspace.records') }}</h2>
-          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t('qqbot.recordsHelp') }}</p>
-        </div>
-        <div class="flex gap-2"><button v-if="recordMode !== 'activities'" class="btn btn-secondary" :disabled="appLoading" data-testid="qq-records-refresh-app" @click="loadApp">{{ t('common.refresh') }}</button><RouterLink class="btn btn-secondary" :to="{ path: '/admin/qqbot/activities', query: activitySettingsQuery }">{{ t('qqbot.activitiesTitle') }}</RouterLink></div>
-      </div>
-      <div class="flex flex-wrap gap-2"><RouterLink v-for="mode in recordModes" :key="mode" :to="{ query: { tab: mode } }" class="btn" :class="recordMode === mode ? 'btn-primary' : 'btn-secondary'">{{ t(`qqbot.workspace.${mode}`) }}</RouterLink></div>
-      <p v-if="appError && recordMode !== 'activities'" role="alert" class="text-red-600">{{ appError }}</p>
-      <QQBotDiagnostics v-if="recordMode === 'diagnostics'" />
-      <QQBotConfigHistory v-else-if="recordMode === 'history'" />
-      <QQJobRecords v-else-if="recordMode === 'tasks' || recordMode === 'notifications'" :notifications="recordMode === 'notifications'" :app-id="appId" />
-      <QQModerationRecords v-else-if="recordMode === 'moderation'" :app-id="appId" />
-      <template v-else>
-      <nav role="tablist" :aria-label="t('qqbot.recordsTitle')" class="flex gap-1 rounded-xl border border-gray-200 bg-gray-50 p-1 dark:border-dark-700 dark:bg-dark-800">
+      <QQBotOperationsNav :tab="activeTab" />
+      <p class="text-sm text-gray-500 dark:text-gray-400">{{ t('qqbot.recordsHelp') }}</p>
+      <nav role="tablist" :aria-label="t('qqbot.recordsTitle')" class="tabs">
         <button v-for="tab in tabs" :id="`records-tab-${tab.key}`" :key="tab.key" type="button" role="tab"
           :aria-selected="activeTab === tab.key" :aria-controls="`records-panel-${tab.key}`" :tabindex="activeTab === tab.key ? 0 : -1"
-          class="min-h-[44px] min-w-0 flex-1 rounded-lg px-2 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
-          :class="activeTab === tab.key ? 'bg-white text-primary-700 shadow-sm dark:bg-dark-700 dark:text-primary-300' : 'text-gray-600 hover:bg-white/60 dark:text-gray-300 dark:hover:bg-dark-700/60'"
+          class="tab min-h-11 min-w-0 flex-1 px-2"
+          :class="{ 'tab-active': activeTab === tab.key }"
           @click="selectTab(tab.key)" @keydown="handleKeydown($event, tab.key)">{{ t(tab.label) }}</button>
       </nav>
       <section :id="`records-panel-${activeTab}`" role="tabpanel" :aria-labelledby="`records-tab-${activeTab}`" :aria-busy="state.loading" class="card space-y-4 p-4 sm:p-6">
@@ -48,7 +36,7 @@
               <p v-if="activeTab === 'lottery' && record.is_guaranteed" class="text-sm font-medium text-primary-600 dark:text-primary-400">{{ t('qqbot.guaranteedDraw') }}</p>
               <p v-if="record.rewarded_at" class="break-all text-xs text-gray-500">{{ t('qqbot.recordRewardAccount') }}：{{ record.reward_email || t('qqbot.missingNickname') }} · ID: {{ record.reward_user_id }}</p>
               <dl class="space-y-1 text-xs text-gray-500">
-                <div class="break-all">{{ t('qqbot.group') }}：{{ groupCaption(record.group_id, groupLabels[record.group_id]) }}</div>
+                <div class="break-all">{{ t('qqbot.reports.channel') }} · {{ record.group_id ? groupCaption(record.group_id, groupLabels[record.group_id]) : t('qqbot.website') }}</div>
                 <template v-if="activeTab === 'invite'">
                   <div>{{ t('qqbot.recordMembership') }}：{{ membership(record) }}</div>
                   <div>{{ t('qqbot.recordInvitedAt') }}：{{ formatDate(record.invited_at) }}</div>
@@ -65,7 +53,7 @@
               <thead class="text-xs text-gray-500"><tr>
                 <th v-if="activeTab === 'invite'" class="w-1/5 pb-3 pr-5">{{ t('qqbot.recordInviter') }}</th>
                 <th class="w-1/5 pb-3 pr-5">{{ t(activeTab === 'invite' ? 'qqbot.recordInvitee' : 'qqbot.recordParticipant') }}</th>
-                <th class="pb-3 pr-5">{{ t('qqbot.group') }}</th>
+                <th class="pb-3 pr-5">{{ t('qqbot.reports.channel') }}</th>
                 <th class="pb-3 pr-5">{{ t('common.status') }}</th>
                 <th v-if="activeTab === 'lottery'" class="pb-3 pr-5">{{ t('qqbot.prizeName') }}</th>
                 <th class="pb-3 pr-5">{{ t('qqbot.recordAmount') }}</th>
@@ -74,7 +62,7 @@
               <tbody><tr v-for="record in state.data.items" :key="record.id" class="border-t align-top dark:border-dark-700">
                 <td v-if="record.inviter" class="py-4 pr-5"><QQBotRecordParticipant :person="record.inviter" /></td>
                 <td class="py-4 pr-5"><QQBotRecordParticipant :person="record.participant" /></td>
-                <td class="py-4 pr-5"><QQGroupIdentity :id="record.group_id" :label="groupLabels[record.group_id]" /></td>
+                <td class="py-4 pr-5"><QQGroupIdentity v-if="record.group_id" :id="record.group_id" :label="groupLabels[record.group_id]" /><span v-else>{{ t('qqbot.website') }}</span></td>
                 <td class="py-4 pr-5"><span class="inline-block whitespace-nowrap rounded-md bg-gray-100 px-2 py-1 text-xs dark:bg-dark-700">{{ t(`qqbot.recordStatus.${record.status}`) }}</span><p v-if="activeTab === 'invite'" class="mt-2 text-xs text-gray-500">{{ membership(record) }}</p></td>
                 <td v-if="activeTab === 'lottery'" class="py-4 pr-5"><p class="max-w-40 break-words">{{ record.prize_name }}</p><p v-if="record.chances" class="mt-1 text-xs font-medium text-primary-600">{{ t('qqbot.chanceReward', { count: record.chances }) }}</p><p v-if="record.is_guaranteed" class="mt-1 text-xs font-medium text-primary-600 dark:text-primary-400">{{ t('qqbot.guaranteedDraw') }}</p><p class="mt-1 text-xs text-gray-500">{{ t('qqbot.remainingAtDraw') }}：{{ record.remaining }}</p></td>
                 <td class="py-4 pr-5"><p v-if="record.coupon_quantity" class="mb-1 font-medium text-primary-600">{{ t('coupon.awardedQuantity', { count: record.coupon_quantity }) }}</p><p class="font-medium tabular-nums">{{ activeTab === 'invite' && !record.rewarded_at ? '—' : `$${record.amount.toFixed(2)}` }}</p><p v-if="record.rewarded_at" class="mt-1 max-w-48 break-all text-xs text-gray-500">{{ t('qqbot.recordRewardAccount') }}：{{ record.reward_email || t('qqbot.missingNickname') }} · ID: {{ record.reward_user_id }}</p></td>
@@ -97,7 +85,6 @@
           <div class="flex gap-2"><button type="button" class="btn btn-secondary" :disabled="state.loading || !!state.error || state.data.page <= 1" @click="load(activeTab, state.data.page - 1)">{{ t('qqbot.previousPage') }}</button><button type="button" class="btn btn-secondary" :disabled="state.loading || !!state.error || state.data.page >= pages" @click="load(activeTab, state.data.page + 1)">{{ t('qqbot.nextPage') }}</button></div>
         </div>
       </section>
-      </template>
     </div>
   </AppLayout>
 </template>
@@ -106,14 +93,11 @@
 import QQGroupIdentity from '@/components/admin/qqbot/QQGroupIdentity.vue'
 import { useQQRecordGroupNames } from '@/composables/useQQGroupNames'
 import { useQQIdentityLabels } from '@/composables/useQQIdentityLabels'
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
-import QQBotDiagnostics from '@/components/admin/qqbot/QQBotDiagnostics.vue'
-import QQBotConfigHistory from '@/components/admin/qqbot/QQBotConfigHistory.vue'
-import QQJobRecords from '@/components/admin/qqbot/QQJobRecords.vue'
-import QQModerationRecords from '@/components/admin/qqbot/QQModerationRecords.vue'
+import QQBotOperationsNav from '@/components/admin/qqbot/QQBotOperationsNav.vue'
 import QQBotRecordParticipant from '@/components/admin/qqbot/QQBotRecordParticipant.vue'
 import { qqbotAPI, type QQActivityKind, type QQActivityRecord, type QQActivityRecordsPage } from '@/api/qqbot'
 
@@ -121,28 +105,12 @@ const { groupCaption } = useQQIdentityLabels()
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
-const recordModes = ['diagnostics', 'history', 'tasks', 'notifications', 'moderation', 'activities'] as const
-const recordMode = computed(() => ['diagnostics', 'history', 'tasks', 'notifications', 'moderation'].includes(String(route.query.tab || 'tasks')) ? String(route.query.tab || 'tasks') : 'activities')
-const appId = ref(''), appLoading = ref(false), appError = ref('')
-let appRequest = 0
-async function loadApp() {
-  const seq = ++appRequest
-  // Reload both the identity scope and its records, even when AppID is unchanged.
-  appId.value = ''
-  appLoading.value = true; appError.value = ''
-  try { const config = await qqbotAPI.config(); if (seq === appRequest) appId.value = config.app_id }
-  catch (e) { if (seq === appRequest) { appId.value = ''; appError.value = (e as Error).message } }
-  finally { if (seq === appRequest) appLoading.value = false }
-}
-watch(recordMode, mode => { if (mode !== 'activities') void loadApp() }, { immediate: true })
-onBeforeUnmount(() => { ++appRequest })
 const tabs = [
   { key: 'checkin', label: 'qqbot.checkinRecords' },
   { key: 'lottery', label: 'qqbot.drawRecords' },
   { key: 'invite', label: 'qqbot.inviteRecords' }
 ] as const
 const activeTab = computed<QQActivityKind>(() => tabs.find(tab => tab.key === route.query.tab)?.key ?? 'checkin')
-const activitySettingsQuery = computed(() => ({ tab: activeTab.value }))
 function emptyState() { return { search: '', appliedSearch: '', loading: false, loaded: false, error: '', data: { items: [], total: 0, page: 1, page_size: 20 } as QQActivityRecordsPage } }
 const states = reactive({ checkin: emptyState(), lottery: emptyState(), invite: emptyState() })
 const state = computed(() => states[activeTab.value])
@@ -184,5 +152,5 @@ async function handleKeydown(event: KeyboardEvent, tab: QQActivityKind) {
   await nextTick()
   document.getElementById(`records-tab-${target.key}`)?.focus()
 }
-watch([activeTab, recordMode], ([tab, mode]) => { if (mode === 'activities' && !states[tab].loaded) void load(tab, 1) }, { immediate: true })
+watch(activeTab, tab => { if (!states[tab].loaded) void load(tab, 1) }, { immediate: true })
 </script>

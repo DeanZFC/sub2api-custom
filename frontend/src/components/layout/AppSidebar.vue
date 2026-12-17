@@ -440,6 +440,7 @@ const ServerIcon = {
     )
 }
 
+const CalendarIcon = { render: () => h(Icon, { name: 'calendar' }) }
 const ActivityIcon = { render: () => h(Icon, { name: 'trendingUp' }) }
 const WarningIcon = { render: () => h(Icon, { name: 'exclamationTriangle' }) }
 const LogIcon = { render: () => h(Icon, { name: 'document' }) }
@@ -626,6 +627,7 @@ function buildSelfNavItems(): NavItem[] {
     { path: '/usage', label: t('nav.usage'), icon: ChartIcon, hideInSimpleMode: true },
     { path: '/available-channels', label: t('nav.availableChannels'), icon: ChannelIcon, hideInSimpleMode: true, featureFlag: flagAvailableChannels },
     { path: '/monitor', label: t('nav.channelStatus'), shortLabel: t('nav.monitorShortcut'), icon: SignalIcon, featureFlag: flagUserChannelStatus },
+    { path: '/activities', label: t('activities.title'), icon: CalendarIcon },
     { path: '/subscriptions', label: t('nav.mySubscriptions'), icon: CreditCardIcon, hideInSimpleMode: true, featureFlag: flagSubscription },
     { path: '/purchase', ...purchaseNav.value, icon: RechargeSubscriptionIcon, hideInSimpleMode: true, featureFlag: flagPayment },
     { path: '/orders', label: t('nav.myOrders'), icon: OrderListIcon, hideInSimpleMode: true, featureFlag: flagPayment },
@@ -691,13 +693,24 @@ const adminNavItems = computed((): NavItem[] => {
     { path: '/admin/harvest-flow', label: t('admin.harvestFlow.title'), icon: FlowIcon, featureFlag: flagCodexTicket },
     { path: '/admin/plugins', label: t('nav.plugins'), icon: PluginIcon, featureFlag: flagPluginManagement },
     {
+      path: '/admin/activities',
+      label: t('nav.activityManagement'),
+      icon: CalendarIcon,
+      expandOnly: true,
+      children: [
+        { path: '/admin/activities', label: t('qqbot.activitiesTitle'), icon: CogIcon },
+        { path: '/admin/activities/records', label: t('qqbot.recordsTitle'), icon: OrderListIcon },
+        { path: '/admin/activities/reports', label: t('qqbot.reports.title'), icon: ChartIcon },
+      ],
+    },
+    {
       path: '/admin/qqbot', label: t('qqbot.title'), icon: ChatIcon, expandOnly: true,
       children: [
         { path: '/admin/qqbot/overview', label: t('qqbot.workspace.overview'), icon: BellIcon },
         { path: '/admin/qqbot/config', activePaths: ['/admin/qqbot/setup'], label: t('qqbot.basicConfig'), icon: BellIcon },
         { path: '/admin/qqbot/groups', label: t('qqbot.workspace.groups'), icon: UsersIcon },
-        { path: '/admin/qqbot/activities', activePaths: ['/admin/qqbot/bindings', '/admin/qqbot/reports'], label: t('qqbot.simplified.operations'), icon: GiftIcon },
-        { path: '/admin/qqbot/records', label: t('qqbot.workspace.records'), icon: OrderIcon },
+        { path: '/admin/qqbot/bindings', label: t('qqbot.workspace.members'), icon: UserIcon },
+        { path: '/admin/qqbot/runtime', label: t('qqbot.workspace.records'), icon: OrderIcon },
       ],
     },
     { path: '/admin/announcements', label: t('nav.announcements'), icon: BellIcon },
@@ -786,12 +799,12 @@ const overflowActive = computed(() => overflowItems.value.some(
 const sections = computed(() => {
   const groups = isAdminWorkspace.value
     ? [
-        { label: t('nav.workspaceSection'), paths: primaryPaths.value },
+        { label: t('nav.workspaceSection'), paths: [...primaryPaths.value, '/admin/activities'] },
         { label: t('nav.operationsSection'), paths: ['/admin/ops', '/admin/channels', '/admin/proxies', '/admin/usage', '/admin/call-errors', '/admin/security-audit', '/admin/audit-logs'] },
         { label: t('nav.businessSection'), paths: ['/admin/user-tags', '/admin/subscriptions', '/admin/orders', '/admin/redeem', '/admin/promo-codes', '/admin/affiliates'] }
       ]
     : [
-        { label: t('nav.workspaceSection'), paths: ['/dashboard', '/keys', '/usage', '/monitor', '/available-channels', '/batch-image'] },
+        { label: t('nav.workspaceSection'), paths: ['/dashboard', '/keys', '/usage', '/monitor', '/available-channels', '/batch-image', '/activities'] },
         { label: t('nav.billingSection'), paths: ['/purchase', '/subscriptions', '/orders', '/redeem', '/affiliate'] }
       ]
   // Keep custom links in their configured order and give new routes a safe default.

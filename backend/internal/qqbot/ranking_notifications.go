@@ -24,7 +24,7 @@ func formatRankingRewardNotification(date, kind string, rank int, reward GrowthR
 // announce an uncommitted award, and failed sends never cause a second grant.
 func enqueueRankingRewardNotification(ctx context.Context, tx *sql.Tx, c Config, j Job, key, date, kind string, rank int, reward GrowthReward) error {
 	j.EventType = rankingNotificationEvent
-	if j.MemberID == "" || !allowsNotification(c, j) {
+	if !c.Enabled || c.AppID == "" || j.MemberID == "" || !allowsNotification(c, j) {
 		return nil
 	}
 	body, err := json.Marshal(rankingNotificationPayload{
@@ -51,8 +51,8 @@ func (s *Service) deliverRankingNotification(ctx context.Context, c Config, j Jo
 	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM qq_bot_ranking_claims r
  JOIN users u ON u.id=r.user_id AND u.status='active' AND u.deleted_at IS NULL
- JOIN qq_bot_bindings b ON b.app_id=r.app_id AND b.user_id=r.user_id
- WHERE r.app_id=$1 AND r.source_key=$2 AND r.claimed_at IS NOT NULL AND b.group_id=$3 AND b.member_id=$4
+ JOIN qq_bot_bindings b ON b.app_id=$1 AND b.user_id=r.user_id
+ WHERE r.source_key=$2 AND r.claimed_at IS NOT NULL AND b.group_id=$3 AND b.member_id=$4
  AND NOT EXISTS(SELECT 1 FROM qq_bot_members m WHERE m.app_id=b.app_id AND m.group_id=b.group_id AND m.member_id=b.member_id AND m.left_at IS NOT NULL)
  )`, c.AppID, body.SourceKey, j.GroupID, j.MemberID).Scan(&valid)
 	if err != nil {

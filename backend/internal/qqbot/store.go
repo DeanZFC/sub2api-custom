@@ -476,6 +476,18 @@ func (s *Service) reserveUsage(ctx context.Context, c Config, j Job, kind string
 }
 
 func (s *Service) reward(ctx context.Context, c Config, j Job, kind string) (string, error) {
+	return s.settleReward(ctx, qqActor(c, j), kind)
+}
+
+func (s *Service) SiteCheckin(ctx context.Context, uid int64) (string, error) {
+	if uid <= 0 {
+		return "", ErrActivityAccount
+	}
+	message, err := s.settleReward(ctx, activityActor{siteUserID: uid}, "checkin")
+	return queryMarkdown.ReplaceAllString(message, "$1"), err
+}
+
+func (s *Service) settleReward(ctx context.Context, actor activityActor, kind string) (string, error) {
 	if kind != "checkin" && kind != "invite" {
 		return "", errors.New("奖励类型不正确")
 	}
@@ -484,15 +496,12 @@ func (s *Service) reward(ctx context.Context, c Config, j Job, kind string) (str
 		return "", err
 	}
 	defer func() { _ = tx.Rollback() }()
-	current, err := s.lockConfig(ctx, tx)
-	if err != nil {
-		return "", err
+	c, userID, notice, err := actor.resolve(ctx, tx)
+	if err != nil || notice != "" {
+		return notice, err
 	}
-	if !current.Enabled || current.AppID != c.AppID || (!current.allows(j.GroupID) || current.groupPolicy(j.GroupID).DisableActivities) {
-		return "当前群未启用机器人。", nil
-	}
-	c = current
-	amount := c.CheckinReward
+	j := actor.job
+	var amount float64
 	var requirement RechargeRequirement
 	var streakDays int
 	var streakReward GrowthReward
@@ -506,14 +515,6 @@ func (s *Service) reward(ctx context.Context, c Config, j Job, kind string) (str
 		amount = c.InviteReward
 		requirement = c.inviteRechargeRequirement()
 	}
-	// Serialize reward eligibility and balance writes, including across replicas.
-	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,272))`, c.AppID); err != nil {
-		return "", err
-	}
-	// Use one settlement instant for both the daily key and ledger timestamp;
-	// NOW() would retain the transaction's pre-lock date across midnight.
-	rewardAt := time.Now()
-	rewardDay := day(rewardAt)
 	if kind == "checkin" {
 		if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared($1)`, checkinConfigLock); err != nil {
 			return "", err
@@ -528,23 +529,15 @@ func (s *Service) reward(ctx context.Context, c Config, j Job, kind string) (str
 		streakReward = cfg.streakReward()
 		streakDays = cfg.streakDays()
 		checkin = cfg
-		amount, err = randomCheckinAmount(cfg)
-		if err != nil {
-			return "", err
-		}
 	}
-	var userID int64
-	err = tx.QueryRowContext(ctx, `SELECT b.user_id FROM qq_bot_bindings b JOIN users u ON u.id=b.user_id WHERE b.app_id=$1 AND b.member_id=$2 AND u.status='active' AND u.deleted_at IS NULL`, c.AppID, j.MemberID).Scan(&userID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return bindFirst, nil
-	}
-	if err != nil {
-		return "", err
-	}
+	// Use one settlement instant for both the daily key and ledger timestamp;
+	// NOW() would retain the transaction's pre-lock date across midnight.
+	rewardAt := time.Now()
+	rewardDay := day(rewardAt)
 	// Admin-assisted rebinding must not reset a QQ identity's reward eligibility.
 	var rewarded bool
 	if kind == "checkin" {
-		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM qq_bot_rewards WHERE app_id=$1 AND member_id=$2 AND kind='checkin' AND (created_at AT TIME ZONE 'Asia/Shanghai')::date=$3::date)`, c.AppID, j.MemberID, rewardDay).Scan(&rewarded)
+		rewarded, _, err = checkinToday(ctx, tx, userID, c.AppID, j.MemberID, rewardAt)
 	} else {
 		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM qq_bot_rewards WHERE app_id=$1 AND source_member_id=$2 AND kind='invite')`, c.AppID, j.MemberID).Scan(&rewarded)
 	}
@@ -566,6 +559,14 @@ func (s *Service) reward(ctx context.Context, c Config, j Job, kind string) (str
 			return failure, nil
 		}
 		checkinCounted, countingFailure, err = checkin.checkCountingEligibility(ctx, tx, userID, rewardAt, true)
+		if err != nil {
+			return "", err
+		}
+		tier, err := checkin.matchRewardTier(ctx, tx, userID, rewardAt, true, nil)
+		if err != nil {
+			return "", err
+		}
+		amount, err = randomCheckinAmount(checkin.rewardForTier(tier))
 		if err != nil {
 			return "", err
 		}
@@ -632,7 +633,7 @@ func (s *Service) reward(ctx context.Context, c Config, j Job, kind string) (str
 	if n != 1 {
 		return "", errors.New("账户不可用")
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO redeem_codes(code,type,value,status,used_by,used_at,notes) VALUES($1,'admin_balance',$2,'used',$3,NOW(),$4)`, "QQ"+randomID(), amount, userID, fmt.Sprintf("QQ %s reward #%d", kind, rewardID))
+	_, err = tx.ExecContext(ctx, `INSERT INTO redeem_codes(code,type,value,status,used_by,used_at,notes) VALUES($1,'admin_balance',$2,'used',$3,NOW(),$4)`, "QQ"+randomID(), amount, userID, fmt.Sprintf("Activity %s reward #%d", kind, rewardID))
 	if err != nil {
 		return "", err
 	}
@@ -679,7 +680,11 @@ func (s *Service) reward(ctx context.Context, c Config, j Job, kind string) (str
 	if kind == "invite" {
 		return "🎁 邀请奖励已发放：" + c.inviteRewardDescription(), nil
 	}
-	text := fmt.Sprintf("✅ **签到成功** · +USD %.2f\n累计 %d 天 · 连签 %d 天", amount, checkinTotal, streak)
+	displayAmount := fmt.Sprintf("%.2f", amount)
+	if actor.siteUserID > 0 {
+		displayAmount = activityAmount(amount)
+	}
+	text := fmt.Sprintf("✅ **签到成功** · +USD %s\n累计 %d 天 · 连签 %d 天", displayAmount, checkinTotal, streak)
 	if !checkinCounted {
 		text += "\n未达计数条件：今日不计天数，连签中断，不补计。\n" + countingFailure
 	}
@@ -697,7 +702,7 @@ func (s *Service) reward(ctx context.Context, c Config, j Job, kind string) (str
 }
 
 func (s *Service) Runtime(ctx context.Context, c Config) (Runtime, error) {
-	out := Runtime{Groups: []Group{}, Jobs: []Job{}, Rewards: []Reward{}, EncryptionReady: s.encryptionReady}
+	out := Runtime{Groups: []Group{}, Jobs: []Job{}, EncryptionReady: s.encryptionReady}
 	var err error
 	out.RecentMembers, err = s.recentMembers(ctx, c)
 	if err != nil {
@@ -733,23 +738,6 @@ func (s *Service) Runtime(ctx context.Context, c Config) (Runtime, error) {
 		}
 		j.ChatExecution = json.RawMessage(chatExecution)
 		out.Jobs = append(out.Jobs, j)
-	}
-	err = rows.Err()
-	_ = rows.Close()
-	if err != nil {
-		return out, err
-	}
-	rows, err = s.db.QueryContext(ctx, `SELECT id,user_id,kind,amount,created_at FROM qq_bot_rewards WHERE app_id=$1 ORDER BY created_at DESC LIMIT 50`, c.AppID)
-	if err != nil {
-		return out, err
-	}
-	for rows.Next() {
-		var r Reward
-		if err = rows.Scan(&r.ID, &r.UserID, &r.Kind, &r.Amount, &r.CreatedAt); err != nil {
-			_ = rows.Close()
-			return out, err
-		}
-		out.Rewards = append(out.Rewards, r)
 	}
 	err = rows.Err()
 	_ = rows.Close()

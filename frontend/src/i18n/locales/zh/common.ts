@@ -196,6 +196,7 @@ export default {
     tests: '智力检测管理',
     redeem: '兑换',
     affiliate: '邀请返利',
+    activityManagement: '活动管理',
     affiliateManagement: '邀请返利',
     affiliateInviteRecords: '邀请记录',
     affiliateRebateRecords: '返利记录',

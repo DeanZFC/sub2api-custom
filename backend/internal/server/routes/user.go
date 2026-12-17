@@ -27,6 +27,13 @@ func RegisterUserRoutes(
 	authenticated.Use(gin.HandlerFunc(auditLog))
 	{
 		if h.QQBot != nil {
+			activities := authenticated.Group("/activities", panelRateLimiter.Heavy())
+			activities.GET("", h.QQBot.SiteActivities)
+			activities.GET("/rankings", h.QQBot.SiteRankings)
+			activities.POST("/checkin", h.QQBot.SiteCheckin)
+			activities.POST("/lottery", h.QQBot.SiteLottery)
+			activities.POST("/claim", h.QQBot.SiteClaim)
+
 			bot := authenticated.Group("/user/qqbot")
 			bot.GET("/binding", h.QQBot.Binding)
 			bot.POST("/binding-code", panelRateLimiter.Heavy(), h.QQBot.CreateBindingCode)

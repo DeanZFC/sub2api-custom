@@ -242,23 +242,39 @@ func (c CheckinEligibilityCondition) progressText(current decimal.Decimal) strin
 }
 
 func (r CheckinEligibilityRules) evaluate(p checkinEligibilityProgress) (bool, []string) {
+	return r.evaluateWithProgress(p, nil)
+}
+
+// The web view and the decision use the very same decimal values, operator
+// precedence, and window boundaries. No extra usage queries are needed.
+func (r CheckinEligibilityRules) evaluateWithProgress(p checkinEligibilityProgress, view *siteConditions) (bool, []string) {
+	if view != nil {
+		view.Operator = r.Operator
+	}
 	if len(r.Groups) == 0 {
 		return true, nil
 	}
 	eligible := r.Operator == "and"
 	details := []string{}
 	for _, group := range r.Groups {
+		groupView := siteConditionGroup{Operator: group.Operator}
 		groupOK := group.Operator == "and"
 		conditions := make([]string, 0, len(group.Conditions))
 		for _, condition := range group.Conditions {
 			current := checkinConditionValue(condition, p)
 			ok := current.GreaterThanOrEqual(decimal.NewFromFloat(condition.Target))
+			if view != nil {
+				groupView.Conditions = append(groupView.Conditions, siteCondition{condition, checkinConditionLabel(condition), current.InexactFloat64(), ok})
+			}
 			conditions = append(conditions, condition.progressText(current))
 			if group.Operator == "and" {
 				groupOK = groupOK && ok
 			} else {
 				groupOK = groupOK || ok
 			}
+		}
+		if view != nil {
+			view.Groups = append(view.Groups, groupView)
 		}
 		detail := strings.Join(conditions, checkinJoin(group.Operator))
 		if len(r.Groups) > 1 && len(conditions) > 1 {
@@ -277,6 +293,10 @@ func (r CheckinEligibilityRules) evaluate(p checkinEligibilityProgress) (bool, [
 // Both preview and payout use this evaluator. Source locks are retained until
 // payout commits, so a concurrent refund cannot qualify stale recharge credit.
 func (c CheckinConfig) checkEligibility(ctx context.Context, db queryRower, uid int64, at time.Time, lockSources bool) (bool, string, error) {
+	return c.checkEligibilityProgress(ctx, db, uid, at, lockSources, nil)
+}
+
+func (c CheckinConfig) checkEligibilityProgress(ctx context.Context, db queryRower, uid int64, at time.Time, lockSources bool, view *siteConditions) (bool, string, error) {
 	if c.Eligibility == nil {
 		if !c.RechargeRequirement.enabled() {
 			return true, "", nil
@@ -285,12 +305,15 @@ func (c CheckinConfig) checkEligibility(ctx context.Context, db queryRower, uid 
 		if err != nil {
 			return false, "", err
 		}
+		if view != nil {
+			*view = c.RechargeRequirement.siteConditions(state)
+		}
 		if c.satisfied(state) {
 			return true, "", nil
 		}
 		return false, c.failure("签到", state), nil
 	}
-	eligible, details, err := c.Eligibility.check(ctx, db, uid, at, lockSources)
+	eligible, details, err := c.Eligibility.check(ctx, db, uid, at, lockSources, view)
 	if err != nil || eligible {
 		return eligible, "", err
 	}
@@ -300,7 +323,11 @@ func (c CheckinConfig) checkEligibility(ctx context.Context, db queryRower, uid 
 // Counting uses the same metrics and AND/OR semantics as participation, but an
 // absent rule has no legacy recharge fallback. Its result is saved at check-in.
 func (c CheckinConfig) checkCountingEligibility(ctx context.Context, db queryRower, uid int64, at time.Time, lockSources bool) (bool, string, error) {
-	eligible, details, err := c.CountingEligibility.check(ctx, db, uid, at, lockSources)
+	return c.checkCountingEligibilityProgress(ctx, db, uid, at, lockSources, nil)
+}
+
+func (c CheckinConfig) checkCountingEligibilityProgress(ctx context.Context, db queryRower, uid int64, at time.Time, lockSources bool, view *siteConditions) (bool, string, error) {
+	eligible, details, err := c.CountingEligibility.check(ctx, db, uid, at, lockSources, view)
 	if err != nil || eligible {
 		return eligible, "", err
 	}
@@ -315,17 +342,28 @@ func (c CheckinConfig) countingDescription() string {
 	return text
 }
 
-func (r *CheckinEligibilityRules) check(ctx context.Context, db queryRower, uid int64, at time.Time, lockSources bool) (bool, []string, error) {
+func (r *CheckinEligibilityRules) check(ctx context.Context, db queryRower, uid int64, at time.Time, lockSources bool, view *siteConditions) (bool, []string, error) {
 	if err := validateCheckinEligibility(r); err != nil {
 		return false, nil, err
 	}
 	if r == nil || len(r.Groups) == 0 {
 		return true, nil, nil
 	}
+	p, err := loadCheckinEligibilityProgress(ctx, db, uid, at, lockSources, r.Groups)
+	if err != nil {
+		return false, nil, err
+	}
+	eligible, details := r.evaluateWithProgress(p, view)
+	return eligible, details, nil
+}
+
+// Collect metrics once for all supplied groups. Each set of rules keeps its
+// own AND/OR semantics when evaluated against this snapshot.
+func loadCheckinEligibilityProgress(ctx context.Context, db queryRower, uid int64, at time.Time, lockSources bool, groups []CheckinEligibilityGroup) (checkinEligibilityProgress, error) {
 	tasks := []GrowthTask{}
 	recent := map[int]decimal.Decimal{}
 	needsUsage24h := false
-	for _, group := range r.Groups {
+	for _, group := range groups {
 		for _, condition := range group.Conditions {
 			if checkinUsageBaseKind(condition.Kind) != condition.Kind {
 				needsUsage24h = true
@@ -338,7 +376,7 @@ func (r *CheckinEligibilityRules) check(ctx context.Context, db queryRower, uid 
 				cutoff := at.Add(-time.Duration(condition.WindowDays) * 24 * time.Hour)
 				amount, err := rechargeSum(ctx, db, uid, &cutoff, lockSources)
 				if err != nil {
-					return false, nil, err
+					return checkinEligibilityProgress{}, err
 				}
 				recent[condition.WindowDays] = amount
 			} else {
@@ -346,9 +384,9 @@ func (r *CheckinEligibilityRules) check(ctx context.Context, db queryRower, uid 
 			}
 		}
 	}
-	progress, err := loadGrowthProgress(ctx, db, uid, "", tasks, at, lockSources)
+	progress, err := loadGrowthProgress(ctx, db, uid, nil, tasks, at, lockSources)
 	if err != nil {
-		return false, nil, err
+		return checkinEligibilityProgress{}, err
 	}
 	p := checkinEligibilityProgress{lifetime: progress["once"], recentRecharge: recent}
 	if needsUsage24h {
@@ -359,9 +397,8 @@ func (r *CheckinEligibilityRules) check(ctx context.Context, db queryRower, uid 
  COALESCE(SUM(actual_cost),0)
  FROM usage_logs WHERE user_id=$1 AND created_at >= $2 AND created_at <= $3`, uid, at.Add(-24*time.Hour), at).Scan(&p.usage24h.usage, &p.usage24h.tokens, &p.usage24h.spent)
 		if err != nil {
-			return false, nil, err
+			return checkinEligibilityProgress{}, err
 		}
 	}
-	eligible, details := r.evaluate(p)
-	return eligible, details, nil
+	return p, nil
 }

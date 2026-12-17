@@ -59,29 +59,20 @@ func (s *Service) processGrowthTasks(ctx context.Context, c Config, j Job, at ti
 }
 
 func (s *Service) processGrowthReport(ctx context.Context, c Config, j Job, at time.Time, includeRankings bool) (activityReport, int, error) {
+	return s.growthForActor(ctx, qqActor(c, j), at, includeRankings)
+}
+
+func (s *Service) growthForActor(ctx context.Context, actor activityActor, at time.Time, includeRankings bool) (activityReport, int, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return activityReport{}, 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	current, err := s.lockConfig(ctx, tx)
-	if err != nil {
-		return activityReport{}, 0, err
-	}
-	if !current.Enabled || current.AppID != c.AppID || (!current.allows(j.GroupID) || current.groupPolicy(j.GroupID).DisableActivities) {
-		return activityReport{Notice: "当前群未启用机器人。"}, 0, nil
-	}
-	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,272))`, c.AppID); err != nil {
-		return activityReport{}, 0, err
+	current, uid, notice, err := actor.resolve(ctx, tx)
+	if err != nil || notice != "" {
+		return activityReport{Notice: notice}, 0, err
 	}
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared($1)`, checkinConfigLock); err != nil {
-		return activityReport{}, 0, err
-	}
-	uid, err := boundUser(ctx, tx, c.AppID, j.MemberID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return activityReport{Notice: bindFirst}, 0, nil
-	}
-	if err != nil {
 		return activityReport{}, 0, err
 	}
 	var active int64
@@ -96,12 +87,12 @@ func (s *Service) processGrowthReport(ctx context.Context, c Config, j Job, at t
 	if err != nil {
 		return activityReport{}, 0, err
 	}
-	report, grants, balanceChanged, err := settleGrowthForUser(ctx, tx, current, j, uid, cfg, at)
+	report, grants, balanceChanged, err := settleGrowthForUser(ctx, tx, current, actor.job, uid, cfg, at)
 	if err != nil {
 		return activityReport{}, 0, err
 	}
 	if includeRankings {
-		rankings, e := rankingGrowthTasks(ctx, tx, current.AppID, uid)
+		rankings, e := rankingGrowthTasks(ctx, tx, uid)
 		if e != nil {
 			return activityReport{}, 0, e
 		}
@@ -155,7 +146,7 @@ func settleGrowthForUser(ctx context.Context, tx *sql.Tx, c Config, j Job, uid i
 			progressTasks = append(progressTasks, task)
 		}
 	}
-	progress, err := loadGrowthProgress(ctx, tx, uid, c.AppID, progressTasks, at, true)
+	progress, err := loadGrowthProgress(ctx, tx, uid, &c, progressTasks, at, true)
 	if err != nil {
 		return activityReport{}, 0, false, err
 	}

@@ -63,7 +63,7 @@ func growthProgressKey(task GrowthTask) string {
 }
 
 // Tasks sharing a calendar period or rule start share one aggregate query per metric.
-func loadGrowthProgress(ctx context.Context, db queryRower, uid int64, appID string, tasks []GrowthTask, at time.Time, lockRecharge bool) (map[string]growthProgress, error) {
+func loadGrowthProgress(ctx context.Context, db queryRower, uid int64, c *Config, tasks []GrowthTask, at time.Time, lockRecharge bool) (map[string]growthProgress, error) {
 	progress := make(map[string]growthProgress)
 	groups := make(map[string][]GrowthTask)
 	for _, task := range tasks {
@@ -99,11 +99,16 @@ func loadGrowthProgress(ctx context.Context, db queryRower, uid int64, appID str
 				start = &boundary
 			}
 		}
-		if binding && start != nil {
-			err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM qq_bot_bindings WHERE user_id=$1 AND app_id=$2 AND created_at >= $3 AND created_at <= $4)`, uid, appID, start, at).Scan(&p.boundInWindow)
-			if err != nil {
+		// Login alone does not earn the QQ binding achievement, including
+		// legacy tasks with no activation timestamp.
+		if binding && c != nil && c.Enabled {
+			var groupID string
+			err := db.QueryRowContext(ctx, `SELECT group_id,($3::timestamptz IS NULL OR created_at >= $3) AND created_at <= $4
+ FROM qq_bot_bindings WHERE user_id=$1 AND app_id=$2`, uid, c.AppID, start, at).Scan(&groupID, &p.boundInWindow)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return nil, err
 			}
+			p.boundInWindow = p.boundInWindow && c.allows(groupID) && !c.groupPolicy(groupID).DisableActivities
 		}
 		if usage {
 			err := db.QueryRowContext(ctx, `SELECT `+qualifyingUsageCountSQL+`,
@@ -180,7 +185,7 @@ func settlePreviousGrowthPeriods(ctx context.Context, tx *sql.Tx, c Config, j Jo
 		if len(pending) == 0 {
 			continue
 		}
-		progress, err := loadGrowthProgress(ctx, tx, uid, c.AppID, pending, previous, true)
+		progress, err := loadGrowthProgress(ctx, tx, uid, &c, pending, previous, true)
 		if err != nil {
 			return 0, false, err
 		}

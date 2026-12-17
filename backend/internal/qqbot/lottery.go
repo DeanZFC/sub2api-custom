@@ -70,10 +70,18 @@ type lotteryOutcome struct {
 }
 
 func lotteryResult(cfg LotteryConfig, state LotteryState, draws []lotteryOutcome) string {
+	return lotteryReceiptText(cfg, state, draws, false)
+}
+
+func lotteryReceiptText(cfg LotteryConfig, state LotteryState, draws []lotteryOutcome, site bool) string {
 	var b strings.Builder
 	if len(draws) == 1 {
 		draw := draws[0]
-		fmt.Fprintf(&b, "🎉 **抽奖结果 · %s**\n到账：USD %.2f", replyPlainLabel(draw.prize.Name), draw.prize.Amount)
+		amount := fmt.Sprintf("%.2f", draw.prize.Amount)
+		if site {
+			amount = activityAmount(draw.prize.Amount)
+		}
+		fmt.Fprintf(&b, "🎉 **抽奖结果 · %s**\n到账：USD %s", replyPlainLabel(draw.prize.Name), amount)
 		if draw.prize.Chances > 0 {
 			fmt.Fprintf(&b, "\n获赠抽奖：%d 次", draw.prize.Chances)
 		}
@@ -102,7 +110,11 @@ func lotteryResult(cfg LotteryConfig, state LotteryState, draws []lotteryOutcome
 		for _, name := range names {
 			fmt.Fprintf(&b, "\n%s × %d", replyPlainLabel(name), counts[name])
 		}
-		fmt.Fprintf(&b, "\n合计到账：USD %s", total.StringFixed(2))
+		amount := total.StringFixed(2)
+		if site {
+			amount = activityAmount(total.InexactFloat64())
+		}
+		fmt.Fprintf(&b, "\n合计到账：USD %s", amount)
 		if bonus > 0 {
 			fmt.Fprintf(&b, "\n合计获赠抽奖：%d 次", bonus)
 		}
@@ -254,93 +266,119 @@ func (s *Service) drawLottery(ctx context.Context, c Config, j Job) (string, err
 }
 
 func (s *Service) drawLotteryCount(ctx context.Context, c Config, j Job, count int) (string, error) {
-	if count < 1 || count > lotteryMaxDrawCount {
-		return lotteryDrawUsage, nil
+	receipt, err := s.drawForActor(ctx, qqActor(c, j), count, j.ID)
+	return receipt.Message, err
+}
+
+// A site receipt identifies the actual pool entry even for repeated labels.
+// Persist the whole batch on the first draw for exact idempotent replay.
+type LotteryReceipt struct {
+	Message string     `json:"message"`
+	Draws   []SiteDraw `json:"draws,omitempty"`
+}
+type SiteDraw struct {
+	Name         string `json:"name"`
+	IsGuaranteed bool   `json:"is_guaranteed"`
+	PrizeIndex   int    `json:"prize_index"`
+}
+
+func (s *Service) SiteLottery(ctx context.Context, uid int64, count int, requestID string) (LotteryReceipt, error) {
+	if uid <= 0 {
+		return LotteryReceipt{}, ErrActivityAccount
 	}
-	if j.ID == "" {
-		return "", errors.New("缺少抽奖请求标识")
+	if strings.TrimSpace(requestID) == "" || len(requestID) > 128 {
+		return LotteryReceipt{}, errors.New("无效的抽奖请求标识")
+	}
+	receipt, err := s.drawForActor(ctx, activityActor{siteUserID: uid}, count, requestID)
+	receipt.Message = queryMarkdown.ReplaceAllString(receipt.Message, "$1")
+	return receipt, err
+}
+
+func (s *Service) drawForActor(ctx context.Context, actor activityActor, count int, requestID string) (LotteryReceipt, error) {
+	if count < 1 || count > lotteryMaxDrawCount {
+		return LotteryReceipt{Message: lotteryDrawUsage}, nil
+	}
+	if requestID == "" {
+		return LotteryReceipt{}, errors.New("缺少抽奖请求标识")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return "", err
+		return LotteryReceipt{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	// Match unbinding's reward lock. Protect config changes while settling a draw.
-	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(71427101)`); err != nil {
-		return "", err
+	c, uid, notice, err := actor.resolve(ctx, tx)
+	if err != nil || notice != "" {
+		return LotteryReceipt{Message: notice}, err
 	}
-	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,272))`, c.AppID); err != nil {
-		return "", err
-	}
+	j := actor.job
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared($1)`, lotteryConfigLock); err != nil {
-		return "", err
-	}
-	current, err := s.loadConfig(ctx, tx)
-	if err != nil {
-		return "", err
-	}
-	if !current.Enabled || current.AppID != c.AppID || (!current.allows(j.GroupID) || current.groupPolicy(j.GroupID).DisableActivities) {
-		return "当前群未启用机器人。", nil
+		return LotteryReceipt{}, err
 	}
 	cfg, err := loadLotteryConfig(ctx, tx)
 	if err != nil {
-		return "", err
-	}
-	var uid int64
-	err = tx.QueryRowContext(ctx, `SELECT b.user_id FROM qq_bot_bindings b JOIN users u ON u.id=b.user_id WHERE b.app_id=$1 AND b.member_id=$2 AND u.status='active' AND u.deleted_at IS NULL`, c.AppID, j.MemberID).Scan(&uid)
-	if errors.Is(err, sql.ErrNoRows) {
-		return bindFirst, nil
-	}
-	if err != nil {
-		return "", err
+		return LotteryReceipt{}, err
 	}
 	// User-level serialization also protects lifetime usage across AppID changes.
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,274))`, strconv.FormatInt(uid, 10)); err != nil {
-		return "", err
+		return LotteryReceipt{}, err
 	}
 	requestKey := c.AppID + ":" + j.ID
-	if j.MessageID != "" {
+	if actor.siteUserID > 0 {
+		// The retry namespace survives QQ app changes and binding changes.
+		j.MemberID = ""
+		requestKey = fmt.Sprintf("site:draw:%d:%s", uid, codeHash(requestID))
+	} else if j.MessageID != "" {
 		requestKey = c.AppID + ":message:" + j.MessageID
 	}
-	var result string
-	err = tx.QueryRowContext(ctx, `SELECT result_text FROM qq_bot_lottery_draws WHERE request_key=$1 AND user_id=$2 AND member_id=$3`, requestKey, uid, j.MemberID).Scan(&result)
+	var receipt LotteryReceipt
+	var replay []byte
+	err = tx.QueryRowContext(ctx, `SELECT result_text,config_snapshot->'site_draws' FROM qq_bot_lottery_draws WHERE request_key=$1 AND user_id=$2 AND member_id=$3`, requestKey, uid, j.MemberID).Scan(&receipt.Message, &replay)
 	if err == nil {
-		if _, err = tx.ExecContext(ctx, `UPDATE qq_bot_jobs SET kind='lottery',result_text=$2 WHERE id=$1`, j.ID, result); err != nil {
-			return "", err
+		if len(replay) > 0 {
+			if err = json.Unmarshal(replay, &receipt.Draws); err != nil {
+				return LotteryReceipt{}, err
+			}
 		}
-		return result, tx.Commit()
+		if err = saveQQDrawResult(ctx, tx, j.ID, receipt.Message); err != nil {
+			return LotteryReceipt{}, err
+		}
+		return receipt, tx.Commit()
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return "", err
+		return LotteryReceipt{}, err
 	}
 	if !cfg.Enabled {
-		return "抽奖活动未开启。", nil
+		return LotteryReceipt{Message: "抽奖活动未开启。"}, nil
 	}
 	if err = validateLottery(cfg); err != nil {
-		return "", err
+		return LotteryReceipt{}, err
 	}
 	state, err := lotteryState(ctx, tx, cfg, uid)
 	if err != nil {
-		return "", err
+		return LotteryReceipt{}, err
 	}
 	if state.Remaining < int64(count) {
 		if count > 1 {
-			return fmt.Sprintf("抽奖次数不足，本次未抽奖\n需 %d 次 · 剩余 %d 次", count, state.Remaining), nil
+			return LotteryReceipt{Message: fmt.Sprintf("抽奖次数不足，本次未抽奖\n需 %d 次 · 剩余 %d 次", count, state.Remaining)}, nil
 		}
-		return "抽奖次数不足", nil
+		return LotteryReceipt{Message: "抽奖次数不足"}, nil
 	}
 	draws := make([]lotteryOutcome, count)
 	for i := range draws {
 		n, err := rand.Int(rand.Reader, big.NewInt(10000))
 		if err != nil {
-			return "", err
+			return LotteryReceipt{}, err
 		}
 		guaranteed := cfg.drawsUntilGuarantee(state.Used+int64(i)) == 1
 		pool := cfg.Prizes
 		if guaranteed {
 			pool = cfg.GuaranteePrizes
 		}
-		draws[i] = lotteryOutcome{prize: lotteryPrizeAt(pool, n.Int64()), guaranteed: guaranteed}
+		index := lotteryPrizeIndex(pool, n.Int64())
+		draws[i] = lotteryOutcome{prize: pool[index], guaranteed: guaranteed}
+		if actor.siteUserID > 0 {
+			receipt.Draws = append(receipt.Draws, SiteDraw{Name: pool[index].Name, PrizeIndex: index, IsGuaranteed: guaranteed})
+		}
 	}
 	totalReward := 0.0
 	totalChances := int64(0)
@@ -349,28 +387,33 @@ func (s *Service) drawLotteryCount(ctx context.Context, c Config, j Job, count i
 		totalChances += int64(draw.prize.Chances)
 	}
 	if state.Earned+totalChances > 1e12 {
-		return "", errors.New("抽奖次数超出支持范围，请联系管理员")
+		return LotteryReceipt{}, errors.New("抽奖次数超出支持范围，请联系管理员")
 	}
 	rewardAt := time.Now()
-	if err = checkRewardBudget(ctx, tx, current, totalReward, rewardAt); err != nil {
+	if err = checkRewardBudget(ctx, tx, c, totalReward, rewardAt); err != nil {
 		if errors.Is(err, ErrRewardBudget) {
-			return err.Error(), nil
+			return LotteryReceipt{Message: err.Error()}, nil
 		}
-		return "", err
+		return LotteryReceipt{}, err
 	}
-	result = lotteryResult(cfg, state, draws)
+	receipt.Message = lotteryReceiptText(cfg, state, draws, actor.siteUserID > 0)
 	awardedChances := int64(0)
 	for i, draw := range draws {
 		prize, guaranteed := draw.prize, draw.guaranteed
 		if prize.CouponQuantity > 0 {
 			if _, err = coupon.Issue(ctx, tx, prize.CouponTemplateID, uid, prize.CouponQuantity, "qq_lottery", fmt.Sprintf("lottery-coupon:%s:%d", codeHash(requestKey), i), rewardAt); err != nil {
-				return "", err
+				return LotteryReceipt{}, err
 			}
 		}
 		awardedChances += int64(prize.Chances)
 		// Keep the guarantee classification in the immutable configuration snapshot.
 		// Historical records without is_guaranteed are treated as non-guaranteed.
+		var batch []SiteDraw
+		if i == 0 {
+			batch = receipt.Draws
+		}
 		snapshot, err := json.Marshal(struct {
+			SiteDraws []SiteDraw `json:"site_draws,omitempty"`
 			LotteryConfig
 			IsGuaranteed     bool  `json:"is_guaranteed"`
 			DrawNumber       int64 `json:"draw_number"`
@@ -379,6 +422,7 @@ func (s *Service) drawLotteryCount(ctx context.Context, c Config, j Job, count i
 			CouponQuantity   int   `json:"coupon_quantity,omitempty"`
 		}{
 			LotteryConfig:    cfg,
+			SiteDraws:        batch,
 			IsGuaranteed:     guaranteed,
 			DrawNumber:       state.Used + int64(i) + 1,
 			AwardedChances:   prize.Chances,
@@ -386,7 +430,7 @@ func (s *Service) drawLotteryCount(ctx context.Context, c Config, j Job, count i
 			CouponQuantity:   prize.CouponQuantity,
 		})
 		if err != nil {
-			return "", err
+			return LotteryReceipt{}, err
 		}
 		var drawID int64
 		// The first draw retains the original key for replaying the whole result.
@@ -395,42 +439,51 @@ func (s *Service) drawLotteryCount(ctx context.Context, c Config, j Job, count i
 		if i > 0 {
 			drawKey = fmt.Sprintf("%s:lottery-batch:%s:%d", c.AppID, codeHash(requestKey), i+1)
 		}
-		err = tx.QueryRowContext(ctx, `INSERT INTO qq_bot_lottery_draws(request_key,app_id,member_id,group_id,user_id,prize_name,amount,config_snapshot,recharge_total,earned,remaining,result_text) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`, drawKey, c.AppID, j.MemberID, j.GroupID, uid, prize.Name, prize.Amount, string(snapshot), 0, state.Earned+awardedChances, state.Remaining-int64(i)-1+awardedChances, result).Scan(&drawID)
+		err = tx.QueryRowContext(ctx, `INSERT INTO qq_bot_lottery_draws(request_key,app_id,member_id,group_id,user_id,prize_name,amount,config_snapshot,recharge_total,earned,remaining,result_text) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`, drawKey, c.AppID, j.MemberID, j.GroupID, uid, prize.Name, prize.Amount, string(snapshot), 0, state.Earned+awardedChances, state.Remaining-int64(i)-1+awardedChances, receipt.Message).Scan(&drawID)
 		if err != nil {
-			return "", err
+			return LotteryReceipt{}, err
 		}
 		if prize.Chances > 0 {
 			if _, err = tx.ExecContext(ctx, `INSERT INTO qq_bot_lottery_chance_grants(source_key,user_id,chances) VALUES($1,$2,$3)`, fmt.Sprintf("qq-lottery:%d", drawID), uid, prize.Chances); err != nil {
-				return "", err
+				return LotteryReceipt{}, err
 			}
 		}
 		if _, err = tx.ExecContext(ctx, `INSERT INTO qq_bot_rewards(reward_key,app_id,group_id,member_id,user_id,kind,amount,created_at) VALUES($1,$2,$3,$4,$5,'lottery',$6,$7)`, fmt.Sprintf("lottery:%d", drawID), c.AppID, j.GroupID, j.MemberID, uid, prize.Amount, rewardAt); err != nil {
-			return "", err
+			return LotteryReceipt{}, err
 		}
 		updated, err := tx.ExecContext(ctx, `UPDATE users SET balance=balance+$1,updated_at=NOW() WHERE id=$2 AND status='active' AND deleted_at IS NULL`, prize.Amount, uid)
 		if err != nil {
-			return "", err
+			return LotteryReceipt{}, err
 		}
 		updatedCount, err := updated.RowsAffected()
 		if err != nil {
-			return "", err
+			return LotteryReceipt{}, err
 		}
 		if updatedCount != 1 {
-			return "", errors.New("账户不可用")
+			return LotteryReceipt{}, errors.New("账户不可用")
 		}
 		if prize.Amount > 0 {
-			if _, err = tx.ExecContext(ctx, `INSERT INTO redeem_codes(code,type,value,status,used_by,used_at,notes) VALUES($1,'admin_balance',$2,'used',$3,NOW(),$4)`, "QQ"+randomID(), prize.Amount, uid, fmt.Sprintf("QQ lottery reward #%d: %s", drawID, prize.Name)); err != nil {
-				return "", err
+			if _, err = tx.ExecContext(ctx, `INSERT INTO redeem_codes(code,type,value,status,used_by,used_at,notes) VALUES($1,'admin_balance',$2,'used',$3,NOW(),$4)`, "QQ"+randomID(), prize.Amount, uid, fmt.Sprintf("Activity lottery reward #%d: %s", drawID, prize.Name)); err != nil {
+				return LotteryReceipt{}, err
 			}
 		}
 	}
 	// Persist the result before delivery for auditing and message deduplication.
-	if _, err = tx.ExecContext(ctx, `UPDATE qq_bot_jobs SET kind='lottery',result_text=$2 WHERE id=$1`, j.ID, result); err != nil {
-		return "", err
+	if err = saveQQDrawResult(ctx, tx, j.ID, receipt.Message); err != nil {
+		return LotteryReceipt{}, err
 	}
 	if err = tx.Commit(); err != nil {
-		return "", err
+		return LotteryReceipt{}, err
 	}
 	s.invalidate(ctx, uid)
-	return result, nil
+	return receipt, nil
+}
+
+// Website draws have no message to deliver or job to update.
+func saveQQDrawResult(ctx context.Context, tx *sql.Tx, jobID, result string) error {
+	if jobID == "" {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE qq_bot_jobs SET kind='lottery',result_text=$2 WHERE id=$1`, jobID, result)
+	return err
 }

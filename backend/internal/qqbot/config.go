@@ -65,7 +65,7 @@ type queryRower interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-func (s *Service) loadConfig(ctx context.Context, db queryRower) (Config, error) {
+func readStoredConfig(ctx context.Context, db queryRower) (Config, error) {
 	c := DefaultConfig()
 	var raw string
 	err := db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key=$1`, configKey).Scan(&raw)
@@ -77,6 +77,22 @@ func (s *Service) loadConfig(ctx context.Context, db queryRower) (Config, error)
 	}
 	if err = json.Unmarshal([]byte(raw), &c); err != nil {
 		return c, fmt.Errorf("QQ 配置读取失败")
+	}
+	return c, nil
+}
+
+// Activity configuration shares a legacy settings row with the QQ connection.
+// Website requests do not require decryption or access to bot credentials.
+func activitySettings(ctx context.Context, db queryRower) (Config, error) {
+	c, err := readStoredConfig(ctx, db)
+	c.AppSecret, c.APIKey, c.ImageAPIKey, c.FallbackAPIKey = "", "", "", ""
+	return c, err
+}
+
+func (s *Service) loadConfig(ctx context.Context, db queryRower) (Config, error) {
+	c, err := readStoredConfig(ctx, db)
+	if err != nil {
+		return c, err
 	}
 	for _, p := range []*string{&c.AppSecret, &c.APIKey, &c.ImageAPIKey, &c.FallbackAPIKey} {
 		if *p != "" {
@@ -113,8 +129,8 @@ func validateConfig(c Config) error {
 	if err := validateOptionalCoupon(c.InviteCouponTemplateID, c.InviteCouponQuantity); err != nil {
 		return err
 	}
-	if c.RewardBudgetDaily != nil && (math.IsNaN(*c.RewardBudgetDaily) || math.IsInf(*c.RewardBudgetDaily, 0) || *c.RewardBudgetDaily < 0 || *c.RewardBudgetDaily > 1000000 || math.Abs(*c.RewardBudgetDaily*1e8-math.Round(*c.RewardBudgetDaily*1e8)) > .001) {
-		return errors.New("每日奖励预算须为 0～1000000 USD，最多 8 位小数；0 暂停余额奖励，留空不限制")
+	if err := validateActivityBudget(c.RewardBudgetDaily, c.RewardAlertDaily); err != nil {
+		return err
 	}
 	if c.AIConnection != "" && c.AIConnection != "external" && c.AIConnection != "site" {
 		return errors.New("AI 连接类型不正确")
@@ -134,9 +150,6 @@ func validateConfig(c Config) error {
 	}
 	if err := validateGroupPolicies(c); err != nil {
 		return err
-	}
-	if math.IsNaN(c.RewardAlertDaily) || math.IsInf(c.RewardAlertDaily, 0) || c.RewardAlertDaily < 0 || c.RewardAlertDaily > 1000000 {
-		return errors.New("每日奖励预警线须在 0 到 1000000 USD 之间")
 	}
 	if err := validateModeration(c); err != nil {
 		return err
@@ -237,7 +250,7 @@ func (s *Service) SaveBasicConfig(ctx context.Context, c Config) (Config, error)
 		// saving the full basic configuration must not erase or overwrite it.
 		c.SiteKnowledge = old.SiteKnowledge
 		c.Assistant, c.FallbackAPIKey, c.ClearFallbackAPIKey = old.Assistant, old.FallbackAPIKey, false
-		c.RewardBudgetDaily = old.RewardBudgetDaily
+		c.RewardBudgetDaily, c.RewardAlertDaily = old.RewardBudgetDaily, old.RewardAlertDaily
 		c.AIConnection, c.SiteAPIKeyID, c.SiteGroupID, c.SiteOwnerID = old.AIConnection, old.SiteAPIKeyID, old.SiteGroupID, old.SiteOwnerID
 		preserveImageConnectionMetadata(&c, old)
 		c.InviteEnabled = old.InviteEnabled

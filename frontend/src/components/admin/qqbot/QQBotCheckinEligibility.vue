@@ -1,7 +1,7 @@
 <template>
-  <fieldset class="min-w-0 space-y-4 rounded-xl border p-4 dark:border-dark-700" :disabled="disabled" :data-testid="counting ? 'checkin-counting-eligibility' : 'checkin-eligibility'">
-    <legend class="px-1 font-semibold">{{ t(counting ? 'qqbot.countingEligibility.title' : 'qqbot.eligibility.title') }}</legend>
-    <p class="text-sm text-gray-500">{{ t(counting ? 'qqbot.countingEligibility.help' : 'qqbot.eligibility.help') }}</p>
+  <fieldset class="min-w-0 space-y-4" :class="{ 'rounded-xl border p-4 dark:border-dark-700': !isTier }" :disabled="disabled" :data-testid="'checkin-' + testPrefix">
+    <legend class="px-1 font-semibold" :class="{ 'sr-only': isTier }">{{ t(`qqbot.${scope}.title`) }}</legend>
+    <p v-if="!isTier" class="text-sm text-gray-500">{{ t(`qqbot.${scope}.help`) }}</p>
     <label v-if="rules.groups.length > 1" class="block space-y-1">
       {{ t('qqbot.eligibility.betweenGroups') }}
       <select v-model="rules.operator" class="input" :data-testid="testPrefix + '-operator'">
@@ -9,26 +9,26 @@
         <option value="or">{{ t('qqbot.eligibility.or') }}</option>
       </select>
     </label>
-    <article v-for="(group, groupIndex) in rules.groups" :key="groupIndex" class="space-y-3 rounded-lg border bg-gray-50 p-4 dark:border-dark-700 dark:bg-dark-800" :data-testid="testPrefix + '-group'">
-      <div class="flex flex-wrap items-center justify-between gap-3">
+    <article v-for="(group, groupIndex) in rules.groups" :key="groupIndex" class="space-y-3" :class="{ 'rounded-lg border bg-gray-50 p-4 dark:border-dark-700 dark:bg-dark-800': !isTier || rules.groups.length > 1 }" :data-testid="testPrefix + '-group'">
+      <div v-if="!isTier || rules.groups.length > 1" class="flex flex-wrap items-center justify-between gap-3">
         <h3 class="font-medium">{{ t('qqbot.eligibility.group', { number: groupIndex + 1 }) }}</h3>
         <button type="button" class="text-sm text-red-600" :data-testid="`${testPrefix}-remove-group-${groupIndex}`" @click="rules.groups.splice(groupIndex, 1)">{{ t('qqbot.eligibility.removeGroup') }}</button>
       </div>
-      <label class="block space-y-1">
+      <label v-if="!isTier || group.conditions.length > 1" class="block space-y-1">
         {{ t('qqbot.eligibility.withinGroup') }}
         <select v-model="group.operator" class="input" :data-testid="`${testPrefix}-group-operator-${groupIndex}`">
           <option value="and">{{ t('qqbot.eligibility.and') }}</option>
           <option value="or">{{ t('qqbot.eligibility.or') }}</option>
         </select>
       </label>
-      <div v-for="(condition, index) in group.conditions" :key="index" class="space-y-2 rounded-lg border bg-white p-3 dark:border-dark-700 dark:bg-dark-900">
-        <div class="grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <label class="space-y-1">{{ t('qqbot.eligibility.dimension') }}
+      <div v-for="(condition, index) in group.conditions" :key="index" class="space-y-2" :class="{ 'rounded-lg border bg-white p-3 dark:border-dark-700 dark:bg-dark-900': !isTier || group.conditions.length > 1 }">
+        <div class="grid min-w-0 items-end gap-3 sm:grid-cols-2" :class="isTier && !isAmountDayCondition(condition.kind) && condition.kind !== 'recharge_recent' ? 'lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]' : 'xl:grid-cols-4'">
+          <label class="min-w-0 space-y-1">{{ t('qqbot.eligibility.dimension') }}
             <select v-model="condition.kind" class="input" :data-testid="`${testPrefix}-kind-${groupIndex}-${index}`" @change="resetCondition(condition)">
               <option v-for="kind in checkinConditionKinds" :key="kind" :value="kind">{{ kindLabel(kind) }}</option>
             </select>
           </label>
-          <label class="space-y-1">{{ targetLabel(condition.kind) }}
+          <label class="min-w-0 space-y-1">{{ targetLabel(condition.kind) }}
             <input v-model.number="condition.target" type="number" :min="isMoneyCondition(condition.kind) ? .01 : 1" :max="conditionLimit(condition.kind)" :step="isMoneyCondition(condition.kind) ? .01 : 1" required class="input" :data-testid="`${testPrefix}-target-${groupIndex}-${index}`" />
           </label>
           <label v-if="condition.kind === 'recharge_recent'" class="space-y-1">{{ t('qqbot.rechargeWindowDays') }}
@@ -43,13 +43,13 @@
       </div>
       <button type="button" class="btn btn-secondary" :disabled="conditionCount >= maxEligibilityConditions" :data-testid="`${testPrefix}-add-condition-${groupIndex}`" @click="group.conditions.push(newCheckinCondition())">{{ t('qqbot.eligibility.addCondition') }}</button>
     </article>
-    <p v-if="!rules.groups.length" class="rounded-lg border border-dashed p-4 text-sm text-gray-500 dark:border-dark-700">{{ t(counting ? 'qqbot.countingEligibility.empty' : 'qqbot.eligibility.empty') }}</p>
+    <p v-if="!rules.groups.length" class="rounded-lg border border-dashed p-4 text-sm text-gray-500 dark:border-dark-700">{{ t(`qqbot.${scope}.empty`) }}</p>
     <button type="button" class="btn btn-secondary" :disabled="rules.groups.length >= maxEligibilityGroups || conditionCount >= maxEligibilityConditions" :data-testid="testPrefix + '-add-group'" @click="rules.groups.push({ operator: 'and', conditions: [newCheckinCondition()] })">{{ t('qqbot.eligibility.addGroup') }}</button>
     <div v-if="rules.groups.length" class="rounded-lg bg-primary-50 p-3 text-sm dark:bg-primary-950" :data-testid="testPrefix + '-summary'">
       <p class="mb-1 font-medium">{{ t('qqbot.eligibility.preview') }}</p>
-      <p>{{ summary }}</p>
+      <p>{{ summary }}<slot name="summary-extra" /></p>
     </div>
-    <p class="text-xs text-gray-500">{{ t('qqbot.eligibility.streakHelp') }}</p>
+    <p v-if="!isTier || rules.groups.some(group => group.conditions.some(c => isAmountDayCondition(c.kind)))" class="text-xs text-gray-500">{{ t('qqbot.eligibility.streakHelp') }}</p>
   </fieldset>
 </template>
 
@@ -57,16 +57,22 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { QQCheckinCondition, QQCheckinConditionKind, QQCheckinEligibility, QQCheckinOperator } from '@/api/qqbot'
-import { checkinConditionKinds, conditionLimit, isAmountDayCondition, isMoneyCondition, isRollingUsageCondition, rollingUsageKinds, maxEligibilityConditions, maxEligibilityGroups, newCheckinCondition } from './checkinEligibility'
+import { checkinConditionCount, checkinConditionKinds, conditionLimit, isAmountDayCondition, isMoneyCondition, isRollingUsageCondition, rollingUsageKinds, maxEligibilityConditions, maxEligibilityGroups, newCheckinCondition } from './checkinEligibility'
 
-const props = defineProps<{ disabled?: boolean; counting?: boolean }>()
-const testPrefix = computed(() => props.counting ? 'counting-eligibility' : 'eligibility')
+const props = defineProps<{ disabled?: boolean; counting?: boolean; tierIndex?: number; tierConditionCount?: number }>()
+const isTier = computed(() => props.tierIndex !== undefined)
+const scope = computed(() => isTier.value ? 'rewardTiers' : props.counting ? 'countingEligibility' : 'eligibility')
+const testPrefix = computed(() => isTier.value ? `tier-${props.tierIndex}` : props.counting ? 'counting-eligibility' : 'eligibility')
 const rules = defineModel<QQCheckinEligibility>({ required: true })
 const { t } = useI18n()
-const conditionCount = computed(() => rules.value.groups.reduce((sum, group) => sum + group.conditions.length, 0))
+const conditionCount = computed(() => props.tierConditionCount ?? checkinConditionCount(rules.value))
 const kindLabel = (kind: QQCheckinConditionKind) => isRollingUsageCondition(kind) ? t(`qqbot.eligibility.rollingKinds.${kind}`) : kind === 'recharge_recent' ? t('qqbot.eligibility.recentRecharge') : t(`qqbot.growth.kinds.${kind}`)
 const targetLabel = (kind: QQCheckinConditionKind) => kind === 'recharge_recent' ? t('qqbot.growth.targets.recharge_total') : t(`qqbot.growth.targets.${isRollingUsageCondition(kind) ? rollingUsageKinds[kind] : kind}`)
-const conditionHelp = (kind: QQCheckinConditionKind) => isRollingUsageCondition(kind) ? t('qqbot.eligibility.rollingHelp') : kind === 'recharge_recent' ? t('qqbot.eligibility.recentHelp') : t(`qqbot.growth.typeHelp.${kind}`)
+function conditionHelp(kind: QQCheckinConditionKind) {
+  if (kind === 'usage_amount_24h') return t('qqbot.eligibility.rollingSpendHelp')
+  if (isRollingUsageCondition(kind)) return t('qqbot.eligibility.rollingHelp')
+  return kind === 'recharge_recent' ? t('qqbot.eligibility.recentHelp') : t(`qqbot.growth.typeHelp.${kind}`)
+}
 function resetCondition(condition: QQCheckinCondition) {
   delete condition.daily_amount
   delete condition.window_days

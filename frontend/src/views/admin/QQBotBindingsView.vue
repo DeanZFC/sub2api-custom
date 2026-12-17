@@ -1,7 +1,6 @@
 <template>
   <AppLayout><div class="min-w-0 space-y-6">
     <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{ t('qqbot.workspace.members') }}</h2>
-    <QQBotOperationsNav />
     <nav class="flex flex-wrap gap-2"><RouterLink v-for="item in tabs" :key="item.key" :to="{ query: { tab: item.key } }" class="btn" :class="tab === item.key ? 'btn-primary' : 'btn-secondary'">{{ t(item.label) }}</RouterLink></nav>
     <QQBotBindings v-if="tab === 'members'" />
     <QQBotTransferSettings v-else-if="tab === 'transfer'" />
@@ -14,7 +13,6 @@ import { useQQIdentityLabels } from '@/composables/useQQIdentityLabels'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
-import QQBotOperationsNav from '@/components/admin/qqbot/QQBotOperationsNav.vue'
 import QQBotBindings from '@/components/admin/QQBotBindings.vue'
 import QQBotTransferSettings from '@/components/admin/qqbot/QQBotTransferSettings.vue'
 import { qqbotAPI, type QQTransferHistory } from '@/api/qqbot'

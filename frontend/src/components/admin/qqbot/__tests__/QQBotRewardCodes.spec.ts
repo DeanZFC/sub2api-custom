@@ -12,7 +12,7 @@ function setup(locale = 'zh') {
   return { wrapper: mount(QQBotRewardCodes, { global: { plugins: [i18n] } }), t: i18n.global.t }
 }
 
-describe('QQ reward code management', () => {
+describe('Site reward management', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     api.rewardCodes.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20 })
@@ -42,6 +42,21 @@ describe('QQ reward code management', () => {
     api.rewardCodes.mockResolvedValue({ items: [{ id: 9, app_id: 'app', source_kind: 'growth', code_hint: '', batch_name: 'Growth reward', reward_type: 'balance', amount, quantity: 0, prize_name: '', status: 'fulfilled', email: 'test@example.com', user_id: 8, expires_at: null }], total: 1, page: 1, page_size: 20 })
     const { wrapper: w } = setup(); await flushPromises()
     expect(w.get('tbody').text()).toContain(`USD ${expected}`)
+    w.unmount()
+  })
+  it('supports delivery to a site account without QQ credentials', async () => {
+    api.rewardCodes.mockResolvedValue({ items: [{
+      id: 19, app_id: '', source_kind: 'growth', reward_type: 'physical', prize_name: 'Cup',
+      quantity: 1, status: 'pending', email: 'test@example.com', user_id: 8, member_id: ''
+    }], total: 1, page: 1, page_size: 20 })
+    const { wrapper: w } = setup()
+    await flushPromises()
+    expect(w.get('tbody').text()).not.toContain('AppID')
+    expect(w.get('tbody').text()).toContain('test@example.com')
+    await w.get('tbody button').trigger('click')
+    await w.findAll('form')[1]!.trigger('submit')
+    await flushPromises()
+    expect(api.updateRewardCode).toHaveBeenCalledWith(19, 'fulfill', '')
     w.unmount()
   })
   it('requires explicit fulfillment confirmation and preserves the note after failure', async () => {

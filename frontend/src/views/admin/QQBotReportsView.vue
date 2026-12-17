@@ -1,11 +1,11 @@
 <template>
   <AppLayout>
     <div class="min-w-0 space-y-6">
+      <QQBotOperationsNav />
       <header class="flex flex-wrap items-center justify-between gap-3">
         <p class="text-sm text-gray-500 dark:text-gray-400">{{ t('qqbot.reports.help') }}</p>
         <button type="button" class="btn btn-secondary" :disabled="loading" data-testid="report-refresh" @click="load(report?.page || 1)">{{ t('common.refresh') }}</button>
       </header>
-      <QQBotOperationsNav />
       <section class="card space-y-4 p-4 sm:p-5">
         <div class="flex flex-wrap gap-2" :aria-label="t('qqbot.reports.quickDates')">
           <button v-for="preset in presets" :key="preset" type="button" class="btn btn-secondary" :data-testid="`report-preset-${preset}`" @click="selectPreset(preset)">{{ t(`qqbot.reports.presets.${preset}`) }}</button>
@@ -57,8 +57,8 @@
         </div>
         <section class="card space-y-4 p-4 sm:p-5" data-testid="report-records">
           <h2 class="text-lg font-semibold">{{ t('qqbot.reports.details') }}</h2>
-          <div class="overflow-x-auto"><table class="w-full min-w-[960px] text-left text-sm"><thead><tr class="text-xs text-gray-500"><th v-for="key in ['account', 'source', 'reward', 'status', 'groupFilter', 'claimedAt']" :key="key" class="pb-3 pr-5">{{ t(`qqbot.reports.${key}`) }}</th></tr></thead>
-            <tbody><tr v-for="row in report.items" :key="row.id" class="border-t align-top dark:border-dark-700"><td class="py-4 pr-5"><p class="max-w-48 break-all font-medium">{{ memberName(row.member_id || String(row.user_id), row.nickname, row.email) }}</p><p v-if="row.nickname && row.email" class="max-w-48 break-all text-xs text-gray-500">{{ row.email }}</p><p class="text-xs text-gray-500">ID: {{ row.user_id }}</p><p class="mt-1 max-w-48 break-all text-xs text-gray-500">{{ row.member_id }}</p></td><td class="whitespace-nowrap py-4 pr-5">{{ t(`qqbot.reports.kinds.${row.kind}`) }}</td><td class="py-4 pr-5"><p class="font-medium tabular-nums">{{ row.reward_type === 'balance' ? `$${rewardReportAmount(row.amount)}` : `${t(`qqbot.rewardEditor.types.${row.reward_type}`)} × ${row.quantity}` }}</p><p v-if="row.prize_name" class="mt-1 max-w-48 break-words text-xs text-gray-500">{{ row.prize_name }}</p></td><td class="py-4 pr-5"><span class="inline-block whitespace-nowrap rounded-md px-2 py-1 text-xs" :class="row.status === 'pending' ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300' : 'bg-green-50 text-green-800 dark:bg-green-950/40 dark:text-green-300'">{{ t(`qqbot.reports.statuses.${row.status === 'pending' ? 'pending' : ['physical', 'other'].includes(row.reward_type) ? 'fulfilled' : 'credited'}`) }}</span><p v-if="row.fulfilled_at && ['physical', 'other'].includes(row.reward_type)" class="mt-2 whitespace-nowrap text-xs text-gray-500">{{ beijingTime(row.fulfilled_at) }}</p></td><td class="py-4 pr-5"><QQGroupIdentity :id="row.group_id" :label="groupLabels[row.group_id]" /></td><td class="whitespace-nowrap py-4 text-xs text-gray-500">{{ beijingTime(row.created_at) }}</td></tr></tbody>
+          <div class="overflow-x-auto"><table class="w-full min-w-[960px] text-left text-sm"><thead><tr class="text-xs text-gray-500"><th v-for="key in ['account', 'source', 'reward', 'status', 'channel', 'claimedAt']" :key="key" class="pb-3 pr-5">{{ t(`qqbot.reports.${key}`) }}</th></tr></thead>
+            <tbody><tr v-for="row in report.items" :key="row.id" class="border-t align-top dark:border-dark-700"><td class="py-4 pr-5"><p class="max-w-48 break-all font-medium">{{ memberName(row.member_id || String(row.user_id), row.nickname, row.email) }}</p><p v-if="row.nickname && row.email" class="max-w-48 break-all text-xs text-gray-500">{{ row.email }}</p><p class="text-xs text-gray-500">ID: {{ row.user_id }}</p><p v-if="row.member_id" class="mt-1 max-w-48 break-all text-xs text-gray-500">{{ row.member_id }}</p></td><td class="whitespace-nowrap py-4 pr-5">{{ t(`qqbot.reports.kinds.${row.kind}`) }}</td><td class="py-4 pr-5"><p class="font-medium tabular-nums">{{ row.reward_type === 'balance' ? `$${rewardReportAmount(row.amount)}` : `${t(`qqbot.rewardEditor.types.${row.reward_type}`)} × ${row.quantity}` }}</p><p v-if="row.prize_name" class="mt-1 max-w-48 break-words text-xs text-gray-500">{{ row.prize_name }}</p></td><td class="py-4 pr-5"><span class="inline-block whitespace-nowrap rounded-md px-2 py-1 text-xs" :class="row.status === 'pending' ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300' : 'bg-green-50 text-green-800 dark:bg-green-950/40 dark:text-green-300'">{{ t(`qqbot.reports.statuses.${row.status === 'pending' ? 'pending' : ['physical', 'other'].includes(row.reward_type) ? 'fulfilled' : 'credited'}`) }}</span><p v-if="row.fulfilled_at && ['physical', 'other'].includes(row.reward_type)" class="mt-2 whitespace-nowrap text-xs text-gray-500">{{ beijingTime(row.fulfilled_at) }}</p></td><td class="py-4 pr-5"><QQGroupIdentity v-if="row.group_id" :id="row.group_id" :label="groupLabels[row.group_id]" /><span v-else>{{ t(row.historical_qq ? 'qqbot.reports.historicalQQ' : 'qqbot.website') }}</span></td><td class="whitespace-nowrap py-4 text-xs text-gray-500">{{ beijingTime(row.created_at) }}</td></tr></tbody>
           </table></div>
           <p v-if="!report.items.length" class="py-6 text-center text-sm text-gray-500">{{ t('common.noData') }}</p>
           <div class="flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-sm dark:border-dark-700"><span class="text-gray-500">{{ t('qqbot.recordsPage', { total: report.total, page: report.page, pages }) }}</span><div class="flex gap-2"><button type="button" class="btn btn-secondary" :disabled="loading || report.page <= 1" data-testid="report-previous" @click="load(report.page - 1)">{{ t('qqbot.previousPage') }}</button><button type="button" class="btn btn-secondary" :disabled="loading || report.page >= pages" data-testid="report-next" @click="load(report.page + 1)">{{ t('qqbot.nextPage') }}</button></div></div>
@@ -74,6 +74,7 @@ import { useQQRecordGroupNames } from '@/composables/useQQGroupNames'
 import { useQQIdentityLabels } from '@/composables/useQQIdentityLabels'
 import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import { Chart as ChartJS, CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Legend } from 'chart.js'
 import { Line } from 'vue-chartjs'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -87,7 +88,11 @@ const { t, locale } = useI18n()
 const presets: RewardReportPreset[] = ['today', 'yesterday', 'last7', 'last30', 'month']
 const kinds: QQRewardReportKind[] = ['checkin', 'invite', 'lottery', 'growth', 'streak', 'ranking', 'redemption']
 const rewardTypes: QQRewardReportType[] = ['balance', 'chances', 'coupon', 'physical', 'other']
-const filters = reactive<QQRewardReportFilter>({ ...rewardReportDates('last7'), group_id: '', kind: '', reward_type: '', search: '' })
+const day = useRoute().query.day
+const initialDates = typeof day === 'string' && validRewardReportDates(day, day)
+  ? { start_date: day, end_date: day }
+  : rewardReportDates('last7')
+const filters = reactive<QQRewardReportFilter>({ ...initialDates, group_id: '', kind: '', reward_type: '', search: '' })
 let applied: QQRewardReportFilter = { ...filters }
 const report = ref<QQRewardReport | null>(null), loading = ref(false), error = ref(''), validationError = ref('')
 const groupLabels = useQQRecordGroupNames(() => report.value)
@@ -132,7 +137,7 @@ function exportDaily() {
   if (!report.value) return
   const url = URL.createObjectURL(new Blob([rewardReportDailyCSV(report.value, dailyHeaders.value)], { type: 'text/csv;charset=utf-8' }))
   const link = document.createElement('a')
-  link.href = url; link.download = `qq-rewards-daily-${report.value.start_date}-${report.value.end_date}.csv`
+  link.href = url; link.download = `site-rewards-daily-${report.value.start_date}-${report.value.end_date}.csv`
   document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url)
 }
 onBeforeUnmount(() => { ++request })

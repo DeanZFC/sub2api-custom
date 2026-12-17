@@ -67,7 +67,6 @@
             <QQGroupPicker v-if="form.moderation?.enabled && !form.moderation.inherit_groups" v-model="form.moderation.groups" :groups="form.allowed_groups" :policies="form.group_policies" :names="groupNames" :label="t('qqbot.moderation.groups')" />
             <p class="text-sm text-gray-500">{{ t('qqbot.simple.permissions') }}</p>
             <details><summary class="cursor-pointer text-sm">{{ t('qqbot.simple.usageLimits') }}</summary><div class="mt-3 grid gap-3 sm:grid-cols-2"><QQQuotaInput v-for="item in limits" :key="item.key" :label="t('qqbot.' + item.label)" :model-value="form[item.key]" :max="100000" @update:model-value="form[item.key] = $event ?? 0" /></div></details>
-            <p class="rounded-lg bg-gray-50 p-3 text-sm dark:bg-dark-800">{{ t('qqbot.simple.activitiesLater') }} <RouterLink to="/admin/qqbot/activities?tab=templates" class="text-primary-600 underline">{{ t('qqbot.simple.templates') }}</RouterLink></p>
             <p v-if="excludedConnections" class="text-xs text-amber-700 dark:text-amber-300" data-testid="setup-excluded">{{ t('qqbot.editor.disabledSetup') }}</p>
             <details v-if="saved && reviewConfig && (pendingSections.length || regenerateSiteKey)" class="border-t pt-3">
               <summary class="cursor-pointer font-medium">{{ t('qqbot.workspace.changes') }}</summary>

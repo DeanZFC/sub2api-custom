@@ -5,19 +5,18 @@
         <p v-if="overview && config" class="text-sm text-gray-500 dark:text-gray-400">{{ t('qqbot.workspace.overviewHelp', { day: overview.day }) }}</p>
         <button class="btn btn-secondary ml-auto" :disabled="loading" @click="load">{{ t('common.refresh') }}</button>
       </div>
-      <section v-if="config && (!config.app_id || !config.app_secret_set)" class="card flex flex-wrap items-center justify-between gap-4 border-primary-200 p-5"><div><h2 class="font-semibold">{{ t('qqbot.simple.setup') }}</h2><p class="mt-1 text-sm text-gray-500">{{ t('qqbot.simple.setupHelp') }}</p></div><div class="flex gap-2"><RouterLink to="/admin/qqbot/setup" class="btn btn-primary">{{ t('qqbot.simple.start') }}</RouterLink><RouterLink to="/admin/qqbot/records?tab=diagnostics" class="btn btn-secondary">{{ t('qqbot.simple.diagnostics') }}</RouterLink></div></section>
+      <section v-if="config && (!config.app_id || !config.app_secret_set)" class="card flex flex-wrap items-center justify-between gap-4 border-primary-200 p-5"><div><h2 class="font-semibold">{{ t('qqbot.simple.setup') }}</h2><p class="mt-1 text-sm text-gray-500">{{ t('qqbot.simple.setupHelp') }}</p></div><div class="flex gap-2"><RouterLink to="/admin/qqbot/setup" class="btn btn-primary">{{ t('qqbot.simple.start') }}</RouterLink><RouterLink to="/admin/qqbot/runtime?tab=diagnostics" class="btn btn-secondary">{{ t('qqbot.simple.diagnostics') }}</RouterLink></div></section>
       <p v-if="error" role="alert" class="rounded-lg bg-red-50 p-4 text-red-700">{{ error }}</p>
       <template v-if="overview && config">
-        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <article v-for="stat in stats" :key="stat.label" class="card p-5"><p class="text-sm text-gray-500 dark:text-gray-400">{{ t(stat.label) }}</p><p class="mt-2 text-2xl font-semibold">{{ stat.value }}</p></article>
         </div>
-        <p v-if="overview.reward_alert" role="alert" class="rounded-lg bg-amber-50 p-4 text-amber-800">{{ t('qqbot.workspace.budgetExceeded') }}</p>
         <section class="card space-y-4 p-5">
           <h2 class="text-lg font-semibold">{{ t('qqbot.workspace.effectiveStatus') }}</h2>
           <p>{{ t(config.enabled ? 'qqbot.workspace.enabled' : 'qqbot.workspace.disabled') }} · {{ t('qqbot.workspace.lastEvent') }}: {{ overview.last_event ? new Date(overview.last_event).toLocaleString() : t('qqbot.workspace.noEvent') }}</p>
           <ul class="grid gap-2 text-sm sm:grid-cols-2"><li v-for="check in overview.checks" :key="check.code" :class="check.ok ? 'text-green-700 dark:text-green-400' : 'text-amber-700 dark:text-amber-400'">{{ check.ok ? '✓' : '○' }} {{ check.message }}</li></ul>
           <p class="text-xs text-gray-500 dark:text-gray-400">{{ t('qqbot.workspace.connectivityHelp') }}</p>
-          <div class="flex flex-wrap gap-2"><RouterLink class="btn btn-secondary" to="/admin/qqbot/config">{{ t('qqbot.basicConfig') }}</RouterLink><RouterLink class="btn btn-secondary" to="/admin/qqbot/groups">{{ t('qqbot.workspace.groups') }}</RouterLink><RouterLink class="btn btn-secondary" to="/admin/qqbot/reports">{{ t('qqbot.reports.title') }}</RouterLink><RouterLink class="btn btn-secondary" to="/admin/qqbot/records">{{ t('qqbot.workspace.records') }}</RouterLink></div>
+          <div class="flex flex-wrap gap-2"><RouterLink class="btn btn-secondary" to="/admin/qqbot/config">{{ t('qqbot.basicConfig') }}</RouterLink><RouterLink class="btn btn-secondary" to="/admin/qqbot/groups">{{ t('qqbot.workspace.groups') }}</RouterLink><RouterLink class="btn btn-secondary" to="/admin/qqbot/runtime">{{ t('qqbot.workspace.records') }}</RouterLink></div>
         </section>
         <section class="card space-y-4 p-5">
           <h2 class="text-lg font-semibold">{{ t('qqbot.workspace.diagnose') }}</h2>
@@ -64,8 +63,6 @@ const stats = computed(() => overview.value ? [
  { label: 'qqbot.workspace.chatRemaining', value: `${overview.value.chat_remaining} / ${config.value?.total_daily_chat_limit}` },
  { label: 'qqbot.workspace.imageRemaining', value: `${overview.value.image_remaining} / ${config.value?.total_daily_image_limit}` },
  { label: 'qqbot.workspace.todayFailures', value: overview.value.failed },
- { label: 'qqbot.workspace.pendingRewards', value: overview.value.pending_rewards },
- { label: 'qqbot.workspace.todayRewards', value: `$${overview.value.reward_amount.toFixed(2)}` },
  { label: 'qqbot.workspace.queue', value: `${overview.value.queued} / ${overview.value.running}` },
  { label: 'qqbot.workspace.chatUsed', value: overview.value.chat_used },
  { label: 'qqbot.workspace.imageUsed', value: overview.value.image_used }

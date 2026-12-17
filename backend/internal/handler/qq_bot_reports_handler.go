@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -10,6 +11,14 @@ import (
 )
 
 func (h *QQBotHandler) RewardReport(c *gin.Context) {
+	serveRewardReport(c, h.bot.RewardReport)
+}
+
+func (h *QQBotHandler) SiteRewardReport(c *gin.Context) {
+	serveRewardReport(c, h.bot.SiteRewardReport)
+}
+
+func serveRewardReport(c *gin.Context, read func(context.Context, qqbot.ReportFilter) (qqbot.RewardReport, error)) {
 	if !requireQQBotAdmin(c) {
 		return
 	}
@@ -23,7 +32,7 @@ func (h *QQBotHandler) RewardReport(c *gin.Context) {
 		response.BadRequest(c, err.Error())
 		return
 	}
-	out, err := h.bot.RewardReport(c.Request.Context(), filter)
+	out, err := read(c.Request.Context(), filter)
 	if err != nil {
 		if errors.Is(err, qqbot.ErrReportFilter) {
 			response.BadRequest(c, err.Error())

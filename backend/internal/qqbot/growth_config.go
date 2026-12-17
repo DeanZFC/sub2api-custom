@@ -251,8 +251,11 @@ func (p growthProgress) taskProgress(task GrowthTask) (bool, string, int) {
 		}
 		return eligible, fmt.Sprintf("%s %d/%.0f 天（每日%s满 USD %.2f%s）", label, count, task.Target, action, task.DailyAmount, history), progressPercent(float64(count), task.Target)
 	case "binding":
-		if task.ProgressFrom != nil && !p.boundInWindow {
-			return false, "等待生效后绑定", 0
+		if !p.boundInWindow {
+			if task.ProgressFrom != nil {
+				return false, "等待生效后绑定 QQ 账号", 0
+			}
+			return false, "等待在活动群绑定 QQ 账号", 0
 		}
 		return true, "已完成", 100
 	case "usage_count":

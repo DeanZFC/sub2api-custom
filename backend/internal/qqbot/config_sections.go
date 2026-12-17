@@ -21,7 +21,7 @@ var configSections = map[string][]string{
 	"images":     {"image_ai_connection", "image_site_api_key_id", "image_site_group_id", "image_site_owner_id", "image_enabled", "image_base_url", "image_api_key", "image_model", "image_size", "image_output_format", "clear_image_api_key"},
 	"moderation": {"moderation"}, "autonomous": {"autonomous"},
 	"commands": {"custom_commands"}, "notifications": {"price_notifications", "health_notifications", "notification_quiet_hours"},
-	"limits": {"daily_chat_limit", "daily_image_limit", "total_daily_chat_limit", "total_daily_image_limit", "cooldown_seconds", "reward_alert_daily", "reward_budget_daily"},
+	"limits": {"daily_chat_limit", "daily_image_limit", "total_daily_chat_limit", "total_daily_image_limit", "cooldown_seconds"},
 }
 
 func sectionValues(c Config, section string) map[string]json.RawMessage {
@@ -76,16 +76,13 @@ func mergeConfigSection(old, draft Config, section string) (Config, error) {
 	err = json.Unmarshal(raw, &out)
 	return out, err
 }
-func (s *Service) SaveConfigSection(ctx context.Context, section, version string, draft Config, preserveMissingBudget ...bool) (Config, error) {
+func (s *Service) SaveConfigSection(ctx context.Context, section, version string, draft Config) (Config, error) {
 	return s.saveConfigChecked(ctx, func(old Config) (Config, error) {
 		if _, ok := configSections[section]; !ok {
 			return old, errors.New("未知配置模块")
 		}
 		if version == "" || version != sectionVersion(old, section) {
 			return old, ErrConfigConflict
-		}
-		if section == "limits" && len(preserveMissingBudget) > 0 && preserveMissingBudget[0] {
-			draft.RewardBudgetDaily = old.RewardBudgetDaily
 		}
 		// Older module clients do not know the managed connection metadata.
 		if section == "chat" && draft.AIConnection == "" && draft.SiteAPIKeyID == 0 && draft.SiteOwnerID == 0 && draft.SiteGroupID == 0 {
@@ -117,7 +114,27 @@ func publicSection(c Config, section string) map[string]json.RawMessage {
 func (s *Service) ConfigHistory(ctx context.Context) ([]ConfigChange, error) {
 	out := []ConfigChange{}
 	_, err := readActivityConfig(ctx, s.db, configHistoryKey, &out)
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	// Do not offer old site-only changes as restorable QQ settings.
+	changes := out[:0]
+	for _, item := range out {
+		if item.Section == "activity-template" {
+			continue
+		}
+		if item.Section == "limits" {
+			for _, values := range []map[string]json.RawMessage{item.Before, item.After} {
+				delete(values, "reward_alert_daily")
+				delete(values, "reward_budget_daily")
+			}
+			if ConfigVersion(item.Before) == ConfigVersion(item.After) {
+				continue
+			}
+		}
+		changes = append(changes, item)
+	}
+	return changes, nil
 }
 
 // Group policy is an additional restriction. Nil quotas inherit the global cap;

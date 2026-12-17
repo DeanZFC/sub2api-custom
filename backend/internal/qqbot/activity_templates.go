@@ -8,6 +8,8 @@ import (
 	"time"
 )
 
+const activityTemplateHistoryKey = "site_activity_template_history"
+
 type ActivityBundle struct {
 	Version string        `json:"version"`
 	Checkin CheckinConfig `json:"checkin"`
@@ -32,7 +34,7 @@ func loadActivityBundle(ctx context.Context, db queryRower, c Config) (ActivityB
 	if b.Lottery, err = loadLotteryConfig(ctx, db); err != nil {
 		return b, err
 	}
-	if b.Ranking, err = loadRankingConfig(ctx, db, c.AppID); err != nil {
+	if b.Ranking, err = loadRankingConfig(ctx, db); err != nil {
 		return b, err
 	}
 	b.Version = ConfigVersion([]any{c.AppID, b})
@@ -45,7 +47,7 @@ func (s *Service) ActivityTemplates(ctx context.Context) (map[string]ActivityBun
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	c, err := s.loadConfig(ctx, tx)
+	c, err := activitySettings(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
@@ -66,6 +68,7 @@ func activityTemplate(old ActivityBundle, name string) ActivityBundle {
 	b.Checkin.Enabled = true
 	b.Checkin.MinAmount = .01
 	b.Checkin.MaxAmount = .05
+	b.Checkin.RewardTiers = nil
 	b.Checkin.RechargeRequirement = RechargeRequirement{RechargeWindowDays: DefaultRechargeWindowDays}
 	b.Checkin.Eligibility = &CheckinEligibilityRules{Operator: "or", Groups: []CheckinEligibilityGroup{}}
 	zero := GrowthReward{Type: "balance"}
@@ -123,20 +126,14 @@ func (s *Service) ApplyActivityTemplate(ctx context.Context, req ActivityTemplat
 	var oldBot Config
 	var committed Config
 	result, err := s.saveConfigTransaction(ctx, func(_ *sql.Tx, c Config) (Config, error) {
-		if c.AppID == "" {
-			return c, errors.New("请先保存机器人 AppID")
-		}
 		oldBot = c
 		c.RewardBudgetDaily = req.Budget
 		return c, nil
-	}, "limits", func(tx *sql.Tx, c Config) error {
-		for _, lock := range []int64{checkinConfigLock, lotteryConfigLock} {
+	}, "", func(tx *sql.Tx, c Config) error {
+		for _, lock := range []int64{checkinConfigLock, lotteryConfigLock, rankingConfigLock} {
 			if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, lock); err != nil {
 				return err
 			}
-		}
-		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,288))`, c.AppID); err != nil {
-			return err
 		}
 		current, err := loadActivityBundle(ctx, tx, oldBot)
 		if err != nil {
@@ -160,7 +157,7 @@ func (s *Service) ApplyActivityTemplate(ctx context.Context, req ActivityTemplat
 			return err
 		}
 		next.Ranking.EffectiveDay = beijingDayStart(time.Now()).AddDate(0, 0, 1).Format("2006-01-02")
-		for key, value := range map[string]any{checkinConfigKey: next.Checkin, lotteryConfigKey: next.Lottery, rankingConfigKey + c.AppID: next.Ranking} {
+		for key, value := range map[string]any{checkinConfigKey: next.Checkin, lotteryConfigKey: next.Lottery} {
 			raw, e := json.Marshal(value)
 			if e != nil {
 				return e
@@ -169,11 +166,7 @@ func (s *Service) ApplyActivityTemplate(ctx context.Context, req ActivityTemplat
 				return e
 			}
 		}
-		raw, err := json.Marshal(next.Ranking)
-		if err != nil {
-			return err
-		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO qq_bot_ranking_config_versions(app_id,effective_day,config) VALUES($1,$2,$3::jsonb) ON CONFLICT(app_id,effective_day) DO UPDATE SET config=EXCLUDED.config,updated_at=NOW()`, c.AppID, next.Ranking.EffectiveDay, string(raw)); err != nil {
+		if err = saveRankingRules(ctx, tx, next.Ranking); err != nil {
 			return err
 		}
 		// Patch invitation fields in the encrypted configuration already written by saveConfigTransaction.
@@ -186,7 +179,7 @@ func (s *Service) ApplyActivityTemplate(ctx context.Context, req ActivityTemplat
 			return err
 		}
 		history := []ConfigChange{}
-		if _, err = readActivityConfig(ctx, tx, configHistoryKey, &history); err != nil {
+		if _, err = readActivityConfig(ctx, tx, activityTemplateHistoryKey, &history); err != nil {
 			return err
 		}
 		before, _ := json.Marshal(current)
@@ -199,7 +192,7 @@ func (s *Service) ApplyActivityTemplate(ctx context.Context, req ActivityTemplat
 		if err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO settings(key,value,updated_at) VALUES($1,$2,NOW()) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()`, configHistoryKey, string(rawHistory)); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO settings(key,value,updated_at) VALUES($1,$2,NOW()) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()`, activityTemplateHistoryKey, string(rawHistory)); err != nil {
 			return err
 		}
 		committed, err = s.loadConfig(ctx, tx)

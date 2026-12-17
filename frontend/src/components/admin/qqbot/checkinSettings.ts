@@ -1,6 +1,24 @@
-import { qqbotAPI, type QQCheckinConfig, type QQCheckinRewardDistribution } from '@/api/qqbot'
+import { qqbotAPI, type QQCheckinConfig, type QQCheckinRewardDistribution, type QQCheckinRewardTier } from '@/api/qqbot'
 import { normalizeGrowthReward } from './growthReward'
-import { copyCheckinEligibility, normalizeCheckinEligibility } from './checkinEligibility'
+import { validRewardAmount } from './rewardItems'
+import { checkinConditionCount, copyCheckinEligibility, maxEligibilityConditions, normalizeCheckinEligibility, validCheckinEligibility } from './checkinEligibility'
+
+export const maxCheckinRewardTiers = 8
+
+function copyRewardTiers(tiers: QQCheckinRewardTier[] = []) {
+  return tiers.map(tier => ({ ...tier, eligibility: copyCheckinEligibility(tier.eligibility) }))
+}
+
+export function tierConditionCount(tiers: QQCheckinRewardTier[]) {
+  return tiers.reduce((sum, tier) => sum + checkinConditionCount(tier.eligibility), 0)
+}
+
+export function validCheckinRewardTiers(tiers: QQCheckinRewardTier[] = []) {
+  return tiers.length <= maxCheckinRewardTiers && tiers.every(tier =>
+    validRewardAmount(tier.min_amount) && validRewardAmount(tier.max_amount) && tier.min_amount <= tier.max_amount &&
+    validCheckinEligibility(tier.eligibility) && tier.eligibility.groups.length > 0
+  ) && tierConditionCount(tiers) <= maxEligibilityConditions
+}
 
 export function defaultCheckinDistribution(): QQCheckinRewardDistribution {
   return { bands: [
@@ -20,6 +38,7 @@ export async function loadCheckinConfig(): Promise<QQCheckinConfig> {
     ...config,
     eligibility: normalizeCheckinEligibility(config),
     counting_eligibility: copyCheckinEligibility(config.counting_eligibility),
+    reward_tiers: copyRewardTiers(config.reward_tiers),
     coupon_template_id: config.coupon_template_id ?? 0,
     coupon_quantity: config.coupon_quantity ?? 0,
     milestones: (config.milestones ?? []).map(milestone => ({ ...milestone, kind: milestone.kind || 'checkin_total', reward: normalizeGrowthReward(milestone.reward) })),
@@ -60,6 +79,7 @@ export function saveCheckinSettings(config: QQCheckinConfig): Promise<QQCheckinC
     coupon_quantity: config.coupon_quantity ?? 0,
     min_amount: config.min_amount,
     max_amount: config.max_amount,
+    ...(config.reward_tiers ? { reward_tiers: copyRewardTiers(config.reward_tiers) } : {}),
     ...(config.reward_distribution ? { reward_distribution: copyDistribution(config.reward_distribution) } : {}),
     eligibility: normalizeCheckinEligibility(config),
     counting_eligibility: copyCheckinEligibility(config.counting_eligibility),

@@ -94,7 +94,39 @@ describe('administrator account channel tags', () => {
     expect(wrapper.emitted('assigned')).toEqual([[2]])
   })
 
-  it('requires a past date range, preview and confirmation for a backfill and checks its expected size', async () => {
+  it('defaults to the local day, allows today alone and rejects tomorrow', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 17, 0, 1))
+    try {
+      vi.mocked(apiClient.post).mockResolvedValue({ data: { requests: 2, actual_cost: 3, account_cost: 1 } })
+      const wrapper = mount(ChannelTagBackfillDialog, { props: { tags, accountIds }, global })
+      const [start, end] = wrapper.findAll<HTMLInputElement>('input[type=date]')
+      expect(end.element.value).toBe('2026-12-17')
+      expect(end.attributes('max')).toBe('2026-12-17')
+      wrapper.getComponent(ChannelTagPicker).vm.$emit('update:modelValue', 2)
+      await start.setValue('2026-12-17')
+      const submit = wrapper.get('button.btn-primary')
+      await end.setValue('2026-12-18')
+      expect(start.attributes('max')).toBe('2026-12-17')
+      expect(submit.attributes('disabled')).toBeDefined()
+      await end.setValue('2026-12-17')
+      await submit.trigger('click')
+      await flushPromises()
+      const scope = {
+        account_ids: accountIds, channel_tag_id: 2, start_date: '2026-12-17',
+        end_date: '2026-12-17', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
+      }
+      expect(apiClient.post).toHaveBeenCalledWith(backfillPath, { ...scope, preview: true })
+      await wrapper.get('input[type=checkbox]').setValue(true)
+      await submit.trigger('click')
+      await flushPromises()
+      expect(apiClient.post).toHaveBeenLastCalledWith(backfillPath, { ...scope, preview: false, expected_count: 2 })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('requires a valid date range, preview and confirmation for a backfill and checks its expected size', async () => {
     vi.mocked(apiClient.post).mockResolvedValue({ data: { requests: 42, actual_cost: 3, account_cost: 1 } })
     const wrapper = mount(ChannelTagBackfillDialog, { props: { tags, accountIds }, global })
     wrapper.getComponent(ChannelTagPicker).vm.$emit('update:modelValue', 2)
