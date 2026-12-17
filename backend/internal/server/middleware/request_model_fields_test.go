@@ -175,6 +175,8 @@ func TestRequestModelFieldsLeavesNonJSONUploadsUnread(t *testing.T) {
 		{"/v1/images/edits", writer.FormDataContentType(), form.String()},
 		{"/images/generations", writer.FormDataContentType(), form.String()},
 		{"/images/edits", writer.FormDataContentType(), form.String()},
+		{"/v1/files", writer.FormDataContentType(), form.String()},
+		{"/files", writer.FormDataContentType(), form.String()},
 		{"/v1/stt", writer.FormDataContentType(), form.String()},
 		{"/stt", "audio/wav", "RIFF audio upload"},
 		{"/v1/custom-voices", writer.FormDataContentType(), form.String()},

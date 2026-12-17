@@ -753,6 +753,7 @@ type AccountBulkEditTarget =
   | {
       mode: 'selected'
       accountIds: number[]
+      hasSIWC: boolean
       selectedPlatforms: AccountPlatform[]
       selectedTypes: AccountType[]
     }
@@ -770,6 +771,7 @@ type AccountBulkEditTarget =
         sort_order?: AccountSortOrder
       }
       previewCount: number
+      hasSIWC: boolean
       selectedPlatforms: AccountPlatform[]
       selectedTypes: AccountType[]
     }
@@ -2624,6 +2626,7 @@ const openBulkEditSelected = () => {
   bulkEditTarget.value = {
     mode: 'selected',
     accountIds: [...selIds.value],
+    hasSIWC: accounts.value.some(account => isSelected(account.id) && isSIWCAccount(account)),
     selectedPlatforms: [...selPlatforms.value],
     selectedTypes: [...selTypes.value]
   }
@@ -2640,6 +2643,7 @@ const openBulkEditFiltered = async () => {
     mode: 'filtered',
     filters,
     previewCount: preview.total,
+    hasSIWC: preview.items.some(isSIWCAccount),
     selectedPlatforms,
     selectedTypes
   }

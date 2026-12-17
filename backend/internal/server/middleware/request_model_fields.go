@@ -27,7 +27,9 @@ func RequestModelFields(maxBodySize, textMaxBodySize int64) gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		if requestModelFieldsUsesNonJSONParser(c) {
+		// Staged uploads carry no model. The file handler must apply its
+		// quota and read deadline before consuming any bytes.
+		if isStagedFilesUploadRoute(c) || requestModelFieldsUsesNonJSONParser(c) {
 			c.Next()
 			return
 		}

@@ -595,3 +595,20 @@ func TestAdminServiceBulkUpdateAccounts_ValidatesFilterResolvedOpenAITargets(t *
 	require.Equal(t, []int64{7}, repo.getByIDsIDs)
 	require.Zero(t, repo.bulkUpdateCalls)
 }
+
+func TestBulkUpdateAccountsRejectsVideoReadOverrideForSIWC(t *testing.T) {
+	for _, key := range []string{CodexVideoReadBridgeExtraKey, CodexVideoReadBridgeLegacyExtraKey} {
+		t.Run(key, func(t *testing.T) {
+			repo := &accountRepoStubForBulkUpdate{getByIDsAccounts: []*Account{
+				{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth},
+				{ID: 2, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Credentials: map[string]any{"oauth_client": "siwc"}},
+			}}
+			svc := &adminServiceImpl{accountRepo: repo}
+			_, err := svc.BulkUpdateAccounts(context.Background(), &BulkUpdateAccountsInput{
+				AccountIDs: []int64{1, 2}, Extra: map[string]any{key: nil},
+			})
+			requireApplicationErrorReason(t, err, "SIWC_SINGLE_EDIT")
+			require.Zero(t, repo.bulkUpdateCalls)
+		})
+	}
+}
