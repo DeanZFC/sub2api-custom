@@ -1,20 +1,58 @@
 package service
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/stretchr/testify/require"
 )
+
+func TestOpenAISSEReadPumpDeadlinePrefersOneQueuedLine(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const terminal = `data: {"type":"response.completed","response":{"usage":{"input_tokens":5}}}`
+		pump := newOpenAISSEReadPump(io.NopCloser(strings.NewReader(terminal+"\n\n")), 4096, nil)
+		defer pump.Close()
+		synctest.Wait()
+		pump.firstOutputDeadline = time.Now()
+		require.True(t, pump.Next(context.Background(), time.Second, nil, nil))
+		require.Equal(t, terminal, pump.Text())
+		// Leaving the deadline armed must not allow an unbounded backlog.
+		synctest.Wait()
+		require.False(t, pump.Next(context.Background(), time.Second, nil, nil))
+		require.ErrorIs(t, pump.Err(), errOpenAISSEFirstOutput)
+	})
+}
+
+func TestOpenAISSEReadPumpBoundsLinesAndEvents(t *testing.T) {
+	cfg := &config.Config{Gateway: config.GatewayConfig{SSEEventMaxLines: 2, SSEEventMaxBytes: 64}}
+	for _, tc := range []struct {
+		name, payload string
+		wantErr       error
+	}{
+		{"line", strings.Repeat("a", 33), bufio.ErrTooLong},
+		{"event", ": a\n: b\n: c\n\n", errSSETransportLimit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pump := newOpenAISSEReadPump(io.NopCloser(strings.NewReader(tc.payload)), 32, cfg)
+			defer pump.Close()
+			for pump.Next(context.Background(), time.Second, nil, nil) {
+			}
+			require.ErrorIs(t, pump.Err(), tc.wantErr)
+		})
+	}
+}
 
 func TestOpenAISSEReadPumpSilentHeartbeatAndJoin(t *testing.T) {
 	reader, writer := io.Pipe()
 	defer func() { _ = writer.Close() }()
-	pump := newOpenAISSEReadPump(reader, 1024)
+	pump := newOpenAISSEReadPump(reader, 1024, nil)
 	defer pump.Close()
 	beats := time.NewTicker(5 * time.Millisecond)
 	defer beats.Stop()
@@ -35,7 +73,7 @@ func TestOpenAISSEReadPumpSilentHeartbeatAndJoin(t *testing.T) {
 
 func TestOpenAISSEReadPumpFragmentedDocumentIsActivity(t *testing.T) {
 	reader, writer := io.Pipe()
-	pump := newOpenAISSEReadPump(reader, 4096)
+	pump := newOpenAISSEReadPump(reader, 4096, nil)
 	defer pump.Close()
 	done := make(chan struct{})
 	go func() {
@@ -57,7 +95,7 @@ func TestOpenAISSEReadPumpCancelAndBoundedQueue(t *testing.T) {
 	for _, input := range []string{"", strings.Repeat("data: {}\n\n", 10000)} {
 		t.Run("cancel", func(t *testing.T) {
 			reader, writer := io.Pipe()
-			pump := newOpenAISSEReadPump(reader, 1024)
+			pump := newOpenAISSEReadPump(reader, 1024, nil)
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
@@ -85,7 +123,7 @@ func TestOpenAISSEReadPumpCancelAndBoundedQueue(t *testing.T) {
 
 func TestOpenAISSEReadPumpFirstOutputDeadlineNotExtendedByComments(t *testing.T) {
 	reader, writer := io.Pipe()
-	pump := newOpenAISSEReadPump(reader, 1024)
+	pump := newOpenAISSEReadPump(reader, 1024, nil)
 	pump.firstOutputDeadline = time.Now().Add(90 * time.Millisecond)
 	done := make(chan struct{})
 	go func() {
@@ -108,7 +146,7 @@ func TestOpenAISSEReadPumpFirstOutputDeadlineNotExtendedByComments(t *testing.T)
 
 func TestOpenAISSEReadPumpIncompleteDataDoesNotInventTerminal(t *testing.T) {
 	const wire = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n"
-	pump := newOpenAISSEReadPump(io.NopCloser(strings.NewReader(wire)), 1024)
+	pump := newOpenAISSEReadPump(io.NopCloser(strings.NewReader(wire)), 1024, nil)
 	defer pump.Close()
 	var lines []string
 	for pump.Next(context.Background(), time.Second, nil, nil) {

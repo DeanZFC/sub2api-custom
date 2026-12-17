@@ -153,6 +153,7 @@ type AccountPlatformCountRepository interface {
 // AccountBillingSettingsUpdate carries explicit edits to fields shared with the billing probe.
 // Omitted fields retain the values in the locked row.
 type AccountBillingSettingsUpdate struct {
+	ChannelTagID                                    *int64 // nil keeps the existing binding, zero clears it.
 	ProbeEnabled, RateSyncEnabled, GroupSyncEnabled *bool
 	RateMultiplier                                  *float64
 	SetName, SetNotes                               bool

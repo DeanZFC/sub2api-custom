@@ -1322,6 +1322,7 @@ export interface GrokModelDiagnostics {
 }
 
 export interface Account {
+  channel_tag_id?: number
   id: number
   name: string
   notes?: string | null
@@ -1669,6 +1670,7 @@ export interface OpenAIResponsesState {
 export type AccountProxyMode = '' | 'direct' | 'specified' | 'random' | 'least_used' | 'ovh_ipv6'
 
 export interface CreateAccountRequest {
+  channel_tag_id?: number
   proxy_mode?: AccountProxyMode
   name: string
   notes?: string | null
@@ -1691,6 +1693,7 @@ export interface CreateAccountRequest {
 }
 
 export interface UpdateAccountRequest {
+  channel_tag_id?: number
   proxy_mode?: AccountProxyMode
   name?: string
   notes?: string | null
@@ -1822,6 +1825,7 @@ export interface AdminDataImportResult {
 }
 
 export interface CodexSessionImportRequest {
+  channel_tag_id?: number
   proxy_mode?: AccountProxyMode
   content?: string
   contents?: string[]
@@ -1844,6 +1848,7 @@ export interface CodexSessionImportRequest {
 }
 
 export interface OpenAICodexPATCreateRequest {
+  channel_tag_id?: number
   proxy_mode?: AccountProxyMode
   proxy_ids?: number[]
   access_token: string
@@ -1900,7 +1905,6 @@ export interface UsageLog {
   id: number
   user_id: number
   api_key_id: number
-  account_id: number | null
   request_id: string
   model: string
   /** Final response model; only present for user rows when the channel enables expose_response_model. */
@@ -1976,6 +1980,9 @@ export interface UsageLogAccountSummary {
 }
 
 export interface AdminUsageLog extends UsageLog {
+  account_id?: number | null
+  // 请求发生时的渠道标签，0 表示未标记。仅管理端返回。
+  channel_tag_id?: number
   group_price?: { rate: number; source: 'tag' | 'personal' | 'group' | 'image' | 'video'; tag_id?: number; tag_name?: string }
   quality_usage?: {
     input_tokens: number | null

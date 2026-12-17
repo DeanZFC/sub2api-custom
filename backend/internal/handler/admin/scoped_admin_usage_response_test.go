@@ -30,10 +30,11 @@ func TestScopedAdminUsageListDoesNotGrantNestedResourceRead(t *testing.T) {
 	privateKey := &service.APIKey{ID: 8, Key: "private-api-key-secret", Name: "private-key-name", User: privateUser}
 	privateGroup := &service.Group{ID: 9, Name: "private-group-name", Description: "private-group-description", RateMultiplier: 7}
 	privateSub := &service.UserSubscription{ID: 10, User: privateUser, Group: privateGroup, DailyUsageUSD: 100}
+	tagID := int64(73)
 	privateAccount := &service.Account{ID: 11, Name: "private-account-name", Credentials: map[string]any{"access_token": "private-account-token"}}
 	for _, scoped := range []bool{true, false} {
 		t.Run(map[bool]string{true: "受限用量读取", false: "完整管理员保留响应"}[scoped], func(t *testing.T) {
-			repo := &scopedUsageResponseRepo{records: []service.UsageLog{{ID: 12, UserID: 7, APIKeyID: 8, AccountID: 11, RequestID: "request-public", RequestedModel: "requested-model", Model: "effective-model", InputTokens: 123, OutputTokens: 456, TotalCost: 1.25, ActualCost: 1, User: privateUser, APIKey: privateKey, Group: privateGroup, Subscription: privateSub, Account: privateAccount}}}
+			repo := &scopedUsageResponseRepo{records: []service.UsageLog{{ID: 12, ChannelTagID: &tagID, UserID: 7, APIKeyID: 8, AccountID: 11, RequestID: "request-public", RequestedModel: "requested-model", Model: "effective-model", InputTokens: 123, OutputTokens: 456, TotalCost: 1.25, ActualCost: 1, User: privateUser, APIKey: privateKey, Group: privateGroup, Subscription: privateSub, Account: privateAccount}}}
 			h := NewUsageHandler(service.NewUsageService(repo, nil, nil, nil), nil, nil, nil)
 			r := gin.New()
 			r.Use(func(c *gin.Context) {
@@ -61,6 +62,7 @@ func TestScopedAdminUsageListDoesNotGrantNestedResourceRead(t *testing.T) {
 			require.JSONEq(t, `"requested-model"`, string(item["model"]))
 			require.JSONEq(t, `8`, string(item["api_key_id"]))
 			if scoped {
+				require.NotContains(t, w.Body.String(), "channel_tag")
 				require.NotContains(t, w.Body.String(), "private-")
 				require.NotContains(t, w.Body.String(), "97531")
 				for _, field := range []string{"user", "api_key", "group", "subscription", "account", "balance", "credentials"} {
@@ -77,6 +79,8 @@ func TestScopedAdminUsageListDoesNotGrantNestedResourceRead(t *testing.T) {
 				require.Contains(t, item, "user")
 				require.Contains(t, item, "api_key")
 				require.Contains(t, item, "account")
+				require.JSONEq(t, "73", string(item["channel_tag_id"]))
+				require.JSONEq(t, "11", string(item["account_id"]))
 			}
 			require.Equal(t, "private-api-key-secret", repo.records[0].APIKey.Key, "输出投影不得修改服务返回对象")
 		})

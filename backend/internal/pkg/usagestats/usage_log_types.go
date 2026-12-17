@@ -183,11 +183,15 @@ type UserBreakdownItem struct {
 
 // UserBreakdownDimension specifies the dimension to filter for user breakdown.
 type UserBreakdownDimension struct {
-	GroupID      int64  // filter by group_id (>0 to enable)
-	Model        string // filter by model name (non-empty to enable)
-	ModelType    string // "requested", "upstream", or "mapping"
-	Endpoint     string // filter by endpoint value (non-empty to enable)
-	EndpointType string // "inbound", "upstream", or "path"
+	RequestedModel        string
+	ChannelTagID          *int64
+	BillingMode           string
+	UpstreamModelMismatch *bool
+	GroupID               int64  // filter by group_id (>0 to enable)
+	Model                 string // filter by model name (non-empty to enable)
+	ModelType             string // "requested", "upstream", or "mapping"
+	Endpoint              string // filter by endpoint value (non-empty to enable)
+	EndpointType          string // "inbound", "upstream", or "path"
 	// Additional filter conditions
 	UserID             int64  // filter by user_id (>0 to enable)
 	APIKeyID           int64  // filter by api_key_id (>0 to enable)
@@ -272,12 +276,15 @@ type PlatformDashboardStats struct {
 
 // UsageLogFilters represents filters for usage log queries
 type UsageLogFilters struct {
-	UserID    int64
-	APIKeyID  int64
-	AccountID int64
-	GroupID   int64
-	RequestID string
-	Model     string
+	// Only set by administrator usage handlers. Zero selects untagged usage.
+	ChannelTagID      *int64 `json:",omitempty"`
+	IncludeChannelTag bool   `json:",omitempty"`
+	UserID            int64
+	APIKeyID          int64
+	AccountID         int64
+	GroupID           int64
+	RequestID         string
+	Model             string
 	// ModelFilterSource controls how Model is matched. Empty preserves raw usage_logs.model semantics.
 	ModelFilterSource     string
 	RequestType           *int16

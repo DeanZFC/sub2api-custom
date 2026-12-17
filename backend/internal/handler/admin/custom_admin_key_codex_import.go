@@ -21,6 +21,9 @@ type scopedCodexSessionImportRequest struct {
 }
 
 func validateScopedCodexRequest(req scopedCodexSessionImportRequest) error {
+	if req.ChannelTagID != nil {
+		return service.ErrChannelTagDenied
+	}
 	if _, err := service.NormalizeAccountProxyMode(req.ProxyMode, req.ProxyID, req.RandomProxy); err != nil {
 		return err
 	}

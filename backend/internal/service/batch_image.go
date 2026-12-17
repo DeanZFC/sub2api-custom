@@ -99,11 +99,12 @@ var (
 )
 
 type BatchImageJob struct {
-	ID        int64
-	BatchID   string
-	UserID    int64
-	APIKeyID  *int64
-	AccountID *int64
+	ChannelTagID *int64 `json:"-"`
+	ID           int64
+	BatchID      string
+	UserID       int64
+	APIKeyID     *int64
+	AccountID    *int64
 	// RoutedGroupID is the effective billing group: group-level account fallback
 	// retains the source, while API-key fallback switches it. It is persisted for
 	// asynchronous settlement; nil is retained for legacy jobs without a snapshot.
@@ -165,6 +166,7 @@ type BatchImageJob struct {
 }
 
 type CreateBatchImageJobParams struct {
+	ChannelTagID      *int64 `json:"-"`
 	BatchID           string
 	UserID            int64
 	APIKeyID          *int64

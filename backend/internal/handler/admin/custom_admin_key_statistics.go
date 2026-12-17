@@ -8,6 +8,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 )
@@ -93,12 +94,13 @@ func (h *AccountHandler) scopedAdminStatistics(c *gin.Context) bool {
 		}
 		// 不读取全权批量缓存，避免不同权限共享 ETag 或未裁剪结果。
 		if action == "accounts.stats.read" {
+			asOf := timezone.Now()
 			stats, err := h.accountUsageService.GetTodayStatsBatch(c.Request.Context(), ids)
 			if err != nil {
 				response.Error(c, 502, "账户统计查询失败")
 				return true
 			}
-			response.Success(c, gin.H{"stats": stats})
+			response.Success(c, accountTodayStatsPayload(asOf, stats))
 			return true
 		}
 		usage, errs, err := h.accountUsageService.GetUsageBatch(c.Request.Context(), ids, req.Force)

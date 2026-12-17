@@ -2244,6 +2244,7 @@ func TestOpenAIWSNativeCompactionPreservedAcrossFailover(t *testing.T) {
 }
 
 type openAIResponsesWSUsageLogCase struct {
+	accountChannelTag       *atomic.Pointer[int64]
 	admitPerformanceRequest func(context.Context, int64) (bool, error)
 	configureBilling        func(*config.Config) *service.BillingCacheService
 	subscriptionLookup      openAIWSTurnSubscriptionLookup
@@ -2295,7 +2296,8 @@ type openAIResponsesWSUsageLogResult struct {
 
 type openAIWSUsageHandlerAccountRepoStub struct {
 	service.AccountRepository
-	account service.Account
+	account    service.Account
+	channelTag *atomic.Pointer[int64]
 }
 
 func (s *openAIWSUsageHandlerAccountRepoStub) ListSchedulableByPlatform(ctx context.Context, platform string) ([]service.Account, error) {
@@ -2314,6 +2316,9 @@ func (s *openAIWSUsageHandlerAccountRepoStub) GetByID(ctx context.Context, id in
 		return nil, nil
 	}
 	account := s.account
+	if s.channelTag != nil {
+		account.ChannelTagID = s.channelTag.Load()
+	}
 	return &account, nil
 }
 
@@ -3385,6 +3390,9 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 		account.Platform = tc.accountPlatform
 	}
 	account.RateMultiplier = tc.accountRateMultiplier
+	if tc.accountChannelTag != nil {
+		account.ChannelTagID = tc.accountChannelTag.Load()
+	}
 	if strings.TrimSpace(tc.ingressMode) != "" {
 		account.Extra["openai_apikey_responses_websockets_v2_mode"] = tc.ingressMode
 	}
@@ -3402,9 +3410,10 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 	cfg.Gateway.OpenAIWS.ReadTimeoutSeconds = 3
 	cfg.Gateway.OpenAIWS.WriteTimeoutSeconds = 3
 
-	var accountRepo service.AccountRepository = &openAIWSUsageHandlerAccountRepoStub{account: account}
+	baseRepo := &openAIWSUsageHandlerAccountRepoStub{account: account, channelTag: tc.accountChannelTag}
+	var accountRepo service.AccountRepository = baseRepo
 	if tc.admitPerformanceRequest != nil {
-		accountRepo = &wsPerformanceAccountRepo{openAIWSUsageHandlerAccountRepoStub: &openAIWSUsageHandlerAccountRepoStub{account: account}, admit: tc.admitPerformanceRequest}
+		accountRepo = &wsPerformanceAccountRepo{openAIWSUsageHandlerAccountRepoStub: baseRepo, admit: tc.admitPerformanceRequest}
 	}
 	usageRepo := &openAIWSUsageHandlerUsageLogRepoStub{created: make(chan *service.UsageLog, turnCount)}
 

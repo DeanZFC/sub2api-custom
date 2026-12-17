@@ -26,6 +26,7 @@ func TestBatchImageRepository_CreateJobAndDuplicates(t *testing.T) {
 	repo := newBatchImageRepositoryWithSQL(tx)
 	batchID := batchImageTestID(t, "create")
 
+	tagID := int64(71)
 	price := &service.GroupPrice{Rate: 0.75, Source: "tag", TagID: 4, TagName: "Veteran"}
 	job, err := repo.CreateBatchImageJob(ctx, service.CreateBatchImageJobParams{
 		BatchID:       batchID,
@@ -35,9 +36,11 @@ func TestBatchImageRepository_CreateJobAndDuplicates(t *testing.T) {
 		ItemCount:     2,
 		EstimatedCost: 0.02,
 		GroupPrice:    price,
+		ChannelTagID:  &tagID,
 	})
 	require.NoError(t, err)
 	require.Equal(t, price, job.GroupPrice)
+	require.Equal(t, &tagID, job.ChannelTagID)
 	require.Equal(t, batchID, job.BatchID)
 	require.Equal(t, service.BatchImageJobStatusCreated, job.Status)
 	require.Equal(t, "USD", job.Currency)

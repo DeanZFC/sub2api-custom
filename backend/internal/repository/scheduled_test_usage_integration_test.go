@@ -62,11 +62,12 @@ func testSystemProbeUsageIntegration(t *testing.T, source string) {
 	model := fmt.Sprintf("quality-model-%d", suffix)
 	now := time.Now().UTC().Truncate(time.Second)
 	input, output, cached := int64(100), int64(10), int64(40)
+	tagID := int64(71)
 	accountCost := 0.37
 	for _, status := range []int{200, 502} {
 		reservation, err := repo.ReserveQualityProbe(ctx, account.ID, 100, false, "")
 		require.NoError(t, err)
-		usage := service.ScheduledTestUsage{Source: source, ReservationID: reservation.ID, AccountID: account.ID, Platform: service.PlatformOpenAI,
+		usage := service.ScheduledTestUsage{ChannelTagID: &tagID, Source: source, ReservationID: reservation.ID, AccountID: account.ID, Platform: service.PlatformOpenAI,
 			GroupIDs: groups, Model: model, Stream: true, Tokens: service.UsageTokens{InputTokens: 60, OutputTokens: 10, CacheReadTokens: 40},
 			Cost:             service.CostBreakdown{InputCost: 0.1, OutputCost: 0.2, CacheReadCost: 0.04, TotalCost: 0.34, ActualCost: 0.34, BillingMode: "token"},
 			AccountStatsCost: &accountCost, AccountRateMultiplier: 0.25,
@@ -87,8 +88,10 @@ func testSystemProbeUsageIntegration(t *testing.T, source string) {
 	require.Equal(t, 1, failures)
 	var id int64
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT id FROM usage_logs WHERE account_id=$1 AND model=$2 ORDER BY id LIMIT 1`, account.ID, model).Scan(&id))
-	log, err := newUsageLogRepositoryWithSQL(client, db).GetByID(ctx, id)
+	logs := newUsageLogRepositoryWithSQL(client, db)
+	log, err := logs.GetByID(ctx, id)
 	require.NoError(t, err)
+	require.Equal(t, &tagID, log.ChannelTagID)
 	require.Equal(t, 0.34, log.TotalCost)
 	require.Zero(t, log.ActualCost)
 	require.Equal(t, &accountCost, log.AccountStatsCost)
@@ -101,6 +104,22 @@ func testSystemProbeUsageIntegration(t *testing.T, source string) {
 	monitor := &channelMonitorV2Repository{db: db}
 	start := now.Add(-time.Minute).Truncate(time.Minute)
 	end := now.Add(2 * time.Minute).Truncate(time.Minute)
+	// A single scheduled probe in two groups must count just once per query.
+	for _, groupID := range groups {
+		scope := UsageLogFilters{ChannelTagID: &tagID, GroupID: groupID, StartTime: &start, EndTime: &end}
+		rows, err := logs.GetChannelTagUsage(ctx, scope, false)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		require.EqualValues(t, 2, rows[0].Requests)
+		require.Zero(t, rows[0].ActualCost)
+		totals, err := logs.GetStatsWithFilters(ctx, scope)
+		require.NoError(t, err)
+		require.Equal(t, rows[0].Requests, totals.TotalRequests)
+		points, err := logs.GetUsageTrendWithUsageFilters(ctx, start, end, "day", scope)
+		require.NoError(t, err)
+		require.Len(t, points, 1)
+		require.Equal(t, rows[0].Requests, points[0].Requests)
+	}
 	require.NoError(t, monitor.RecomputeRange(ctx, start, end))
 	cfg := service.ChannelMonitorV2Config{Platforms: []service.ChannelMonitorV2PlatformConfig{{Platform: "openai", Enabled: true}}}
 	filter := service.ChannelMonitorV2Filter{Start: start, End: end, Bucket: time.Minute, RestrictGroups: true, AllowedGroupIDs: []int64{first.ID, second.ID}, Models: []string{model}, IncludeRecentRequests: true}

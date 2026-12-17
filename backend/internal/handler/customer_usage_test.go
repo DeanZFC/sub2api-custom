@@ -71,9 +71,15 @@ func TestCustomerUsageCursorBoundToSubjectAndFilters(t *testing.T) {
 		require.Equal(t, 401, billingRequest(t, h, 0, path).Code)
 	}
 	const query = "/sync?model=m&start_date=2026-01-01&timezone=UTC"
-	w := billingRequest(t, h, 7, query+"&user_id=8")
+	w := billingRequest(t, h, 7, query+"&user_id=8&channel_tag_id=7")
 	require.Equal(t, 200, w.Code)
 	require.EqualValues(t, 7, f.filters.UserID)
+	require.Nil(t, f.filters.ChannelTagID)
+	require.NotContains(t, w.Body.String(), "channel_tag")
+	// The cursor MAC must retain the original encoding of user filters.
+	raw, err := json.Marshal(f.filters)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "ChannelTag")
 	var result struct {
 		Data struct {
 			Cursor string `json:"next_cursor"`
@@ -94,7 +100,7 @@ func TestCustomerUsageCursorBoundToSubjectAndFilters(t *testing.T) {
 func TestCustomerUsageCSVIsAtomicAndScoped(t *testing.T) {
 	f := &billingFixture{}
 	h := &UsageHandler{billing: f, exportSlots: make(chan struct{}, 1)}
-	w := billingRequest(t, h, 7, "/export?user_id=100&model=m")
+	w := billingRequest(t, h, 7, "/export?user_id=100&model=m&channel_tag_id=7")
 	require.Equal(t, 200, w.Code)
 	require.EqualValues(t, 7, f.filters.UserID)
 	require.Equal(t, "m", f.filters.Model)
@@ -112,6 +118,9 @@ func TestCustomerUsageCSVIsAtomicAndScoped(t *testing.T) {
 	require.Equal(t, "206", values["HTTP Status"])
 	require.Equal(t, "req", values["Request ID"])
 	require.NotContains(t, values, "account_id")
+	require.Nil(t, f.filters.ChannelTagID)
+	require.NotContains(t, w.Body.String(), "channel_tag")
+	require.NotContains(t, w.Body.String(), "Channel Tag")
 	require.NotContains(t, values, "IP Address")
 	for _, tc := range []struct {
 		err  error

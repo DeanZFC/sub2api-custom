@@ -421,6 +421,7 @@ type UpdateGroupInput struct {
 }
 
 type CreateAccountInput struct {
+	ChannelTagID       *int64
 	ProxyMode          string // 受限写入在验权后选择代理。
 	Name               string
 	Notes              *string
@@ -456,6 +457,7 @@ type ShadowOptions struct {
 }
 
 type UpdateAccountInput struct {
+	ChannelTagID          *int64
 	ProxyMode             string // 受限写入在验权后选择代理。
 	Name                  string
 	Notes                 *string
@@ -502,12 +504,13 @@ type BulkUpdateAccountsInput struct {
 }
 
 type BulkUpdateAccountFilters struct {
-	Platform    string
-	Type        string
-	Status      string
-	Group       string
-	Search      string
-	PrivacyMode string
+	ChannelTagID *int64
+	Platform     string
+	Type         string
+	Status       string
+	Group        string
+	Search       string
+	PrivacyMode  string
 }
 
 // BulkUpdateAccountResult captures the result for a single account update.

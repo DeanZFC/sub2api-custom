@@ -121,6 +121,17 @@
           </div>
         </div>
 
+        <div v-if="channelTagOptions && (mode === 'usage' || mode === 'ranking')" class="w-full sm:w-auto sm:min-w-[200px]">
+          <label class="input-label" for="usage-channel-tag">{{ t('admin.usage.channelTags.label') }}</label>
+          <Select
+            id="usage-channel-tag"
+            :model-value="filters.channel_tag_id ?? null"
+            :options="channelTagOptions"
+            searchable
+            @change="selectChannelTag"
+          />
+        </div>
+
         <!-- Request Type Filter (usage only) -->
         <div v-if="mode !== 'errors'" class="w-full sm:w-auto sm:min-w-[180px]">
           <label class="input-label">{{ t('usage.type') }}</label>
@@ -139,13 +150,13 @@
           <Select v-model="filters.billing_type" :options="billingTypeOptions" @change="emitChange" />
         </div>
 
-        <!-- Billing Mode Filter (usage only；用户排行的 user-breakdown 接口不支持该维度) -->
-        <div v-if="mode === 'usage'" class="w-full sm:w-auto sm:min-w-[200px]">
+        <!-- Billing Mode Filter -->
+        <div v-if="mode === 'usage' || mode === 'ranking'" class="w-full sm:w-auto sm:min-w-[200px]">
           <label class="input-label">{{ t('admin.usage.billingMode') }}</label>
           <Select v-model="filters.billing_mode" :options="billingModeOptions" @change="emitChange" />
         </div>
 
-        <div v-if="mode === 'usage'" class="w-full sm:w-auto sm:min-w-[220px]">
+        <div v-if="mode === 'usage' || mode === 'ranking'" class="w-full sm:w-auto sm:min-w-[220px]">
           <label class="input-label">{{ t('admin.usage.upstreamModelAudit') }}</label>
           <Select v-model="filters.upstream_model_mismatch" :options="upstreamModelMismatchOptions" @change="emitChange" />
         </div>
@@ -186,7 +197,13 @@
         </button>
         <slot name="after-reset" />
         <template v-if="mode === 'usage'">
-          <button type="button" @click="$emit('cleanup')" class="btn btn-danger">
+          <button
+            type="button"
+            class="btn btn-danger disabled:cursor-not-allowed disabled:opacity-50"
+            :disabled="filters.channel_tag_id != null"
+            :title="filters.channel_tag_id != null ? t('admin.usage.channelTags.cleanupHint') : undefined"
+            @click="$emit('cleanup')"
+          >
             {{ t('admin.usage.cleanup.button') }}
           </button>
           <button type="button" @click="$emit('export')" :disabled="exporting" class="btn btn-primary">
@@ -216,9 +233,10 @@ interface Props {
   showActions?: boolean
   showModelFilter?: boolean
   modelOptions?: string[]
+  channelTagOptions?: SelectOption[]
   /**
    * errors 模式:隐藏用量专属字段/按钮,显示错误类型+状态码(错误请求 tab 用)
-   * ranking 模式:同 usage 但隐藏计费模式筛选与清理/导出按钮(用户排行 tab 用)
+   * ranking 模式:同 usage 但隐藏清理/导出按钮(用户排行 tab 用)
    * cleanup 模式:只显示清理接口支持的筛选项(清理弹窗用)
    */
   mode?: 'usage' | 'errors' | 'ranking' | 'cleanup'
@@ -333,6 +351,11 @@ const upstreamModelMismatchOptions = ref<SelectOption[]>([
 ])
 
 const emitChange = () => emit('change')
+
+const selectChannelTag = (value: SelectOption['value']) => {
+  filters.value.channel_tag_id = typeof value === 'number' ? value : undefined
+  emitChange()
+}
 
 const clearPendingUserSearch = () => {
   if (userSearchTimeout) {
@@ -537,6 +560,8 @@ onMounted(async () => {
 
 onUnmounted(() => {
   clearPendingUserSearch()
+  if (apiKeySearchTimeout) clearTimeout(apiKeySearchTimeout)
+  if (accountSearchTimeout) clearTimeout(accountSearchTimeout)
   document.removeEventListener('click', onDocumentClick)
 })
 
@@ -550,5 +575,13 @@ const setUserKeyword = (email: string) => {
 
 const getUserSearchRevision = () => userSearchSequence
 
-defineExpose({ getUserSearchRevision, setUserKeyword })
+const getAccountKeyword = () => accountKeyword.value
+const setAccountKeyword = (name: string) => {
+  if (accountSearchTimeout) clearTimeout(accountSearchTimeout)
+  accountKeyword.value = name
+  accountResults.value = []
+  showAccountDropdown.value = false
+}
+
+defineExpose({ getUserSearchRevision, setUserKeyword, getAccountKeyword, setAccountKeyword })
 </script>

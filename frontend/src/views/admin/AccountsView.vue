@@ -21,6 +21,7 @@
           <AccountTableFilters
             v-model:searchQuery="params.search"
             :filters="params"
+            :channel-tags="channelTags"
             :groups="groups"
             hide-platform
             hide-group
@@ -105,6 +106,12 @@
                           {{ t('admin.accounts.dataActions') }}
                         </div>
                       </div>
+                      <button v-if="authStore.isAdmin" class="account-tools-menu-item" @click="openTagManager">
+                        <span class="account-tools-menu-icon bg-teal-50 text-teal-600 dark:bg-teal-900/30 dark:text-teal-300">
+                          <Icon name="link" size="sm" />
+                        </span>
+                        <span class="flex-1 text-left">{{ t('admin.accounts.channelTag.manage') }}</span>
+                      </button>
                       <button class="account-tools-menu-item" @click="openSyncFromCrs">
                         <span class="account-tools-menu-icon bg-blue-50 text-blue-600 dark:bg-blue-900/30 dark:text-blue-300">
                           <Icon name="sync" size="sm" />
@@ -194,6 +201,9 @@
       <template #table>
         <AccountBulkActionsBar
           :selected-ids="selIds"
+          :channel-tags-enabled="!!channelTags"
+          @assign-tag="openTagAction('assign')"
+          @backfill-tag="openTagAction('backfill')"
           :total-results="pagination.total"
           :selecting-all="selectingAllResults"
           :all-results-selected="allResultsSelected"
@@ -295,6 +305,13 @@
                   </template>
                 </HelpTooltip>
                 <span v-else class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
+                <span v-if="channelTagsByID.has(row.channel_tag_id)"
+                  class="inline-flex max-w-36 items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium"
+                  :title="channelTagsByID.get(row.channel_tag_id)?.name"
+                  :style="{ borderColor: channelTagsByID.get(row.channel_tag_id)?.color + '70', backgroundColor: channelTagsByID.get(row.channel_tag_id)?.color + '14' }">
+                  <span class="h-2 w-2 shrink-0 rounded-full" :style="{ backgroundColor: channelTagsByID.get(row.channel_tag_id)?.color }"></span>
+                  <span class="truncate">{{ channelTagsByID.get(row.channel_tag_id)?.name }}</span>
+                </span>
                 <button
                   v-if="row.type === 'apikey' || (row.platform === 'antigravity' && row.type === 'upstream')"
                   type="button"
@@ -374,10 +391,16 @@
             </button>
           </template>
           <template #cell-today_stats="{ row }">
-            <AccountTodayStatsCell
-              :stats="todayStatsByAccountId[String(row.id)] ?? null"
+            <AccountTodayStatsStatus
+              v-if="todayStats[row.id]?.failedAt"
+              :row="todayStats[row.id]"
               :loading="todayStatsLoading"
-              :error="todayStatsError"
+              @retry="refreshTodayStatsBatch"
+            />
+            <AccountTodayStatsCell
+              v-if="!todayStats[row.id]?.failedAt || todayStats[row.id]?.stats"
+              :stats="todayStats[row.id]?.stats"
+              :loading="todayStatsLoading"
             />
           </template>
           <template #cell-groups="{ row }">
@@ -392,7 +415,7 @@
           <template #cell-usage="{ row }">
             <AccountUsageCell
               :account="row"
-              :today-stats="todayStatsByAccountId[String(row.id)] ?? null"
+              :today-stats="todayStats[row.id]?.stats"
               :today-stats-loading="todayStatsLoading"
               :manual-refresh-token="usageManualRefreshToken"
               :rolling-refresh-token="isSIWCAccount(row) ? rollingRefreshToken : 0"
@@ -402,7 +425,15 @@
               :request-batched-usage="isDesktopViewport ? queueBatchedUsage : null"
               @account-updated="handleAccountUpdated"
               @usage-loaded="handleAccountUsageLoaded(row.id, $event)"
-            />
+            >
+              <template v-if="todayStats[row.id]?.failedAt" #today-stats-error>
+                <AccountTodayStatsStatus
+                  :row="todayStats[row.id]"
+                  :loading="todayStatsLoading"
+                  @retry="refreshTodayStatsBatch"
+                />
+              </template>
+            </AccountUsageCell>
           </template>
           <template #cell-proxy="{ row }">
             <div class="flex flex-col gap-1">
@@ -533,8 +564,17 @@
       </template>
       <template #pagination><Pagination v-if="pagination.total > 0" :page="pagination.page" :total="pagination.total" :page-size="pagination.page_size" @update:page="handlePageChange" @update:pageSize="handlePageSizeChange" /></template>
     </TablePageLayout>
-    <CreateAccountModal :show="showCreate" :proxies="proxies" :groups="groups" @close="showCreate = false" @created="handleAccountsCreated" />
-    <EditAccountModal :show="showEdit" :account="edAcc" :proxies="proxies" :groups="groups" @close="showEdit = false" @updated="handleAccountUpdated" />
+    <template v-if="channelTags">
+      <ChannelTagManager v-if="tagDialog === 'manage'" :tags="channelTags" @saved="saveChannelTag"
+        @close="tagDialog = null" @history="tagDialog = 'history'" />
+      <ChannelTagHistoryDialog v-if="tagDialog === 'history'" :tags="channelTags" @close="tagDialog = 'manage'" />
+      <ChannelTagAssignDialog v-if="tagDialog === 'assign'" :account-ids="tagAccountIds" :tags="channelTags"
+        @saved="saveChannelTag" @close="tagDialog = null" @assigned="onTagsAssigned" />
+      <ChannelTagBackfillDialog v-if="tagDialog === 'backfill'" :account-ids="tagAccountIds" :tags="channelTags"
+        @saved="saveChannelTag" @close="tagDialog = null" @applied="onTagsBackfilled" />
+    </template>
+    <CreateAccountModal :channel-tags="channelTags" @tag-created="saveChannelTag" :show="showCreate" :proxies="proxies" :groups="groups" @close="showCreate = false" @created="handleAccountsCreated" />
+    <EditAccountModal :channel-tags="channelTags" @tag-created="saveChannelTag" :show="showEdit" :account="edAcc" :proxies="proxies" :groups="groups" @close="showEdit = false" @updated="handleAccountUpdated" />
     <ReAuthAccountModal :show="showReAuth" :account="reAuthAcc" @close="closeReAuthModal" @reauthorized="handleAccountUpdated" />
     <AccountTestModal :show="showTest" :account="testingAcc" @close="closeTestModal" @tested="reload" />
     <AccountStatsModal :show="showStats" :account="statsAcc" @close="closeStatsModal" />
@@ -579,6 +619,11 @@ import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { adminAPI } from '@/api/admin'
+import { listChannelTags, type ChannelTag } from '@/api/admin/channelTags'
+import ChannelTagManager from '@/components/admin/account/ChannelTagManager.vue'
+import ChannelTagHistoryDialog from '@/components/admin/account/ChannelTagHistoryDialog.vue'
+import ChannelTagAssignDialog from '@/components/admin/account/ChannelTagAssignDialog.vue'
+import ChannelTagBackfillDialog from '@/components/admin/account/ChannelTagBackfillDialog.vue'
 import type { BatchSyncUpstreamModelsResult, UpstreamModelSyncWarning } from '@/api/admin/accounts'
 import PlatformTabs from '@/components/admin/PlatformTabs.vue'
 import { usePlatformCounts } from '@/composables/usePlatformCounts'
@@ -610,6 +655,8 @@ import type { SelectOption } from '@/components/common/Select.vue'
 import AccountStatusIndicator from '@/components/account/AccountStatusIndicator.vue'
 import AccountUsageCell from '@/components/account/AccountUsageCell.vue'
 import AccountTodayStatsCell from '@/components/account/AccountTodayStatsCell.vue'
+import AccountTodayStatsStatus from '@/components/account/AccountTodayStatsStatus.vue'
+import { useAccountTodayStats } from '@/composables/useAccountTodayStats'
 import AccountGroupsCell from '@/components/account/AccountGroupsCell.vue'
 import AccountPerformanceDialog from '@/components/account/AccountPerformanceDialog.vue'
 import type { AccountPerformanceState } from '@/types/accountPerformance'
@@ -630,11 +677,66 @@ import { sanitizeUrl } from '@/utils/url'
 import { getFloatingPanelPosition } from '@/utils/floatingPanel'
 import { formatMultiplier } from '@/utils/formatters'
 import type { OpsAccountRequestStats, OpsRequestDetail } from '@/api/admin/ops'
-import type { Account, AccountListItem, AccountPlatform, AccountSchedulerGroupScore, AccountType, AccountUsageInfo, Proxy as AccountProxy, AdminGroup, WindowStats, ClaudeModel, UpstreamBillingProbeSnapshot } from '@/types'
+import type { Account, AccountListItem, AccountPlatform, AccountSchedulerGroupScore, AccountType, AccountUsageInfo, Proxy as AccountProxy, AdminGroup, ClaudeModel, UpstreamBillingProbeSnapshot } from '@/types'
 
 const { t } = useI18n()
 const appStore = useAppStore()
 const authStore = useAuthStore()
+
+const currentAdminID = computed(() => authStore.isAdmin ? authStore.user?.id : undefined)
+const channelTags = ref<ChannelTag[]>()
+const channelTagsByID = computed(() => new Map(channelTags.value?.map(tag => [tag.id, tag])))
+const tagDialog = ref<'manage' | 'history' | 'assign' | 'backfill' | null>(null)
+const tagAccountIds = ref<number[]>([])
+let tagRequest = 0
+async function loadChannelTags() {
+  if (!authStore.isAdmin) return false
+  const version = ++tagRequest
+  try {
+    const tags = await listChannelTags()
+    if (version !== tagRequest) return false
+    channelTags.value = tags
+    return true
+  } catch (err) {
+    if (version === tagRequest) appStore.showError(extractApiErrorMessage(err, t('admin.accounts.channelTag.failed')))
+    return false
+  }
+}
+
+function saveChannelTag(tag: ChannelTag) {
+  if (!channelTags.value || !authStore.isAdmin) return
+  ++tagRequest
+  const index = channelTags.value.findIndex(item => item.id === tag.id)
+  if (index === -1) channelTags.value.push(tag)
+  else channelTags.value[index] = tag
+  if (tag.archived && params.channel_tag_id === tag.id) {
+    params.channel_tag_id = undefined
+    debouncedReload()
+  }
+}
+
+async function openTagManager() {
+  closeAccountToolsDropdown()
+  if (await loadChannelTags()) tagDialog.value = 'manage'
+}
+
+function openTagAction(action: 'assign' | 'backfill') {
+  if (!selIds.value.length || selectingAllResults.value) return
+  tagAccountIds.value = [...selIds.value]
+  tagDialog.value = action
+}
+
+function onTagsAssigned(count: number) {
+  tagDialog.value = null
+  clearSelection()
+  appStore.showSuccess(t('admin.accounts.channelTag.assigned', { count }))
+  void reload()
+}
+
+function onTagsBackfilled(count: number) {
+  tagDialog.value = null
+  appStore.showSuccess(t('admin.accounts.channelTag.backfilled', { count }))
+}
 
 const proxies = ref<AccountProxy[]>([])
 const groupCatalog = ref<AdminGroup[] | null>(null)
@@ -663,6 +765,7 @@ type AccountBulkEditTarget =
         group?: string
         search?: string
         privacy_mode?: string
+        channel_tag_id?: number
         sort_by?: string
         sort_order?: AccountSortOrder
       }
@@ -864,10 +967,6 @@ const autoRefreshFetching = ref(false)
 const AUTO_REFRESH_SILENT_WINDOW_MS = 15000
 const autoRefreshSilentUntil = ref(0)
 const hasPendingListSync = ref(false)
-const todayStatsByAccountId = ref<Record<string, WindowStats>>({})
-const todayStatsLoading = ref(false)
-const todayStatsError = ref<string | null>(null)
-const todayStatsReqSeq = ref(0)
 const pendingTodayStatsRefresh = ref(false)
 const usageManualRefreshToken = ref(0)
 const rollingRefreshToken = ref(0)
@@ -898,14 +997,6 @@ const pendingUsageBatchIds = new Set<number>()
 let usageBatchFlushTimer: ReturnType<typeof setTimeout> | null = null
 let queuedUsageBatchForce = false
 let usageBatchRequestToken = 0
-
-const buildDefaultTodayStats = (): WindowStats => ({
-  requests: 0,
-  tokens: 0,
-  cost: 0,
-  standard_cost: 0,
-  user_cost: 0
-})
 
 const accountSupportsBatchUsage = (account: Account) => {
   if (account.platform === 'anthropic') {
@@ -1038,50 +1129,6 @@ const queueBatchedUsage = (account: Account, options?: { force?: boolean }) => {
   usageBatchFlushTimer = setTimeout(() => {
     void flushQueuedUsageBatch()
   }, 0)
-}
-
-const refreshTodayStatsBatch = async () => {
-  // Why this checks both columns:
-  // - today_stats column shows dedicated today's metrics.
-  // - usage column also embeds today's stats for Key/Bedrock rows.
-  // So we only skip fetching when BOTH columns are hidden.
-  if (hiddenColumns.has('today_stats') && hiddenColumns.has('usage')) {
-    todayStatsLoading.value = false
-    todayStatsError.value = null
-    return
-  }
-
-  const accountIDs = accounts.value.map(account => account.id)
-  const reqSeq = ++todayStatsReqSeq.value
-  if (accountIDs.length === 0) {
-    todayStatsByAccountId.value = {}
-    todayStatsError.value = null
-    todayStatsLoading.value = false
-    return
-  }
-
-  todayStatsLoading.value = true
-  todayStatsError.value = null
-
-  try {
-    const result = await adminAPI.accounts.getBatchTodayStats(accountIDs)
-    if (reqSeq !== todayStatsReqSeq.value) return
-    const serverStats = result.stats ?? {}
-    const nextStats: Record<string, WindowStats> = {}
-    for (const accountID of accountIDs) {
-      const key = String(accountID)
-      nextStats[key] = serverStats[key] ?? buildDefaultTodayStats()
-    }
-    todayStatsByAccountId.value = nextStats
-  } catch (error) {
-    if (reqSeq !== todayStatsReqSeq.value) return
-    todayStatsError.value = 'Failed'
-    console.error('Failed to load account today stats:', error)
-  } finally {
-    if (reqSeq === todayStatsReqSeq.value) {
-      todayStatsLoading.value = false
-    }
-  }
 }
 
 const autoRefreshIntervalLabel = (sec: number) => {
@@ -1264,6 +1311,7 @@ const {
     ...loadInitialAccountFilterValues(),
     type: '',
     privacy_mode: '',
+    channel_tag_id: undefined,
     search: '',
     lite: '1',
     include_scheduler_score: shouldIncludeSchedulerScore() ? '1' : '0',
@@ -1271,6 +1319,11 @@ const {
     sort_order: sortState.sort_order
   }
 })
+
+const { rows: todayStats, loading: todayStatsLoading, refresh: refreshTodayStatsBatch } =
+  useAccountTodayStats(() => isColumnVisible('today_stats') || isColumnVisible('usage')
+    ? accounts.value.map(account => account.id)
+    : [])
 
 const {
   selectedSet,
@@ -1469,7 +1522,7 @@ useIntervalFn(() => {
 }, 30_000)
 
 type AccountLoadOptions = {
-  refreshTodayStats?: boolean
+  reuseTodayStats?: boolean
 }
 
 const load = async (options: AccountLoadOptions = {}) => {
@@ -1480,7 +1533,10 @@ const load = async (options: AccountLoadOptions = {}) => {
   pendingTodayStatsRefresh.value = false
   requestParams.lite = '1'
   await baseLoad()
-  if (options.refreshTodayStats !== false) await refreshTodayStatsBatch()
+  // A rate-based reorder can reuse this page's stats only if all rows are still covered.
+  if (!options.reuseTodayStats || accounts.value.some(account => !todayStats.value[account.id])) {
+    await refreshTodayStatsBatch()
+  }
 }
 
 const reload = async () => {
@@ -1501,6 +1557,7 @@ const buildUpstreamBillingRateFilters = () => {
     group: typeof rawParams.group === 'string' ? rawParams.group : '',
     search: typeof rawParams.search === 'string' ? rawParams.search : '',
     privacy_mode: typeof rawParams.privacy_mode === 'string' ? rawParams.privacy_mode : '',
+    channel_tag_id: typeof rawParams.channel_tag_id === 'number' ? rawParams.channel_tag_id : undefined,
     sort_by: sortState.sort_by,
     sort_order: sortState.sort_order
   }
@@ -1525,7 +1582,7 @@ const applyUpstreamBillingRateSnapshots = async (
   // Only that case needs the expensive, full account-list request.
   if (result.total !== pagination.total || !sameAccountIDOrder(nextIDs, currentIDs)) {
     try {
-      await load({ refreshTodayStats: false })
+      await load({ reuseTodayStats: true })
     } catch (error) {
       console.error('Failed to reconcile upstream billing sort:', error)
     }
@@ -1746,6 +1803,7 @@ watch(accounts, (rows) => {
 
 const isAnyModalOpen = computed(() => {
   return (
+    tagDialog.value !== null ||
     performanceAccount.value !== null ||
     showCreate.value ||
     showEdit.value ||
@@ -1777,6 +1835,7 @@ const inAutoRefreshSilentWindow = () => {
 const shouldReplaceAutoRefreshRow = (current: Account, next: Account) => {
   return (
     current.updated_at !== next.updated_at ||
+    current.channel_tag_id !== next.channel_tag_id ||
     current.current_concurrency !== next.current_concurrency ||
     JSON.stringify(current.proxy_ids ?? []) !== JSON.stringify(next.proxy_ids ?? []) ||
     JSON.stringify(current.proxy_pool ?? []) !== JSON.stringify(next.proxy_pool ?? []) ||
@@ -1844,6 +1903,7 @@ const refreshAccountsIncrementally = async () => {
         type?: string
         status?: string
         privacy_mode?: string
+        channel_tag_id?: number
         group?: string
         search?: string
         sort_by?: string
@@ -1880,7 +1940,7 @@ const refreshAccountsIncrementally = async () => {
 }
 
 const handleManualRefresh = async () => {
-  await Promise.all([load(), refreshPlatformCounts(), loadUpstreamBillingProbeGlobalState()])
+  await Promise.all([load(), refreshPlatformCounts(), loadUpstreamBillingProbeGlobalState(), loadChannelTags()])
   // Force usage cells to refetch /usage on explicit user refresh.
   usageManualRefreshToken.value += 1
 }
@@ -2242,8 +2302,9 @@ const loadAccountDetails = async (account: Pick<AccountListItem, 'id'>): Promise
 }
 
 const handleEdit = async (a: AccountListItem) => {
+  const adminID = currentAdminID.value
   const account = await loadAccountDetails(a)
-  if (!account) return
+  if (!account || currentAdminID.value !== adminID) return
   edAcc.value = account
   showEdit.value = true
 }
@@ -2518,6 +2579,7 @@ const buildBulkEditFilterSnapshot = () => {
     group: typeof rawParams.group === 'string' ? rawParams.group : '',
     search: typeof rawParams.search === 'string' ? rawParams.search : '',
     privacy_mode: typeof rawParams.privacy_mode === 'string' ? rawParams.privacy_mode : '',
+    channel_tag_id: typeof rawParams.channel_tag_id === 'number' ? rawParams.channel_tag_id : undefined,
     sort_by: typeof rawParams.sort_by === 'string' ? rawParams.sort_by : '',
     sort_order: sortOrder
   }
@@ -2531,7 +2593,10 @@ const handleSelectAllResults = async () => {
   selectingAllResults.value = true
   try {
     const ids = await fetchAllAccountIds(
-      (page, pageSize, requestFilters) => adminAPI.accounts.list(page, pageSize, requestFilters),
+      (page, pageSize, requestFilters) => {
+        if (requestVersion !== selectionRequestVersion.value) throw new DOMException('Selection cancelled', 'AbortError')
+        return adminAPI.accounts.list(page, pageSize, requestFilters)
+      },
       filters
     )
     if (requestVersion !== selectionRequestVersion.value) return
@@ -2566,8 +2631,10 @@ const openBulkEditSelected = () => {
 }
 
 const openBulkEditFiltered = async () => {
+  const adminID = currentAdminID.value
   const filters = buildBulkEditFilterSnapshot()
   const preview = await adminAPI.accounts.list(1, 100, filters)
+  if (currentAdminID.value !== adminID) return
   const { selectedPlatforms, selectedTypes } = collectSelectionMetadata(preview.items)
   bulkEditTarget.value = {
     mode: 'filtered',
@@ -2593,12 +2660,14 @@ const buildAccountQueryFilters = () => ({
   status: params.status || '',
   group: params.group || '',
   privacy_mode: params.privacy_mode || '',
+  channel_tag_id: params.channel_tag_id,
   search: params.search || '',
   sort_by: sortState.sort_by,
   sort_order: sortState.sort_order
 })
 const accountMatchesCurrentFilters = (account: Account) => {
   const filters = buildAccountQueryFilters()
+  if (filters.channel_tag_id !== undefined && (account.channel_tag_id ?? 0) !== filters.channel_tag_id) return false
   if (filters.platform && account.platform !== filters.platform) return false
   if (filters.type && account.type !== filters.type) return false
   if (filters.status) {
@@ -2642,6 +2711,7 @@ const accountMatchesCurrentFilters = (account: Account) => {
 }
 const mergeRuntimeFields = (oldAccount: Account, updatedAccount: Account): Account => ({
   ...updatedAccount,
+  channel_tag_id: updatedAccount.channel_tag_id ?? oldAccount.channel_tag_id,
   current_concurrency: updatedAccount.current_concurrency ?? oldAccount.current_concurrency,
   current_window_cost: updatedAccount.current_window_cost ?? oldAccount.current_window_cost,
   active_sessions: updatedAccount.active_sessions ?? oldAccount.active_sessions
@@ -2716,6 +2786,13 @@ const handleAccountUpdated = (updatedAccount: Account) => {
     void refreshPlatformCounts()
   }
   patchAccountInList(updatedAccount)
+  if (updatedAccount.channel_tag_id !== undefined) {
+    for (const row of accounts.value) {
+      if (row.parent_account_id === updatedAccount.id && row.channel_tag_id !== updatedAccount.channel_tag_id) {
+        patchAccountInList({ ...row, channel_tag_id: updatedAccount.channel_tag_id })
+      }
+    }
+  }
   enterAutoRefreshSilentWindow()
 }
 const syncUpstreamGroup = async (account: AccountListItem) => {
@@ -3044,6 +3121,24 @@ const handleClickOutside = (event: MouseEvent) => {
   }
 }
 
+// Keep channel metadata scoped to this admin session, including in-flight list responses.
+watch(currentAdminID, (id, previousID) => {
+  ++tagRequest
+  channelTags.value = undefined
+  tagDialog.value = null
+  tagAccountIds.value = []
+  params.channel_tag_id = undefined
+  if (previousID) {
+    clearSelection()
+    showCreate.value = false
+    showEdit.value = false
+    edAcc.value = null
+    showBulkEdit.value = false
+    bulkEditTarget.value = null
+  }
+  if (id) void loadChannelTags()
+}, { immediate: true, flush: 'sync' })
+
 onMounted(async () => {
   if (typeof window !== 'undefined') {
     desktopViewportMediaQuery = window.matchMedia(desktopViewportQuery)
@@ -3089,6 +3184,8 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  ++tagRequest
+  selectionRequestVersion.value++
   if (recentRequestsRefreshTimer !== null) {
     clearInterval(recentRequestsRefreshTimer)
     recentRequestsRefreshTimer = null

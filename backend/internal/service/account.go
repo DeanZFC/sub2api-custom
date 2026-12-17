@@ -23,6 +23,7 @@ import (
 )
 
 type Account struct {
+	ChannelTagID            *int64 `json:"-"` // Internal usage attribution. Only admin DTOs expose the binding.
 	ID                      int64
 	Name                    string
 	Notes                   *string

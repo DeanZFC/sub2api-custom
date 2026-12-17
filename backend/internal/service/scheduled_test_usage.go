@@ -13,6 +13,7 @@ import (
 // ScheduledTestUsage describes one admitted outbound request. The reservation
 // ID is stable across persistence retries, including failed connections.
 type ScheduledTestUsage struct {
+	ChannelTagID *int64 `json:"-"`
 	// Source is group_probe for the group's active health check; empty retains
 	// the scheduled channel-quality identity.
 	Source                   string
@@ -77,7 +78,7 @@ func (s *AccountTestService) recordScheduledTestUsage(ctx context.Context, accou
 			requested = "unknown"
 		}
 		tokens, finalUsage := a.usageLogTokens()
-		u := ScheduledTestUsage{Tokens: tokens, ReservationID: a.reservationID, AccountID: account.ID, Platform: account.Platform, GroupIDs: groups,
+		u := ScheduledTestUsage{Tokens: tokens, ReservationID: a.reservationID, AccountID: account.ID, ChannelTagID: account.ChannelTagID, Platform: account.Platform, GroupIDs: groups,
 			Model: requested, RequestedReasoningEffort: effort, ReasoningEffort: a.billingEffort, Stream: a.qualityStream, Attempt: a, AccountRateMultiplier: account.BillingRateMultiplier()}
 		if s.qualityPricing != nil {
 			pricingCtx, cancel := scheduledTestPersistenceContext()

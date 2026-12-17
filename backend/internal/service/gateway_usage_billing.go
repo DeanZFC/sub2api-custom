@@ -372,6 +372,24 @@ func applyUsageBilling(ctx context.Context, requestID string, usageLog *UsageLog
 	cmd := buildUsageBillingCommand(requestID, usageLog, p)
 	if cmd != nil {
 		p.DeductionKey = balanceNotifyDeductionKey(cmd.APIKeyID, cmd.RequestID)
+
+		// 命令已用原始报价生成幂等指纹并量化。明细、缓存和提醒复用同一笔
+		// 客户扣减额，保留原报价和独立核算的账号成本。
+		amount := cmd.BalanceCost
+		if p.SimpleModeKeyRateLimitOnly {
+			amount = cmd.APIKeyRateLimitCost
+		} else if cmd.SubscriptionCost != 0 {
+			amount = cmd.SubscriptionCost
+		}
+		if usageLog != nil {
+			usageLog.ActualCost = amount
+		}
+		if amount != p.Cost.ActualCost {
+			params, cost := *p, *p.Cost
+			cost.ActualCost = amount
+			params.Cost = &cost
+			p = &params
+		}
 	}
 	if cmd == nil || cmd.RequestID == "" || repo == nil {
 		if p.SimpleModeKeyRateLimitOnly {
@@ -1642,6 +1660,7 @@ func (s *GatewayService) buildRecordUsageLog(
 		UserID:                   user.ID,
 		APIKeyID:                 apiKey.ID,
 		AccountID:                account.ID,
+		ChannelTagID:             account.ChannelTagID,
 		RequestID:                requestID,
 		UpstreamRequestID:        usageUpstreamRequestIDPtr(account, result.UpstreamHeaders, false),
 		Model:                    result.Model,

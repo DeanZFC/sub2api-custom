@@ -1,4 +1,6 @@
 import * as dialogs from '@/composables/useDialogRequest'
+import { reactive } from 'vue'
+import { listChannelTags } from '@/api/admin/channelTags'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
@@ -28,6 +30,7 @@ const {
   showError: vi.fn()
 }))
 
+vi.mock('@/api/admin/channelTags', () => ({ listChannelTags: vi.fn() }))
 vi.mock('@/api/admin/channelQuality', () => ({ channelQualityAPI: { scores: async () => ({}) } }))
 
 vi.mock('@/api/admin', () => ({
@@ -61,11 +64,8 @@ vi.mock('@/stores/app', () => ({
   })
 }))
 
-vi.mock('@/stores/auth', () => ({
-  useAuthStore: () => ({
-    token: 'test-token'
-  })
-}))
+const auth = reactive({ token: 'test-token', isAdmin: false, user: { id: 7 } })
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 
 vi.mock('vue-i18n', async () => {
   const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
@@ -89,7 +89,7 @@ const makeAccounts = (count: number) => Array.from({ length: count }, (_, index)
 }))
 
 const AccountBulkActionsBarStub = {
-  props: ['selectedIds', 'totalResults', 'selectingAll', 'allResultsSelected'],
+  props: ['selectedIds', 'totalResults', 'selectingAll', 'allResultsSelected', 'channelTagsEnabled'],
   emits: ['select-all-results', 'select-page', 'clear', 'refresh-token', 'sync-upstream-models'],
   template: `
     <div>
@@ -106,7 +106,7 @@ const AccountBulkActionsBarStub = {
 }
 
 const AccountTableFiltersStub = {
-  props: { filters: Object, hidePlatform: Boolean, hideGroup: Boolean },
+  props: { filters: Object, hidePlatform: Boolean, hideGroup: Boolean, channelTags: Array },
   emits: ['change', 'update:filters'],
   template: '<button data-test="change-filter" @click="$emit(\'change\')">change filter</button>'
 }
@@ -120,7 +120,7 @@ const mountView = () => mount(AccountsView, {
       },
       DataTable: {
         props: ['data'],
-        template: '<div data-test="data-table"><div v-for="row in data" :key="row.id"><slot name="cell-select" :row="row" /></div></div>'
+        template: '<div data-test="data-table"><div v-for="row in data" :key="row.id"><slot name="cell-select" :row="row" /><slot name="cell-name" :row="row" :value="row.name" /></div></div>'
       },
       Pagination: { emits: ['update:page'], template: '<button data-test="next-page" @click="$emit(\'update:page\', 2)">next page</button>' },
       ConfirmDialog: true,
@@ -154,6 +154,8 @@ const mountView = () => mount(AccountsView, {
 describe('admin AccountsView select all filtered results', () => {
   beforeEach(() => {
     localStorage.clear()
+    auth.isAdmin = false
+    vi.mocked(listChannelTags).mockReset()
     listAccounts.mockReset()
     getPlatformCounts.mockReset().mockResolvedValue([])
     listWithEtag.mockReset()
@@ -447,6 +449,62 @@ describe('admin AccountsView select all filtered results', () => {
     await flushPromises()
     expect(wrapper.get('[role="tab"][data-platform="deepseek"]').text()).toContain('1')
     expect(wrapper.get('[role="tab"][data-platform=""]').text()).toContain('2')
+    wrapper.unmount()
+  })
+
+  it('keeps the untagged filter for select-all and drops the tag catalog when the admin session ends', async () => {
+    const tags = [{ id: 2, name: 'Site A', color: '#123456', archived: false, account_count: 1 }]
+    vi.mocked(listChannelTags).mockResolvedValue(tags)
+    const items = makeAccounts(2).map(row => ({ ...row, channel_tag_id: row.id === 1 ? 2 : 0 }))
+    listAccounts.mockResolvedValue({ items, total: 2, page: 1, page_size: 20, pages: 1 })
+    const wrapper = mountView()
+    await flushPromises()
+    expect(listChannelTags).not.toHaveBeenCalled()
+    expect(wrapper.text()).not.toContain('Site A')
+    auth.isAdmin = true
+    await flushPromises()
+    const filters = wrapper.getComponent(AccountTableFiltersStub)
+    expect(filters.props('channelTags')).toEqual(tags)
+    expect(wrapper.findAll('[title="Site A"]')).toHaveLength(1)
+    expect(wrapper.getComponent(AccountBulkActionsBarStub).props('channelTagsEnabled')).toBe(true)
+    filters.vm.$emit('update:filters', { channel_tag_id: 0, search: 'team' })
+    await wrapper.get('[data-test="select-all-results"]').trigger('click')
+    await flushPromises()
+    expect(listAccounts).toHaveBeenCalledWith(1, 1000, expect.objectContaining({
+      channel_tag_id: 0, search: 'team'
+    }))
+    expect(wrapper.get('[data-test="selected-count"]').text()).toBe('2')
+    auth.isAdmin = false
+    await flushPromises()
+    expect(filters.props('channelTags')).toBeUndefined()
+    expect(filters.props('filters')?.channel_tag_id).toBeUndefined()
+    expect(wrapper.get('[data-test="selected-count"]').text()).toBe('0')
+    expect(wrapper.text()).not.toContain('Site A')
+    expect(wrapper.getComponent(AccountBulkActionsBarStub).props('channelTagsEnabled')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('ignores pending channel tags and select-all responses after the admin session ends', async () => {
+    const tags = [{ id: 12, name: 'Private Tag', color: '#123456', archived: false, account_count: 1 }]
+    const page = { items: makeAccounts(2), total: 2, page: 1, page_size: 20, pages: 1 }
+    let finishTags!: (data: typeof tags) => void
+    let finishSelection!: (data: typeof page) => void
+    vi.mocked(listChannelTags).mockImplementationOnce(() => new Promise(resolve => { finishTags = resolve }))
+    listAccounts.mockImplementation((_page, size) => size === 1000
+      ? new Promise(resolve => { finishSelection = resolve })
+      : Promise.resolve(page))
+    auth.isAdmin = true
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.get('[data-test="select-all-results"]').trigger('click')
+    auth.isAdmin = false
+    finishSelection({ ...page, total: 1001, pages: 2 })
+    finishTags(tags)
+    await flushPromises()
+    expect(listAccounts.mock.calls.filter(([, size]) => size === 1000)).toHaveLength(1)
+    expect(wrapper.getComponent(AccountTableFiltersStub).props('channelTags')).toBeUndefined()
+    expect(wrapper.get('[data-test="selected-count"]').text()).toBe('0')
+    expect(wrapper.getComponent(AccountBulkActionsBarStub).props('selectingAll')).toBe(false)
     wrapper.unmount()
   })
 

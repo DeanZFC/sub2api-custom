@@ -262,6 +262,7 @@ func (s *BatchImageSettlementService) recordUsageLog(ctx context.Context, job *B
 		UserID:                job.UserID,
 		APIKeyID:              *job.APIKeyID,
 		AccountID:             *job.AccountID,
+		ChannelTagID:          job.ChannelTagID,
 		RequestID:             strings.TrimSpace(requestID),
 		Model:                 job.Model,
 		RequestedModel:        job.Model,

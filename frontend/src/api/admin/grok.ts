@@ -56,6 +56,7 @@ export interface GrokTokenInfo {
 }
 
 export interface GrokSSOToOAuthRequest {
+  channel_tag_id?: number
   sso_tokens: string[]
   name?: string
   notes?: string | null

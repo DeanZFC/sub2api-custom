@@ -8,6 +8,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/config"
 )
 
 var errOpenAISSEIdle = errors.New("upstream SSE data interval timeout")
@@ -25,8 +27,10 @@ type openAISSEReadPump struct {
 	lastRead  atomic.Int64
 	text      string
 	err       error
-	// Consumer-owned semantic deadline; upstream heartbeats do not clear it.
+	// Only the consumer reads or resets the timer and semantic deadline.
 	firstOutputDeadline time.Time
+	expiredEventRead    bool
+	timer               *time.Timer
 }
 
 type openAISSEReadEvent struct {
@@ -47,19 +51,16 @@ func (r openAISSEActivityReader) Read(b []byte) (int, error) {
 	return n, err
 }
 
-func newOpenAISSEReadPump(body io.ReadCloser, maxLineSize int) *openAISSEReadPump {
+func newOpenAISSEReadPump(body io.ReadCloser, maxLineSize int, cfg *config.Config) *openAISSEReadPump {
 	p := &openAISSEReadPump{
+		// Keep only one line queued, even when a single image exceeds the
+		// queue's byte budget. Each line and entire event are bounded below.
 		body: body, events: make(chan openAISSEReadEvent, 1),
 		stop: make(chan struct{}), done: make(chan struct{}),
 	}
 	p.lastRead.Store(time.Now().UnixNano())
 	go func() {
 		defer close(p.done)
-		buf := getSSEScannerBuf64K()
-		defer putSSEScannerBuf64K(buf)
-		scanner := bufio.NewScanner(openAISSEActivityReader{pump: p})
-		scanner.Buffer(buf[:0], maxLineSize)
-		documents := newOpenAISSEJSONDocumentScanner(scanner)
 		send := func(e openAISSEReadEvent) bool {
 			select {
 			case p.events <- e:
@@ -68,6 +69,17 @@ func newOpenAISSEReadPump(body io.ReadCloser, maxLineSize int) *openAISSEReadPum
 				return false
 			}
 		}
+		defer func() {
+			if recover() != nil {
+				send(openAISSEReadEvent{err: errOpenAISSEPanic, eof: true})
+			}
+		}()
+		buf := getSSEScannerBuf64K()
+		defer putSSEScannerBuf64K(buf)
+		scanner := bufio.NewScanner(openAISSEActivityReader{pump: p})
+		scanner.Buffer(buf[:0:min(len(buf), maxLineSize)], maxLineSize)
+		scanner.Split(newBoundedSSESplit(cfg, maxLineSize, nil))
+		documents := newOpenAISSEJSONDocumentScanner(scanner)
 		for documents.Scan() {
 			if !send(openAISSEReadEvent{line: documents.Text()}) {
 				return
@@ -86,6 +98,15 @@ func (p *openAISSEReadPump) Close() {
 	})
 }
 
+func (p *openAISSEReadPump) resetTimer(remaining time.Duration) {
+	if p.timer == nil {
+		p.timer = time.NewTimer(remaining)
+	} else {
+		// Go 1.23+ guarantees no stale sends after Reset.
+		p.timer.Reset(remaining)
+	}
+}
+
 // Next invokes heartbeat on the consumer goroutine. Downstream heartbeat bytes
 // never refresh lastRead. A timeout is terminal, NOT proof of an unsent request.
 func (p *openAISSEReadPump) Next(ctx context.Context, idle time.Duration, heartbeatCh <-chan time.Time, heartbeat func()) bool {
@@ -94,10 +115,33 @@ func (p *openAISSEReadPump) Next(ctx context.Context, idle time.Duration, heartb
 		return false
 	}
 	if !p.firstOutputDeadline.IsZero() && !time.Now().Before(p.firstOutputDeadline) {
+		// Allow one already queued line (e.g. final usage) to win the race.
+		// A continuous stream of comments cannot keep the deadline alive.
+		if !p.expiredEventRead {
+			select {
+			case e := <-p.events:
+				p.expiredEventRead = true
+				p.text, p.err = e.line, e.err
+				return !e.eof
+			default:
+			}
+		}
 		p.err = errOpenAISSEFirstOutput
 		return false
 	}
-	var timer *time.Timer
+	// Do not arm a timer for every line in an upstream burst.
+	select {
+	case e := <-p.events:
+		p.text, p.err = e.line, e.err
+		return !e.eof
+	case <-heartbeatCh:
+		// A continuous burst of pre-output metadata can keep the queue
+		// nonempty, but it has not been sent downstream yet.
+		if heartbeat != nil {
+			heartbeat()
+		}
+	default:
+	}
 	var timeoutCh <-chan time.Time
 	nextDeadline := func() time.Time {
 		deadline := p.firstOutputDeadline
@@ -110,13 +154,9 @@ func (p *openAISSEReadPump) Next(ctx context.Context, idle time.Duration, heartb
 		return deadline
 	}
 	if deadline := nextDeadline(); !deadline.IsZero() {
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			remaining = time.Nanosecond
-		}
-		timer = time.NewTimer(remaining)
-		timeoutCh = timer.C
-		defer timer.Stop()
+		p.resetTimer(time.Until(deadline))
+		timeoutCh = p.timer.C
+		defer p.timer.Stop()
 	}
 	for {
 		select {
@@ -140,7 +180,7 @@ func (p *openAISSEReadPump) Next(ctx context.Context, idle time.Duration, heartb
 			}
 			remaining := time.Until(nextDeadline())
 			if remaining > 0 {
-				timer.Reset(remaining)
+				p.resetTimer(remaining)
 				continue
 			}
 			p.err = errOpenAISSEIdle

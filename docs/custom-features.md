@@ -12,6 +12,7 @@
 | 实际路由计费 | 兜底前重新校验目标组余额、订阅、额度和 RPM；原子换组并发；目标价格在途预留；异步计费快照 | backend/internal/service/api_key_fallback_admission.go；backend/internal/repository/concurrency_group_transfer.go |
 | 网关兼容与错误处理 | 歧义模型字段拒绝；上游余额与额度错误识别、脱敏；可配置错误重试；HTTP/SSE/WS、媒体及异步请求重放边界 | upstream-error-message.md；backend/internal/service/upstream_error_retry.go |
 | API Key 安全及面板入口 | 哈希存储；创建与轮换时显示原密钥；敏感操作验证；JWT 所属密钥授权的面板图片入口；主组及兜底组快捷选择 | backend/internal/service/api_key_secret.go；backend/internal/server/middleware/panel_api_key_auth.go |
+| 渠道标签 | 管理员可批量标记账号、按请求时归属查看用量与成本分布、补标历史记录及撤销 | [使用说明](channel-tags.md) |
 | 价格与渠道管理 | 模型独立价目同步；默认价拆分；手工价格优先；模型价格与别名适配；账号近期请求及分组页签 | frontend/src/views/admin/ChannelsView.vue；backend/internal/service/billing_service.go |
 | QQ 聊天与群治理 | 验签去重、持久化队列、成员上下文、站点知识与状态查询、自主接话、看图、生图、改图、意图复核、防刷屏与群策略；排队与生成共享截止时间 | backend/internal/qqbot/；qq-bot.md |
 | QQ 账户及运营 | 账户绑定、邮箱确认转账、签到、邀请、抽奖和保底、一次性与周期成长、排行榜、奖励与价格健康通知、成员目录 | backend/internal/qqbot/growth.go；backend/internal/qqbot/lottery.go；qq-bot.md |

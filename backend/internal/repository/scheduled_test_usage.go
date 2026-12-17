@@ -61,13 +61,13 @@ func (r *qualityOperationsRepository) RecordScheduledTestUsage(ctx context.Conte
  (account_id,group_id,quality_group_set_id,request_id,model,requested_model,upstream_model,reasoning_effort,
   inbound_endpoint,http_status,request_type,stream,input_tokens,output_tokens,cache_creation_tokens,cache_read_tokens,
   quality_usage,first_token_ms,duration_ms,created_at,
-  input_cost,output_cost,cache_creation_cost,cache_read_cost,total_cost,actual_cost,account_stats_cost,account_rate_multiplier,billing_mode,long_context_billing_applied,requested_reasoning_effort)
+  input_cost,output_cost,cache_creation_cost,cache_read_cost,total_cost,actual_cost,account_stats_cost,account_rate_multiplier,billing_mode,long_context_billing_applied,requested_reasoning_effort,channel_tag_id)
  VALUES ($1,$2,$3,$4,left($5,100),left($5,100),nullif(left($6,100),''),nullif($7,''),
- $29,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,0,$24,$25,nullif($26,''),$27,nullif($28,''))`,
+ $29,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,0,$24,$25,nullif($26,''),$27,nullif($28,''),$30)`,
 		u.AccountID, group, setID, requestID, u.Model, a.UpstreamModel, u.ReasoningEffort, status, typ, u.Stream, u.Tokens.InputTokens,
 		u.Tokens.OutputTokens, u.Tokens.CacheCreationTokens, u.Tokens.CacheReadTokens, string(raw), ms(a.FirstTokenMS), ms(a.DurationMS), a.StartedAt,
 		u.Cost.InputCost, u.Cost.OutputCost, u.Cost.CacheCreationCost, u.Cost.CacheReadCost, u.Cost.TotalCost, u.AccountStatsCost,
-		u.AccountRateMultiplier, u.Cost.BillingMode, u.Cost.LongContextBillingApplied, u.RequestedReasoningEffort, endpoint)
+		u.AccountRateMultiplier, u.Cost.BillingMode, u.Cost.LongContextBillingApplied, u.RequestedReasoningEffort, endpoint, u.ChannelTagID)
 	if err != nil {
 		return err
 	}

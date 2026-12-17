@@ -130,6 +130,18 @@ describe('UsageFilters — user search dropdown', () => {
     vi.useRealTimers()
   })
 
+  it('discards pending admin searches when the usage view unmounts', async () => {
+    mockAccountsList.mockClear()
+    mockSearchApiKeys.mockClear()
+    const wrapper = mountFilters()
+    for (const input of wrapper.findAll('input[type="text"]')) await input.setValue('private')
+    wrapper.unmount()
+    vi.advanceTimersByTime(300)
+    for (const api of [mockSearchUsers, mockSearchApiKeys, mockAccountsList]) {
+      expect(api).not.toHaveBeenCalled()
+    }
+  })
+
   it('(a) labels deleted users with the i18n badge and (b) sorts active users before deleted ones, (c) selection sets user_id', async () => {
     // Arrange: mock returns deleted FIRST (proves sorting re-orders to active-first)
     mockSearchUsers.mockResolvedValue([
@@ -303,5 +315,37 @@ describe('UsageFilters — native compaction filter', () => {
 
     expect(filters.native_compaction_v2).toBe(true)
     expect(wrapper.emitted('change')).toBeTruthy()
+  })
+})
+
+describe('UsageFilters channel tag scope', () => {
+  it('distinguishes untagged from all, protects cleanup, and hides the filter outside usage and ranking', async () => {
+    const wrapper = mountFilters()
+    await wrapper.setProps({
+      showActions: true,
+      channelTagOptions: [{ value: null, label: 'All' }, { value: 0, label: 'Untagged' }],
+    })
+    const filter = () => wrapper.findComponent('#usage-channel-tag')
+    const cleanup = () => wrapper.get('button.btn-danger')
+    expect(filter().exists()).toBe(true)
+    expect(cleanup().attributes('disabled')).toBeUndefined()
+    filter().vm.$emit('change', 0)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.props('modelValue').channel_tag_id).toBe(0)
+    expect(cleanup().attributes('disabled')).toBeDefined()
+    await cleanup().trigger('click')
+    expect(wrapper.emitted('cleanup')).toBeUndefined()
+    await wrapper.setProps({ mode: 'ranking' })
+    expect(filter().exists()).toBe(true)
+    await wrapper.setProps({ mode: 'errors' })
+    expect(filter().exists()).toBe(false)
+    await wrapper.setProps({ mode: 'cleanup' })
+    expect(filter().exists()).toBe(false)
+    await wrapper.setProps({ mode: 'usage' })
+    filter().vm.$emit('change', null)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.props('modelValue').channel_tag_id).toBeUndefined()
+    expect(cleanup().attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
   })
 })

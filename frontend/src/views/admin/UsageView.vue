@@ -24,6 +24,7 @@
         </div>
         <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <ModelDistributionChart
+            :key="'model-' + breakdownKey"
             v-model:source="modelDistributionSource"
             v-model:metric="modelDistributionMetric"
             :model-stats="requestedModelStats"
@@ -34,9 +35,10 @@
             :show-metric-toggle="true"
             :start-date="startDate"
             :end-date="endDate"
-            :filters="breakdownFilters"
+            :filters="modelBreakdownFilters"
           />
           <GroupDistributionChart
+            :key="'group-' + breakdownKey"
             v-model:metric="groupDistributionMetric"
             :group-stats="groupStats"
             :loading="chartsLoading"
@@ -48,6 +50,7 @@
         </div>
         <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <EndpointDistributionChart
+            :key="'endpoint-' + breakdownKey"
             v-model:source="endpointDistributionSource"
             v-model:metric="endpointDistributionMetric"
             :endpoint-stats="inboundEndpointStats"
@@ -63,9 +66,10 @@
           />
           <TokenUsageTrend :trend-data="trendData" :loading="chartsLoading" />
         </div>
+        <ChannelTagDistribution ref="channelTagCard" :tags="channelTagMap" @details="showChannelTagDetails" />
       </div>
       <!-- 明细区：tab 栏 + 筛选 + 内容收进同一张卡片，消除割裂感 -->
-      <div class="card">
+      <div ref="detailCard" class="card scroll-mt-20">
         <div class="flex flex-wrap items-center border-b border-gray-200 px-2 dark:border-dark-700 sm:px-4">
           <button
             v-for="tab in detailTabs"
@@ -81,9 +85,19 @@
             <Icon :name="tab.icon" size="sm" />
             {{ tab.label }}
           </button>
+          <button
+            v-if="channelTagReturn"
+            type="button"
+            data-testid="return-to-channel-tags"
+            class="ml-auto inline-flex items-center gap-1 px-3 py-2 text-sm font-medium text-primary-600 dark:text-primary-400"
+            @click="returnToChannelTags"
+          >
+            <Icon name="arrowLeft" size="sm" />
+            {{ t('admin.usage.channelTags.back') }}
+          </button>
         </div>
 
-        <UsageFilters v-model="filters" ref="usageFiltersRef" flat :mode="activeTab" class="border-b border-gray-100 dark:border-dark-700/50" :start-date="startDate" :end-date="endDate" :exporting="exporting" :model-options="modelNameOptions" @change="applyFilters" @refresh="refreshData" @reset="resetFilters" @cleanup="openCleanupDialog" @export="exportToExcel">
+        <UsageFilters v-model="filters" ref="usageFiltersRef" flat :mode="activeTab" class="border-b border-gray-100 dark:border-dark-700/50" :start-date="startDate" :end-date="endDate" :exporting="exporting" :model-options="modelNameOptions" :channel-tag-options="channelTagOptions" @change="applyFilters" @refresh="refreshData" @reset="resetFilters" @cleanup="openCleanupDialog" @export="exportToExcel">
           <template #after-reset>
             <div v-if="activeTab !== 'ranking'" class="relative" ref="columnDropdownRef">
               <button
@@ -134,10 +148,24 @@
             @sort="handleSort"
             @userClick="handleUserClick"
             @ipGeoBatchFailed="handleIpGeoBatchFailed"
-          />
+          >
+            <template #cell-channel_tag="{ row }">
+              <span class="inline-flex items-center gap-1.5 text-sm text-gray-900 dark:text-white">
+                <span
+                  v-if="row.channel_tag_id != null"
+                  class="h-2 w-2 shrink-0 rounded-full"
+                  :style="{ backgroundColor: channelTagMap.get(row.channel_tag_id)?.color || '#94a3b8' }"
+                />
+                {{ channelTagName(row.channel_tag_id) }}
+              </span>
+            </template>
+          </UsageTable>
           <Pagination v-if="pagination.total > 0" :page="pagination.page" :total="pagination.total" :page-size="pagination.page_size" @update:page="handlePageChange" @update:pageSize="handlePageSizeChange" />
         </div>
         <div v-show="activeTab === 'errors'" class="overflow-hidden rounded-b-2xl">
+          <p v-if="filters.channel_tag_id != null" class="bg-amber-50 px-4 py-2 text-xs text-amber-800 dark:bg-amber-900/20 dark:text-amber-300">
+            {{ t('admin.usage.channelTags.errorsHint') }}
+          </p>
           <OpsErrorLogTable
             flat
             :rows="errRows" :total="errTotal" :loading="errLoading"
@@ -185,7 +213,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, reactive, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { saveAs } from 'file-saver'
 import { useRoute } from 'vue-router'
@@ -198,6 +226,9 @@ import AppLayout from '@/components/layout/AppLayout.vue'; import Pagination fro
 import UsageStatsCards from '@/components/admin/usage/UsageStatsCards.vue'; import UsageFilters from '@/components/admin/usage/UsageFilters.vue'
 import UsageTable from '@/components/admin/usage/UsageTable.vue'; import UsageExportProgress from '@/components/admin/usage/UsageExportProgress.vue'
 import UserTokenRanking from '@/components/admin/usage/UserTokenRanking.vue'
+import ChannelTagDistribution, { type ChannelTagViewState } from '@/components/admin/usage/ChannelTagDistribution.vue'
+import { listChannelTags, type ChannelTag } from '@/api/admin/channelTags'
+import type { AdminUsageStatsParams, ChannelTagUsage } from '@/api/admin/usage'
 import UsageCleanupDialog from '@/components/admin/usage/UsageCleanupDialog.vue'
 import UserBalanceHistoryModal from '@/components/admin/user/UserBalanceHistoryModal.vue'
 import OpsErrorLogTable from '@/views/admin/ops/components/OpsErrorLogTable.vue'
@@ -246,16 +277,26 @@ const breakdownFilters = computed(() => {
   if (filters.value.user_id) f.user_id = filters.value.user_id
   if (filters.value.api_key_id) f.api_key_id = filters.value.api_key_id
   if (filters.value.account_id) f.account_id = filters.value.account_id
+  if (filters.value.channel_tag_id != null) f.channel_tag_id = filters.value.channel_tag_id
+  if (filters.value.model) f.model = filters.value.model
   if (filters.value.group_id) f.group_id = filters.value.group_id
   if (filters.value.request_type != null) f.request_type = filters.value.request_type
   if (filters.value.native_compaction_v2 != null) f.native_compaction_v2 = filters.value.native_compaction_v2
   if (filters.value.billing_type != null) f.billing_type = filters.value.billing_type
+  if (filters.value.billing_mode) f.billing_mode = filters.value.billing_mode
+  if (filters.value.upstream_model_mismatch != null) f.upstream_model_mismatch = filters.value.upstream_model_mismatch
   return f
 })
 
-const modelNameOptions = computed(() =>
-  Array.from(new Set(requestedModelStats.value.map((m) => m.model).filter(Boolean))).sort()
+// The distribution charts keep their own expanded user rows. Reset them when their scope changes.
+const breakdownKey = computed(() => JSON.stringify([startDate.value, endDate.value, breakdownFilters.value]))
+const modelBreakdownFilters = computed(() =>
+  filters.value.model && modelDistributionSource.value !== 'requested'
+    ? { ...breakdownFilters.value, requested_model: filters.value.model }
+    : breakdownFilters.value
 )
+// A filtered model chart may contain just the selected model. Keep the unfiltered options available.
+const modelNameOptions = ref<string[]>([])
 
 const handleUserClick = async (userId: number) => {
   try {
@@ -301,6 +342,73 @@ const getGranularityForRange = (start: string, end: string): 'day' | 'hour' => {
 const defaultRange = getLast24HoursRangeDates()
 const startDate = ref(defaultRange.start); const endDate = ref(defaultRange.end)
 const filters = ref<AdminUsageQueryParams>({ user_id: undefined, model: undefined, group_id: undefined, request_type: undefined, native_compaction_v2: null, billing_type: null, start_date: startDate.value, end_date: endDate.value })
+const channelTagCard = ref<InstanceType<typeof ChannelTagDistribution> | null>(null)
+const detailCard = ref<HTMLElement | null>(null)
+const channelTags = ref<ChannelTag[]>([])
+let tagListSeq = 0
+const loadChannelTags = async () => {
+  const seq = ++tagListSeq
+  try {
+    const tags = await listChannelTags()
+    if (seq === tagListSeq) channelTags.value = tags ?? []
+  } catch {
+    if (seq === tagListSeq) appStore.showWarning(t('admin.usage.channelTags.labelsUnavailable'))
+  }
+}
+const channelTagMap = computed(() => {
+  const map = new Map([[0, { name: t('admin.usage.channelTags.untagged'), color: '#94a3b8' }]])
+  for (const { id, name, color, archived } of channelTags.value) {
+    map.set(id, { name: archived ? t('admin.usage.channelTags.archived', { name }) : name, color })
+  }
+  return map
+})
+const channelTagName = (id?: number, tags = channelTagMap.value) =>
+  id == null ? '—' : tags.get(id)?.name ?? '#' + id
+const channelTagOptions = computed(() => {
+  const options = Array.from(channelTagMap.value, ([value, tag]) => ({ value, label: tag.name }))
+  const selected = filters.value.channel_tag_id
+  if (selected != null && !channelTagMap.value.has(selected)) options.push({ value: selected, label: '#' + selected })
+  return [{ value: null, label: t('admin.usage.channelTags.all') }, ...options]
+})
+
+const channelTagReturn = ref<{
+  channelTagId?: number
+  accountId?: number
+  accountName: string
+  tab: DetailTab
+  state?: ChannelTagViewState
+} | null>(null)
+
+const showChannelTagDetails = (row: ChannelTagUsage) => {
+  channelTagReturn.value ??= {
+    channelTagId: filters.value.channel_tag_id,
+    accountId: filters.value.account_id,
+    accountName: usageFiltersRef.value?.getAccountKeyword?.() ?? '',
+    tab: activeTab.value,
+    state: channelTagCard.value?.getState(),
+  }
+  filters.value.channel_tag_id = row.channel_tag_id
+  if (row.account_id != null) {
+    filters.value.account_id = row.account_id
+    usageFiltersRef.value?.setAccountKeyword?.(row.account_name || '#' + row.account_id)
+  }
+  activeTab.value = 'usage'
+  reloadFilteredData()
+  void nextTick(() => detailCard.value?.scrollIntoView?.({ block: 'start' }))
+}
+
+const returnToChannelTags = () => {
+  const previous = channelTagReturn.value
+  if (!previous) return
+  channelTagReturn.value = null
+  filters.value.channel_tag_id = previous.channelTagId
+  filters.value.account_id = previous.accountId
+  usageFiltersRef.value?.setAccountKeyword?.(previous.accountName)
+  activeTab.value = previous.tab
+  reloadFilteredData(previous.state)
+  void nextTick(() => channelTagCard.value?.scrollToCard())
+}
+
 const pagination = reactive({ page: 1, page_size: getPersistedPageSize(), total: 0 })
 const sortState = reactive({
   sort_by: 'created_at',
@@ -400,17 +508,35 @@ const loadLogs = async () => {
     if(!c.signal.aborted) { usageLogs.value = res.items; pagination.total = res.total }
   } catch (error: any) { if(error?.name !== 'AbortError') console.error('Failed to load usage logs:', error) } finally { if(abortController === c) loading.value = false }
 }
-const loadStats = async (force = false) => {
+const buildStatsParams = (): AdminUsageStatsParams => {
+  const f = filters.value
+  const stream = f.request_type ? requestTypeToLegacyStream(f.request_type) : f.stream
+  return {
+    start_date: f.start_date || startDate.value,
+    end_date: f.end_date || endDate.value,
+    user_id: f.user_id,
+    model: f.model,
+    api_key_id: f.api_key_id,
+    account_id: f.account_id,
+    channel_tag_id: f.channel_tag_id,
+    group_id: f.group_id,
+    request_type: f.request_type,
+    stream: stream ?? undefined,
+    native_compaction_v2: f.native_compaction_v2,
+    billing_type: f.billing_type,
+    billing_mode: f.billing_mode,
+    upstream_model_mismatch: f.upstream_model_mismatch,
+  }
+}
+
+const loadStats = async (force = false, restore?: ChannelTagViewState) => {
   const seq = ++statsReqSeq
   endpointStatsLoading.value = true
+  const params = buildStatsParams()
+  if (force) params.nocache = 1
+  void channelTagCard.value?.load(params, restore)
   try {
-    const requestType = filters.value.request_type
-    const legacyStream = requestType ? requestTypeToLegacyStream(requestType) : filters.value.stream
-    const s = await adminAPI.usage.getStats({
-      ...filters.value,
-      stream: legacyStream === null ? undefined : legacyStream,
-      ...(force ? { nocache: 1 } : {}),
-    })
+    const s = await adminAPI.usage.getStats(params)
     if (seq !== statsReqSeq) return
     usageStats.value = s
     inboundEndpointStats.value = s.endpoints || []
@@ -442,30 +568,16 @@ const loadModelStats = async (source: ModelDistributionSource, force = false) =>
   const seq = ++modelStatsReqSeq
   modelStatsLoading.value = true
   try {
-    const requestType = filters.value.request_type
-    const legacyStream = requestType ? requestTypeToLegacyStream(requestType) : filters.value.stream
-    const baseParams = {
-      start_date: filters.value.start_date || startDate.value,
-      end_date: filters.value.end_date || endDate.value,
-      user_id: filters.value.user_id,
-      model: filters.value.model,
-      api_key_id: filters.value.api_key_id,
-      account_id: filters.value.account_id,
-      group_id: filters.value.group_id,
-      request_type: requestType,
-      stream: legacyStream === null ? undefined : legacyStream,
-      native_compaction_v2: filters.value.native_compaction_v2,
-      billing_type: filters.value.billing_type,
-	  upstream_model_mismatch: filters.value.upstream_model_mismatch,
-    }
-
-    const response = await adminAPI.dashboard.getModelStats({ ...baseParams, model_source: source })
+    const response = await adminAPI.dashboard.getModelStats({ ...buildStatsParams(), model_source: source })
 
     if (seq !== modelStatsReqSeq) return
 
     const models = response.models || []
     if (source === 'requested') {
       requestedModelStats.value = models
+      if (!filters.value.model) {
+        modelNameOptions.value = Array.from(new Set(models.map((m) => m.model).filter(Boolean))).sort()
+      }
     } else if (source === 'upstream') {
       upstreamModelStats.value = models
     } else {
@@ -492,22 +604,9 @@ const loadChartData = async () => {
   const seq = ++chartReqSeq
   chartsLoading.value = true
   try {
-    const requestType = filters.value.request_type
-    const legacyStream = requestType ? requestTypeToLegacyStream(requestType) : filters.value.stream
     const snapshot = await adminAPI.dashboard.getSnapshotV2({
-      start_date: filters.value.start_date || startDate.value,
-      end_date: filters.value.end_date || endDate.value,
+      ...buildStatsParams(),
       granularity: granularity.value,
-      user_id: filters.value.user_id,
-      model: filters.value.model,
-      api_key_id: filters.value.api_key_id,
-      account_id: filters.value.account_id,
-      group_id: filters.value.group_id,
-      request_type: requestType,
-      stream: legacyStream === null ? undefined : legacyStream,
-      native_compaction_v2: filters.value.native_compaction_v2,
-      billing_type: filters.value.billing_type,
-	  upstream_model_mismatch: filters.value.upstream_model_mismatch,
       include_stats: false,
       include_trend: true,
       include_model_stats: false,
@@ -520,10 +619,20 @@ const loadChartData = async () => {
   } catch (error) { console.error('Failed to load chart data:', error) } finally { if (seq === chartReqSeq) chartsLoading.value = false }
 }
 const applyFilters = () => {
+  channelTagReturn.value = null
+  reloadFilteredData()
+}
+const reloadFilteredData = (restore?: ChannelTagViewState) => {
   pagination.page = 1
+  // A rejected request must not leave rows or totals from a different channel under the new filter.
+  pagination.total = 0
+  usageLogs.value = []
+  usageStats.value = null
+  trendData.value = []
+  groupStats.value = []
   invalidateModelStatsCache()
   loadLogs()
-  loadStats()
+  loadStats(false, restore)
   loadModelStats(modelDistributionSource.value, true)
   loadChartData()
   errPage.value = 1
@@ -536,7 +645,8 @@ const applyFilters = () => {
 const refreshData = () => {
   invalidateModelStatsCache()
   loadLogs()
-  loadStats(true)
+  void loadChannelTags()
+  loadStats(true, channelTagCard.value?.getState())
   loadModelStats(modelDistributionSource.value, true)
   loadChartData()
   if (activeTab.value === 'errors') loadAdminErrors()
@@ -563,7 +673,9 @@ const handleIpGeoBatchFailed = () => {
   appStore.showError(t('usage.ipGeo.batchFailed'))
 }
 const cancelExport = () => exportAbortController?.abort()
-const openCleanupDialog = () => { cleanupDialogVisible.value = true }
+const openCleanupDialog = () => {
+  if (filters.value.channel_tag_id == null) cleanupDialogVisible.value = true
+}
 const getRequestTypeLabel = (log: AdminUsageLog): string => {
   const requestType = resolveUsageRequestType(log)
   if (requestType === 'cyber') return t('usage.cyber')
@@ -578,8 +690,11 @@ const exportToExcel = async () => {
   if (exporting.value) return; exporting.value = true; exportProgress.show = true
   const c = new AbortController(); exportAbortController = c
   try {
+    const params = buildUsageListParams(1, 100, true)
+    const tagNames = channelTagMap.value
     let p = 1; let total = pagination.total; let exportedCount = 0
     const XLSX = await import('xlsx')
+    if (c.signal.aborted) return
     const headers = [
       t('usage.time'), t('admin.usage.user'), t('admin.usage.username'), t('usage.apiKeyFilter'),
       t('admin.usage.account'), t('usage.requestedModel'), t('usage.sentUpstreamModel'), t('usage.upstreamResponseModel'), t('usage.upstreamModelMismatch'), t('usage.requestedReasoningEffort'), t('usage.reasoningEffort'), t('admin.usage.group'),
@@ -592,12 +707,13 @@ const exportToExcel = async () => {
       t('admin.usage.cacheReadCost'), t('admin.usage.cacheCreationCost'),
       t('usage.rate'), t('usage.accountMultiplier'), t('usage.original'), t('usage.userBilled'), t('usage.accountBilled'),
       t('usage.firstToken'), t('usage.duration'),
-      t('admin.usage.requestId'), t('admin.usage.upstreamRequestId'), t('usage.userAgent'), t('admin.usage.ipAddress')
+      t('admin.usage.requestId'), t('admin.usage.upstreamRequestId'), t('usage.userAgent'), t('admin.usage.ipAddress'),
+      t('admin.usage.channelTags.label')
     ]
     const ws = XLSX.utils.aoa_to_sheet([headers])
     while (true) {
       const res = await adminUsageAPI.list(
-        buildUsageListParams(p, 100, true),
+        { ...params, page: p },
         { signal: c.signal }
       )
       if (c.signal.aborted) break; if (p === 1) { total = res.total; exportProgress.total = total }
@@ -615,7 +731,8 @@ const exportToExcel = async () => {
           log.rate_multiplier?.toPrecision(4) || '1.00', log.quality_usage && log.account_rate_multiplier == null ? '' : (log.account_rate_multiplier ?? 1).toPrecision(4),
           formatCost(log.total_cost), log.actual_cost?.toFixed(6) || '0.000000',
           accountBilledCost(log)?.toFixed(6) ?? '', log.first_token_ms ?? '', log.duration_ms,
-          log.request_id || '', log.upstream_request_id || '', log.user_agent || '', log.ip_address || ''
+          log.request_id || '', log.upstream_request_id || '', log.user_agent || '', log.ip_address || '',
+          channelTagName(log.channel_tag_id, tagNames)
         ]
       })
       if (rows.length) {
@@ -629,10 +746,15 @@ const exportToExcel = async () => {
     if(!c.signal.aborted) {
       const wb = XLSX.utils.book_new()
       XLSX.utils.book_append_sheet(wb, ws, 'Usage')
-      saveAs(new Blob([XLSX.write(wb, { bookType: 'xlsx', type: 'array' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `usage_${filters.value.start_date}_to_${filters.value.end_date}.xlsx`)
+      saveAs(new Blob([XLSX.write(wb, { bookType: 'xlsx', type: 'array' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `usage_${params.start_date}_to_${params.end_date}.xlsx`)
       appStore.showSuccess(t('usage.exportSuccess'))
     }
-  } catch (error) { console.error('Failed to export:', error); appStore.showError('Export Failed') }
+  } catch (error) {
+    if (!c.signal.aborted) {
+      console.error('Failed to export:', error)
+      appStore.showError('Export Failed')
+    }
+  }
   finally { if(exportAbortController === c) { exportAbortController = null; exporting.value = false; exportProgress.show = false } }
 }
 
@@ -650,6 +772,7 @@ const allColumns = computed(() => [
   { key: 'username', label: t('admin.usage.username'), sortable: false },
   { key: 'api_key', label: t('usage.apiKeyFilter'), sortable: false },
   { key: 'account', label: t('admin.usage.account'), sortable: false },
+  { key: 'channel_tag', label: t('admin.usage.channelTags.label'), sortable: false },
   { key: 'model', label: t('usage.model'), sortable: true },
   { key: 'reasoning_effort', label: t('usage.reasoningEffort'), sortable: false },
   { key: 'endpoint', label: t('usage.endpoint'), sortable: false },
@@ -873,20 +996,28 @@ const handleColumnClickOutside = (event: MouseEvent) => {
   }
 }
 
+let initialChartTimer: number | undefined
 onMounted(() => {
   applyRouteQueryFilters()
   void loadRouteUserFilterLabel()
+  void loadChannelTags()
   loadLogs()
   loadStats()
   loadModelStats(modelDistributionSource.value, true)
-  window.setTimeout(() => {
+  initialChartTimer = window.setTimeout(() => {
     void loadChartData()
   }, 120)
   loadSavedColumns()
   loadSavedErrColumns()
   document.addEventListener('click', handleColumnClickOutside)
 })
-onUnmounted(() => { abortController?.abort(); exportAbortController?.abort(); document.removeEventListener('click', handleColumnClickOutside) })
+onUnmounted(() => {
+  tagListSeq++
+  window.clearTimeout(initialChartTimer)
+  abortController?.abort()
+  exportAbortController?.abort()
+  document.removeEventListener('click', handleColumnClickOutside)
+})
 
 watch(modelDistributionSource, (source) => {
   void loadModelStats(source)

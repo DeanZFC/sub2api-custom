@@ -3727,6 +3727,10 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 		var requestPayloadHash string
 		var turnStartsMu sync.Mutex
 		turnStarts := make(map[int]time.Time, 4)
+		// The handshake fixes turn one. Later admissions freeze a separate
+		// account for usage so a delayed writer cannot pick up a later tag.
+		firstUsageAccount := *account
+		turnUsageAccounts := make(map[int]*service.Account, 2)
 		recordTurnStart := func(turn int, startedAt time.Time) {
 			if turn <= 0 || startedAt.IsZero() {
 				return
@@ -3735,12 +3739,17 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 			turnStarts[turn] = startedAt
 			turnStartsMu.Unlock()
 		}
-		getTurnStart := func(turn int) time.Time {
+		takeTurnUsage := func(turn int) (time.Time, *service.Account) {
 			turnStartsMu.Lock()
 			startedAt := turnStarts[turn]
+			usageAccount := turnUsageAccounts[turn]
 			delete(turnStarts, turn)
+			delete(turnUsageAccounts, turn)
 			turnStartsMu.Unlock()
-			return startedAt
+			if usageAccount == nil {
+				usageAccount = &firstUsageAccount
+			}
+			return startedAt, usageAccount
 		}
 		// Passthrough rejects overlapping response.create frames, so one immutable
 		// turn-tagged slot preserves the exact mapping used for the in-flight request.
@@ -3928,16 +3937,21 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				if err := h.billingCacheService.CheckBillingEligibility(turnCtx, turnKey.User, turnKey, turnKey.Group, boundSubscription, service.QuotaPlatform(turnCtx, turnKey)); err != nil {
 					return service.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "billing check failed", err)
 				}
-				if _, vetoed, reason := h.gatewayService.AdmitAccountForForward(admissionCtx, account); vetoed {
+				admitted, vetoed, reason := h.gatewayService.AdmitAccountForForward(admissionCtx, account)
+				if vetoed {
 					reqLog.Info("openai.websocket_turn_admission_denied", zap.Int("turn", turn), zap.Int64("account_id", account.ID), zap.String("reason", reason))
 					releaseTurnSlots()
 					return service.NewOpenAIWSClientCloseError(coderws.StatusTryAgainLater, "account is no longer eligible for this connection, please reconnect", nil)
 				}
+				usageAccount := h.gatewayService.WSTurnUsageAccount(admissionCtx, account, admitted)
+				turnStartsMu.Lock()
+				turnUsageAccounts[turn] = usageAccount
+				turnStartsMu.Unlock()
 				latestAdmitted.Store(turnKey)
 				return nil
 			},
 			AfterTurn: func(turn int, result *service.OpenAIForwardResult, turnErr error) {
-				turnStart := getTurnStart(turn)
+				turnStart, usageAccount := takeTurnUsage(turn)
 				cyberBlockBody := takeCyberTurnBody(turn)
 				// 每次 attempt 都清 cyber mark；failover 链结束前保留 recorded guard，
 				// 避免同一逻辑 turn 换号后重复落风控。CyberBlocked 必须在 submit 前
@@ -3968,7 +3982,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				turnUsageFields := turnMapping.ToUsageFields(turnRequestedModel, turnUpstreamModel)
 				turnBillingAPIKey := turnBillingAPIKeys.forTurn(turn, apiKey)
 				cyberMarked := service.GetOpsCyberPolicy(c) != nil
-				h.recordCyberPolicyIfMarked(c, turnBillingAPIKey, account, boundSubscription, turnRequestedModel, turnErr != nil, cyberBlockBody, turnUsageFields, requestPayloadHash)
+				h.recordCyberPolicyIfMarked(c, turnBillingAPIKey, usageAccount, boundSubscription, turnRequestedModel, turnErr != nil, cyberBlockBody, turnUsageFields, requestPayloadHash)
 				cyberBlockedThisConn, cyberBlockPendingAfterFailover = advanceOpenAIWSCyberBlockState(
 					cyberBlockedThisConn,
 					cyberBlockPendingAfterFailover,
@@ -4022,7 +4036,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 						Result:             result,
 						APIKey:             turnBillingAPIKey,
 						User:               turnBillingAPIKey.User,
-						Account:            account,
+						Account:            usageAccount,
 						Subscription:       boundSubscription,
 						InboundEndpoint:    inboundEndpoint,
 						UpstreamEndpoint:   upstreamEndpoint,
@@ -4038,7 +4052,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 						CyberBlocked:       cyberBlocked,
 					}); err != nil {
 						reqLog.Error("openai.websocket_record_usage_failed",
-							zap.Int64("account_id", account.ID),
+							zap.Int64("account_id", usageAccount.ID),
 							zap.String("request_id", result.RequestID),
 							zap.Error(err),
 						)

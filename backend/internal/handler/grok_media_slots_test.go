@@ -203,8 +203,10 @@ func newGrokMediaSlotHandler(t *testing.T, oauth, mismatch bool, platforms ...st
 	gin.SetMode(gin.TestMode)
 	accounts := make([]service.Account, 3)
 	for i := range accounts {
+		tagID := int64(i + 101)
 		accounts[i] = service.Account{ID: int64(i + 1), Platform: service.PlatformGrok, Type: service.AccountTypeAPIKey,
-			Status: service.StatusActive, Schedulable: true, Concurrency: 50, Priority: i,
+			ChannelTagID: &tagID,
+			Status:       service.StatusActive, Schedulable: true, Concurrency: 50, Priority: i,
 			GroupIDs: []int64{24}, Credentials: map[string]any{"api_key": "test-key", "access_token": "test-token"}}
 		if len(platforms) > 0 {
 			accounts[i].Platform = platforms[0]
@@ -414,9 +416,41 @@ func TestGrokMediaVideoCompletionStillClaimsBillingOnce(t *testing.T) {
 		if i == 0 {
 			require.NotNil(t, bill)
 			require.Equal(t, service.StableGrokVideoBillingRequestID("task"), bill.RequestID)
+			// No pending snapshot. A newly applied tag must not affect this task.
+			current := int64(999)
+			require.Nil(t, bill.usageAccount(&service.Account{ChannelTagID: &current}).ChannelTagID)
 		} else {
 			require.Nil(t, bill)
 		}
 	}
 	require.Len(t, bindings.billed, 1)
+}
+
+func assertVideoChannelTagSnapshot(t *testing.T, bill *videoCompletionBilling, owner int64) {
+	t.Helper()
+	require.NotNil(t, bill)
+	currentTag := int64(999)
+	current := &service.Account{ID: owner, ChannelTagID: &currentTag}
+	usage := bill.usageAccount(current)
+	require.Equal(t, owner, usage.ID)
+	require.NotNil(t, usage.ChannelTagID)
+	require.Equal(t, owner+100, *usage.ChannelTagID)
+	require.Equal(t, int64(999), *current.ChannelTagID)
+	body, err := json.Marshal(bill)
+	require.NoError(t, err)
+	require.NotContains(t, string(body), "channel_tag")
+	require.NotContains(t, string(body), "ChannelTag")
+}
+
+func TestGrokMediaVideoChannelTagSnapshot(t *testing.T) {
+	h, _, bindings, _ := newGrokMediaSlotHandler(t, false, false)
+	c, w := grokMediaSlotContext(context.Background(), true)
+	h.GrokVideoGeneration(c)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.NotContains(t, w.Body.String(), "channel_tag")
+	key, _ := middleware2.GetAPIKeyFromContext(c)
+	subject, _ := middleware2.GetAuthSubjectFromContext(c)
+	result := &service.OpenAIForwardResult{ResponseID: "task", VideoCount: 1}
+	bill := prepareGrokVideoCompletionBilling(c.Request.Context(), h, zap.NewNop(), key, subject, "task", result)
+	assertVideoChannelTagSnapshot(t, bill, bindings.owner)
 }

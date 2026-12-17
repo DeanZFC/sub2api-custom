@@ -2,13 +2,13 @@ package admin
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -36,39 +36,17 @@ type dashboardSnapshotV2Response struct {
 	UsersTrend []usagestats.UserUsageTrendPoint `json:"users_trend,omitempty"`
 }
 
-type dashboardSnapshotV2Filters struct {
-	UserID                int64
-	APIKeyID              int64
-	AccountID             int64
-	GroupID               int64
-	Model                 string
-	RequestType           *int16
-	Stream                *bool
-	NativeCompactionV2    *bool
-	BillingType           *int8
-	UpstreamModelMismatch *bool
-}
-
 type dashboardSnapshotV2CacheKey struct {
-	StartTime             string `json:"start_time"`
-	EndTime               string `json:"end_time"`
-	Granularity           string `json:"granularity"`
-	UserID                int64  `json:"user_id"`
-	APIKeyID              int64  `json:"api_key_id"`
-	AccountID             int64  `json:"account_id"`
-	GroupID               int64  `json:"group_id"`
-	Model                 string `json:"model"`
-	RequestType           *int16 `json:"request_type"`
-	Stream                *bool  `json:"stream"`
-	NativeCompactionV2    *bool  `json:"native_compaction_v2"`
-	BillingType           *int8  `json:"billing_type"`
-	UpstreamModelMismatch *bool  `json:"upstream_model_mismatch"`
-	IncludeStats          bool   `json:"include_stats"`
-	IncludeTrend          bool   `json:"include_trend"`
-	IncludeModels         bool   `json:"include_models"`
-	IncludeGroups         bool   `json:"include_groups"`
-	IncludeUsersTrend     bool   `json:"include_users_trend"`
-	UsersTrendLimit       int    `json:"users_trend_limit"`
+	StartTime         string `json:"start_time"`
+	EndTime           string `json:"end_time"`
+	Granularity       string `json:"granularity"`
+	Filters           usagestats.UsageLogFilters
+	IncludeStats      bool `json:"include_stats"`
+	IncludeTrend      bool `json:"include_trend"`
+	IncludeModels     bool `json:"include_models"`
+	IncludeGroups     bool `json:"include_groups"`
+	IncludeUsersTrend bool `json:"include_users_trend"`
+	UsersTrendLimit   int  `json:"users_trend_limit"`
 }
 
 func (h *DashboardHandler) GetSnapshotV2(c *gin.Context) {
@@ -90,34 +68,22 @@ func (h *DashboardHandler) GetSnapshotV2(c *gin.Context) {
 		}
 	}
 
-	filters, err := parseDashboardSnapshotV2Filters(c)
-	if err != nil {
-		response.BadRequest(c, err.Error())
+	filters, ok := parseAdminUsageFilters(c)
+	if !ok {
 		return
 	}
-
-	keyRaw, _ := json.Marshal(dashboardSnapshotV2CacheKey{
-		StartTime:             startTime.UTC().Format(time.RFC3339),
-		EndTime:               endTime.UTC().Format(time.RFC3339),
-		Granularity:           granularity,
-		UserID:                filters.UserID,
-		APIKeyID:              filters.APIKeyID,
-		AccountID:             filters.AccountID,
-		GroupID:               filters.GroupID,
-		Model:                 filters.Model,
-		RequestType:           filters.RequestType,
-		Stream:                filters.Stream,
-		NativeCompactionV2:    filters.NativeCompactionV2,
-		BillingType:           filters.BillingType,
-		UpstreamModelMismatch: filters.UpstreamModelMismatch,
-		IncludeStats:          includeStats,
-		IncludeTrend:          includeTrend,
-		IncludeModels:         includeModels,
-		IncludeGroups:         includeGroups,
-		IncludeUsersTrend:     includeUsersTrend,
-		UsersTrendLimit:       usersTrendLimit,
+	cacheKey := adminUsageCacheKey(filters, dashboardSnapshotV2CacheKey{
+		StartTime:         startTime.UTC().Format(time.RFC3339),
+		EndTime:           endTime.UTC().Format(time.RFC3339),
+		Granularity:       granularity,
+		Filters:           filters,
+		IncludeStats:      includeStats,
+		IncludeTrend:      includeTrend,
+		IncludeModels:     includeModels,
+		IncludeGroups:     includeGroups,
+		IncludeUsersTrend: includeUsersTrend,
+		UsersTrendLimit:   usersTrendLimit,
 	})
-	cacheKey := string(keyRaw)
 
 	cached, hit, err := dashboardSnapshotV2Cache.GetOrLoad(cacheKey, func() (any, error) {
 		return h.buildSnapshotV2Response(
@@ -154,14 +120,14 @@ func (h *DashboardHandler) buildSnapshotV2Response(
 	ctx context.Context,
 	startTime, endTime time.Time,
 	granularity string,
-	filters *dashboardSnapshotV2Filters,
+	filters usagestats.UsageLogFilters,
 	includeStats, includeTrend, includeModels, includeGroups, includeUsersTrend bool,
 	usersTrendLimit int,
 ) (*dashboardSnapshotV2Response, error) {
 	resp := &dashboardSnapshotV2Response{
 		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
 		StartDate:   startTime.Format("2006-01-02"),
-		EndDate:     endTime.Add(-24 * time.Hour).Format("2006-01-02"),
+		EndDate:     endTime.AddDate(0, 0, -1).Format("2006-01-02"),
 		Granularity: granularity,
 	}
 
@@ -177,22 +143,7 @@ func (h *DashboardHandler) buildSnapshotV2Response(
 	}
 
 	if includeTrend {
-		trend, _, err := h.getUsageTrendCached(
-			ctx,
-			startTime,
-			endTime,
-			granularity,
-			filters.UserID,
-			filters.APIKeyID,
-			filters.AccountID,
-			filters.GroupID,
-			filters.Model,
-			filters.RequestType,
-			filters.Stream,
-			filters.NativeCompactionV2,
-			filters.BillingType,
-			filters.UpstreamModelMismatch,
-		)
+		trend, _, err := h.getUsageTrendCached(ctx, startTime, endTime, granularity, filters)
 		if err != nil {
 			return nil, errors.New("failed to get usage trend")
 		}
@@ -200,21 +151,7 @@ func (h *DashboardHandler) buildSnapshotV2Response(
 	}
 
 	if includeModels {
-		models, _, err := h.getModelStatsCached(
-			ctx,
-			startTime,
-			endTime,
-			filters.UserID,
-			filters.APIKeyID,
-			filters.AccountID,
-			filters.GroupID,
-			usagestats.ModelSourceRequested,
-			filters.RequestType,
-			filters.Stream,
-			filters.NativeCompactionV2,
-			filters.BillingType,
-			filters.UpstreamModelMismatch,
-		)
+		models, _, err := h.getModelStatsCached(ctx, startTime, endTime, usagestats.ModelSourceRequested, filters)
 		if err != nil {
 			return nil, errors.New("failed to get model statistics")
 		}
@@ -222,20 +159,7 @@ func (h *DashboardHandler) buildSnapshotV2Response(
 	}
 
 	if includeGroups {
-		groups, _, err := h.getGroupStatsCached(
-			ctx,
-			startTime,
-			endTime,
-			filters.UserID,
-			filters.APIKeyID,
-			filters.AccountID,
-			filters.GroupID,
-			filters.RequestType,
-			filters.Stream,
-			filters.NativeCompactionV2,
-			filters.BillingType,
-			filters.UpstreamModelMismatch,
-		)
+		groups, _, err := h.getGroupStatsCached(ctx, startTime, endTime, filters)
 		if err != nil {
 			return nil, errors.New("failed to get group statistics")
 		}
@@ -253,9 +177,34 @@ func (h *DashboardHandler) buildSnapshotV2Response(
 	return resp, nil
 }
 
-func parseDashboardSnapshotV2Filters(c *gin.Context) (*dashboardSnapshotV2Filters, error) {
-	filters := &dashboardSnapshotV2Filters{
-		Model: strings.TrimSpace(c.Query("model")),
+// Keep the filter set identical across the admin list, cards, charts and drill-down.
+func parseAdminUsageFilters(c *gin.Context) (usagestats.UsageLogFilters, bool) {
+	filters, err := parseDashboardSnapshotV2Filters(c)
+	if err != nil {
+		response.BadRequest(c, err.Error())
+		return usagestats.UsageLogFilters{}, false
+	}
+	if raw, exists := c.GetQuery("channel_tag_id"); exists {
+		if adminaccess.RestrictedFromContext(c.Request.Context()) != nil {
+			response.ErrorFrom(c, service.ErrChannelTagDenied)
+			return usagestats.UsageLogFilters{}, false
+		}
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id < 0 {
+			response.BadRequest(c, "Invalid channel_tag_id")
+			return usagestats.UsageLogFilters{}, false
+		}
+		filters.ChannelTagID = &id
+		c.Header("Cache-Control", "private, no-store")
+	}
+	return *filters, true
+}
+
+func parseDashboardSnapshotV2Filters(c *gin.Context) (*usagestats.UsageLogFilters, error) {
+	filters := &usagestats.UsageLogFilters{
+		BillingMode:       strings.TrimSpace(c.Query("billing_mode")),
+		ModelFilterSource: usagestats.ModelSourceRequested,
+		Model:             strings.TrimSpace(c.Query("model")),
 	}
 
 	if userIDStr := strings.TrimSpace(c.Query("user_id")); userIDStr != "" {

@@ -131,7 +131,7 @@ func (r *accountRepository) Create(ctx context.Context, account *service.Account
 	if scoped := r.accountTransactionScope(ctx); scoped != r {
 		return scoped.Create(ctx, account)
 	}
-	if account != nil && len(account.ProxyIDs) > 1 {
+	if account != nil && (len(account.ProxyIDs) > 1 || (account.ChannelTagID != nil && account.ParentAccountID == nil)) {
 		return r.CreateWithAccountGroups(ctx, account, nil)
 	}
 	if err := createAccountRecord(ctx, r.client, account); err != nil {
@@ -208,6 +208,11 @@ func createAccountRecord(ctx context.Context, client *dbent.Client, account *ser
 	}
 
 	account.ID = created.ID
+	if account.ChannelTagID != nil && account.ParentAccountID == nil {
+		if err := setAccountChannelTag(ctx, client, account.ID, *account.ChannelTagID); err != nil {
+			return err
+		}
+	}
 	account.CreatedAt = created.CreatedAt
 	account.UpdatedAt = created.UpdatedAt
 	if len(account.ProxyIDs) > 1 {
@@ -344,6 +349,10 @@ func (r *accountRepository) GetByIDs(ctx context.Context, ids []int64) ([]*servi
 		return nil, err
 	}
 
+	tags, err := r.loadChannelTagIDs(ctx, accountIDs)
+	if err != nil {
+		return nil, err
+	}
 	proxyPools, err := r.loadAccountProxyPools(ctx, accountIDs)
 	if err != nil {
 		return nil, err
@@ -363,6 +372,7 @@ func (r *accountRepository) GetByIDs(ctx context.Context, ids []int64) ([]*servi
 			continue
 		}
 
+		out.ChannelTagID = tags[entAcc.ID]
 		out.ProxyIDs = proxyPools[entAcc.ID]
 		for _, id := range out.ProxyIDs {
 			if p := poolProxies[id]; p != nil {
@@ -531,6 +541,21 @@ func (r *accountRepository) updateAccount(
 	if err != nil {
 		return translatePersistenceError(err, service.ErrAccountNotFound, nil)
 	}
+	var tagShadows []int64
+	if settings.ChannelTagID != nil {
+		if err := setAccountChannelTag(ctx, client, account.ID, *settings.ChannelTagID); err != nil {
+			return err
+		}
+		tagShadows, err = channelTagShadowIDs(ctx, client, []int64{account.ID})
+		if err != nil {
+			return err
+		}
+		if len(tagShadows) > 0 {
+			if err := enqueueSchedulerOutbox(ctx, client, service.SchedulerOutboxEventAccountBulkChanged, nil, nil, map[string]any{"account_ids": tagShadows}); err != nil {
+				return err
+			}
+		}
+	}
 	if account.ProxyPoolChanged {
 		if err := replaceAccountProxyPool(ctx, client, account.ID, account.ProxyIDs); err != nil {
 			return err
@@ -551,6 +576,9 @@ func (r *accountRepository) updateAccount(
 	// 否则网关在 outbox worker 延迟或异常时仍可能读到旧配置。
 	if contextTx == nil {
 		r.syncSchedulerAccountSnapshot(baseCtx, account.ID)
+	}
+	if len(tagShadows) > 0 {
+		service.AfterAccountCommit(baseCtx, func(committed context.Context) { r.syncSchedulerAccountSnapshots(committed, tagShadows) })
 	}
 	return nil
 }
@@ -1226,7 +1254,7 @@ func (r *accountRepository) accountListFilteredQuery(platform, accountType, stat
 }
 
 func (r *accountRepository) ListWithFilters(ctx context.Context, params pagination.PaginationParams, platform, accountType, status, search string, groupID int64, privacyMode string) ([]service.Account, *pagination.PaginationResult, error) {
-	q := r.accountListFilteredQuery(platform, accountType, status, search, groupID, privacyMode)
+	q := filterAccountChannelTag(ctx, r.accountListFilteredQuery(platform, accountType, status, search, groupID, privacyMode))
 	// Clone before Count so interceptor-appended predicates (SoftDeleteMixin's
 	// deleted_at IS NULL) don't accumulate on the shared builder and pollute the
 	// subsequent list query. Same pattern used in group_repo/promo_code_repo/user_repo
@@ -1279,7 +1307,7 @@ func (r *accountRepository) ListPlatformCounts(ctx context.Context) ([]service.A
 }
 
 func (r *accountRepository) ListAllWithFilters(ctx context.Context, platform, accountType, status, search string, groupID int64, privacyMode string) ([]service.Account, error) {
-	accounts, err := r.accountListFilteredQuery(platform, accountType, status, search, groupID, privacyMode).All(ctx)
+	accounts, err := filterAccountChannelTag(ctx, r.accountListFilteredQuery(platform, accountType, status, search, groupID, privacyMode)).All(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -3762,6 +3790,10 @@ func (r *accountRepository) accountsToService(ctx context.Context, accounts []*d
 		}
 	}
 
+	tags, err := r.loadChannelTagIDs(ctx, accountIDs)
+	if err != nil {
+		return nil, err
+	}
 	proxyPoolByAccount, err := r.loadAccountProxyPools(ctx, accountIDs)
 	if err != nil {
 		return nil, err
@@ -3784,6 +3816,7 @@ func (r *accountRepository) accountsToService(ctx context.Context, accounts []*d
 		if out == nil {
 			continue
 		}
+		out.ChannelTagID = tags[acc.ID]
 		out.ProxyIDs = proxyPoolByAccount[acc.ID]
 		for _, id := range out.ProxyIDs {
 			if p := proxyMap[id]; p != nil {
@@ -4473,8 +4506,17 @@ func (r *accountRepository) ListShadowsByParent(ctx context.Context, parentID in
 		return nil, err
 	}
 	out := make([]*service.Account, 0, len(rows))
+	if len(rows) == 0 {
+		return out, nil
+	}
+	tags, err := r.loadChannelTagIDs(ctx, []int64{parentID})
+	if err != nil {
+		return nil, err
+	}
 	for _, m := range rows {
-		out = append(out, accountEntityToService(m))
+		shadow := accountEntityToService(m)
+		shadow.ChannelTagID = tags[parentID]
+		out = append(out, shadow)
 	}
 	return out, nil
 }

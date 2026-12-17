@@ -61,6 +61,10 @@ func (c *snapshotCache) Get(key string) (snapshotCacheEntry, bool) {
 }
 
 func (c *snapshotCache) Set(key string, payload any) snapshotCacheEntry {
+	return c.setBounded(key, payload, 0)
+}
+
+func (c *snapshotCache) setBounded(key string, payload any, limit int) snapshotCacheEntry {
 	if c == nil {
 		return snapshotCacheEntry{}
 	}
@@ -73,6 +77,21 @@ func (c *snapshotCache) Set(key string, payload any) snapshotCacheEntry {
 		return entry
 	}
 	c.mu.Lock()
+	if limit > 0 && len(c.items) >= limit {
+		now := time.Now()
+		var oldestKey string
+		var oldest time.Time
+		for k, item := range c.items {
+			if !item.ExpiresAt.After(now) {
+				delete(c.items, k)
+			} else if oldest.IsZero() || item.ExpiresAt.Before(oldest) {
+				oldestKey, oldest = k, item.ExpiresAt
+			}
+		}
+		if _, replacing := c.items[key]; !replacing && len(c.items) >= limit {
+			delete(c.items, oldestKey)
+		}
+	}
 	c.items[key] = entry
 	c.mu.Unlock()
 	return entry

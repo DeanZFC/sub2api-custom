@@ -82,6 +82,7 @@ export interface CreateUsageCleanupTaskRequest {
 }
 
 export interface AdminUsageQueryParams extends UsageQueryParams {
+  channel_tag_id?: number
   user_id?: number
   exact_total?: boolean
   billing_mode?: string
@@ -112,29 +113,54 @@ export async function list(
   return data
 }
 
-/**
- * Get usage statistics with optional filters (admin only)
- * @param params - Query parameters for filtering
- * @returns Usage statistics
- */
-export async function getStats(params: {
+export interface AdminUsageStatsParams {
   user_id?: number
   api_key_id?: number
   account_id?: number
+  channel_tag_id?: number
   group_id?: number
   model?: string
   request_type?: UsageRequestType
   stream?: boolean
   native_compaction_v2?: boolean | null
+  billing_type?: number | null
+  billing_mode?: string | null
   upstream_model_mismatch?: boolean
   period?: string
   start_date?: string
   end_date?: string
   timezone?: string
   nocache?: number
-}): Promise<AdminUsageStatsResponse> {
+}
+
+export async function getStats(params: AdminUsageStatsParams): Promise<AdminUsageStatsResponse> {
   const { data } = await apiClient.get<AdminUsageStatsResponse>('/admin/usage/stats', {
     params
+  })
+  return data
+}
+
+export interface ChannelTagUsage {
+  channel_tag_id: number
+  account_count: number
+  requests: number
+  input_tokens: number
+  output_tokens: number
+  cache_tokens: number
+  total_tokens: number
+  actual_cost: number
+  account_cost: number
+  account_id?: number
+  account_name?: string
+}
+
+export async function getChannelTagUsage(
+  params: AdminUsageStatsParams & { breakdown?: 'accounts' },
+  signal?: AbortSignal
+): Promise<{ items: ChannelTagUsage[] }> {
+  const { data } = await apiClient.get<{ items: ChannelTagUsage[] }>('/admin/usage/channel-tags', {
+    params,
+    signal
   })
   return data
 }
@@ -211,6 +237,7 @@ export async function cancelCleanupTask(taskId: number): Promise<{ id: number; s
 export const adminUsageAPI = {
   list,
   getStats,
+  getChannelTagUsage,
   searchUsers,
   searchApiKeys,
   listCleanupTasks,

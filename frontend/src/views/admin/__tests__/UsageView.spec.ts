@@ -3,6 +3,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, ref } from 'vue'
 
 import UsageView from '../UsageView.vue'
+import { getChannelTagUsage, type ChannelTagUsage } from '@/api/admin/usage'
+import { listChannelTags } from '@/api/admin/channelTags'
 
 const { list, exportList, getStats, getSnapshotV2, getById, getModelStats, listErrorLogs, routeQuery, aoaToSheet, sheetAddAoa, saveAs, xlsxWrite } = vi.hoisted(() => {
   vi.stubGlobal('localStorage', {
@@ -68,12 +70,23 @@ vi.mock('@/api/admin', () => ({
 }))
 
 vi.mock('@/api/admin/usage', () => ({
+  getChannelTagUsage: vi.fn().mockResolvedValue({ items: [] }),
   adminUsageAPI: {
 		list: exportList,
   },
 }))
 
+vi.mock('@/api/admin/channelTags', () => ({
+  listChannelTags: vi.fn().mockResolvedValue([]),
+}))
+
 vi.mock('file-saver', () => ({ saveAs }))
+
+vi.mock('vue-chartjs', () => ({
+  Doughnut: { props: ['data'], template: '<div class="chart-data">{{ JSON.stringify(data) }}</div>' },
+  Line: { template: '<div />' },
+  Bar: { template: '<div />' },
+}))
 
 vi.mock('xlsx', () => ({
 	utils: {
@@ -98,7 +111,8 @@ vi.mock('@/stores/app', () => ({
   }),
 }))
 
-vi.mock('@/utils/format', () => ({
+vi.mock('@/utils/format', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/utils/format')>(),
   formatReasoningEffort: (value: string | null | undefined) => value ?? '-',
 }))
 
@@ -122,19 +136,22 @@ const AppLayoutStub = { template: '<div><slot /></div>' }
 const UsageFiltersStub = defineComponent({
   setup(_, { expose }) {
     const userKeyword = ref('')
+    const accountKeyword = ref('')
     let userSearchRevision = 0
     const setUserKeyword = (email: string) => {
       userSearchRevision += 1
       userKeyword.value = email
     }
     expose({
+      getAccountKeyword: () => accountKeyword.value,
+      setAccountKeyword: (name: string) => { accountKeyword.value = name },
       getUserSearchRevision: () => userSearchRevision,
       setUserKeyword,
       simulateUserInput: setUserKeyword,
     })
-    return { userKeyword }
+    return { userKeyword, accountKeyword }
   },
-  template: '<div><span data-test="user-filter-label">{{ userKeyword }}</span><slot name="after-reset" /></div>',
+  template: '<div><span data-test="user-filter-label">{{ userKeyword }}</span><span data-test="account-filter-label">{{ accountKeyword }}</span><slot name="after-reset" /></div>',
 })
 const UsageTableStub = {
   props: ['columns'],
@@ -867,4 +884,188 @@ describe('admin UsageView Excel export', () => {
 			[0, 0.003, 0, 0, 0.002, 0.004],
 		])
 	})
+})
+
+describe('admin UsageView channel tag scope', () => {
+  const base: ChannelTagUsage = {
+    channel_tag_id: 0, account_count: 1, requests: 2, input_tokens: 100, output_tokens: 40,
+    cache_tokens: 10, total_tokens: 150, actual_cost: 0.12, account_cost: 0.07,
+  }
+  beforeEach(() => {
+    vi.useFakeTimers()
+    list.mockReset().mockResolvedValue({ items: [], total: 0, pages: 0 })
+    getStats.mockReset().mockResolvedValue({ total_requests: 2 })
+    getSnapshotV2.mockReset().mockResolvedValue({ trend: [], groups: [] })
+    getModelStats.mockReset().mockResolvedValue({ models: [] })
+    listErrorLogs.mockReset().mockResolvedValue({ items: [], total: 0 })
+    vi.mocked(listChannelTags).mockResolvedValue([
+      { id: 4, name: 'Tag A', color: '#456789', archived: false, account_count: 2 },
+    ])
+    vi.mocked(getChannelTagUsage).mockReset().mockImplementation(async params => ({
+      items: params.breakdown === 'accounts'
+        ? [{ ...base, account_id: 15, account_name: 'Account 15' }]
+        : [base],
+    }))
+  })
+  afterEach(() => {
+    vi.mocked(listChannelTags).mockResolvedValue([])
+    vi.mocked(getChannelTagUsage).mockReset().mockResolvedValue({ items: [] })
+    vi.useRealTimers()
+  })
+
+  it('charts the top eight tags plus untagged and other while sorting and calculating shares over all rows', async () => {
+    const tagged = Array.from({ length: 10 }, (_, index) => ({
+      ...base, channel_tag_id: index + 1, account_cost: index + 1, requests: 10 - index,
+    }))
+    vi.mocked(getChannelTagUsage).mockResolvedValue({ items: [
+      { ...base, requests: 5, account_cost: 5 }, ...tagged, { ...base, channel_tag_id: 11, requests: 0 },
+    ] })
+    const wrapper = mountRouteFilteredUsageView()
+    await flushPromises()
+    const card = wrapper.get('[data-testid="channel-tag-distribution"]')
+    const chart = () => JSON.parse(card.get('.chart-data').text())
+    expect(chart().labels.slice(-2)).toEqual(['admin.usage.channelTags.untagged', 'admin.usage.channelTags.other'])
+    expect(chart().datasets[0].data).toEqual([10, 9, 8, 7, 6, 5, 4, 3, 5, 3])
+    expect(card.findAll('[data-tag-id]')).toHaveLength(11)
+    expect(card.get('[data-tag-id]').attributes('data-tag-id')).toBe('10')
+    expect(card.get('tbody tr').text()).toContain('16.7%')
+    await card.get('[data-metric="requests"]').trigger('click')
+    expect(card.get('[data-tag-id]').attributes('data-tag-id')).toBe('1')
+    expect(chart().labels[0]).toBe('#1')
+    expect(getChannelTagUsage).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('keeps zero-token and zero-cost requests visible with undefined shares, recovering after a failed load', async () => {
+    vi.mocked(getChannelTagUsage)
+      .mockRejectedValueOnce(new Error('network error'))
+      .mockResolvedValue({ items: [{
+        ...base, account_cost: 0, actual_cost: 0, input_tokens: 0, output_tokens: 0, cache_tokens: 0, total_tokens: 0,
+      }] })
+    const wrapper = mountRouteFilteredUsageView()
+    await flushPromises()
+    const card = wrapper.get('[data-testid="channel-tag-distribution"]')
+    expect(card.text()).toContain('admin.usage.channelTags.failedToLoad')
+    await card.findAll('button').find(b => b.text() === 'common.retry')!.trigger('click')
+    await flushPromises()
+    expect(card.get('tbody tr').text()).toContain('—')
+    await card.get('[data-metric="total_tokens"]').trigger('click')
+    expect(card.get('tbody tr').text()).toContain('—')
+    await card.get('[data-metric="requests"]').trigger('click')
+    expect(card.get('tbody tr').text()).toContain('100.0%')
+    wrapper.unmount()
+  })
+
+  it('ignores late account responses after another tag is expanded', async () => {
+    let resolve!: (value: { items: ChannelTagUsage[] }) => void
+    vi.mocked(getChannelTagUsage)
+      .mockResolvedValueOnce({ items: [base, { ...base, channel_tag_id: 4 }] })
+      .mockReturnValueOnce(new Promise(done => { resolve = done }))
+      .mockResolvedValueOnce({ items: [{ ...base, channel_tag_id: 4, account_id: 42, account_name: 'New account' }] })
+    const wrapper = mountRouteFilteredUsageView()
+    await flushPromises()
+    await wrapper.get('[data-tag-id="0"]').trigger('click')
+    await wrapper.get('[data-tag-id="4"]').trigger('click')
+    resolve({ items: [{ ...base, account_id: 1, account_name: 'Old account' }] })
+    await flushPromises()
+    expect(wrapper.text()).toContain('New account')
+    expect(wrapper.text()).not.toContain('Old account')
+    wrapper.unmount()
+  })
+
+  it('uses tag 0 in all usage requests but never in errors or cleanup, and restores the expanded account on return', async () => {
+    const wrapper = mountRouteFilteredUsageView()
+    vi.advanceTimersByTime(120)
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const scope = {
+      model: 'gpt-5.5', user_id: 8, group_id: 3, billing_type: 0, request_type: 'stream',
+      billing_mode: 'token', upstream_model_mismatch: false,
+    }
+    Object.assign(vm.filters, scope)
+    vm.applyFilters()
+    await flushPromises()
+
+    await wrapper.get('[data-metric="requests"]').trigger('click')
+    await wrapper.get('[data-tag-id="0"]').trigger('click')
+    await flushPromises()
+    expect(getChannelTagUsage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ ...scope, breakdown: 'accounts', channel_tag_id: 0 }), expect.anything(),
+    )
+    const account = wrapper.get('[data-testid="channel-tag-distribution"] tbody tr:nth-child(2)')
+    expect(account.text()).toContain('Account 15')
+    await account.get('button').trigger('click')
+    await flushPromises()
+    const filtered = { ...scope, account_id: 15, channel_tag_id: 0 }
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining(filtered), expect.anything())
+    expect(getChannelTagUsage).toHaveBeenLastCalledWith(expect.objectContaining(filtered), expect.anything())
+    for (const call of [getStats, getModelStats, getSnapshotV2]) {
+      expect(call).toHaveBeenLastCalledWith(expect.objectContaining(filtered))
+    }
+    expect(vm.breakdownFilters).toMatchObject(filtered)
+    vm.modelDistributionSource = 'upstream'
+    expect(vm.modelBreakdownFilters).toMatchObject({ ...filtered, requested_model: 'gpt-5.5' })
+    expect(wrapper.get('[data-test="account-filter-label"]').text()).toBe('Account 15')
+    vm.openCleanupDialog()
+    expect(vm.cleanupDialogVisible).toBe(false)
+
+    const tabs = wrapper.findAll('[data-testid="usage-detail-tab"]')
+    await tabs[1].trigger('click')
+    await flushPromises()
+    expect(listErrorLogs.mock.calls[0][0]).not.toHaveProperty('channel_tag_id')
+    expect(wrapper.text()).toContain('admin.usage.channelTags.errorsHint')
+    await tabs[0].trigger('click')
+    expect(vm.filters.channel_tag_id).toBe(0)
+    await wrapper.get('[data-metric="total_tokens"]').trigger('click')
+    await wrapper.get('[data-testid="return-to-channel-tags"]').trigger('click')
+    await flushPromises()
+    expect(vm.filters.channel_tag_id).toBeUndefined()
+    expect(vm.filters.account_id).toBeUndefined()
+    expect(vm.filters.model).toBe(scope.model)
+    expect(wrapper.get('[data-test="account-filter-label"]').text()).toBe('')
+    expect(wrapper.get('[data-metric="requests"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get('[data-tag-id="0"]').attributes('aria-expanded')).toBe('true')
+    wrapper.unmount()
+  })
+
+  it('discards the export if the admin view closes while tagged rows are loading', async () => {
+    let resolve!: (response: unknown) => void
+    exportList.mockReset().mockReturnValue(new Promise(done => { resolve = done }))
+    saveAs.mockClear()
+    const wrapper = mountRouteFilteredUsageView()
+    await flushPromises()
+    const pending = (wrapper.vm as any).exportToExcel()
+    await vi.waitFor(() => expect(exportList).toHaveBeenCalledOnce())
+    const { signal } = exportList.mock.calls[0][1]
+    wrapper.unmount()
+    expect(signal.aborted).toBe(true)
+    resolve({ items: [{ model: 'x', channel_tag_id: 4, total_cost: 1 }], total: 1 })
+    await pending
+    expect(saveAs).not.toHaveBeenCalled()
+  })
+
+  it('exports the same tag selected by the tag-level drilldown and resets the scope', async () => {
+    vi.mocked(getChannelTagUsage).mockResolvedValue({ items: [{ ...base, channel_tag_id: 4 }] })
+    exportList.mockReset().mockResolvedValue({ items: [{ model: 'x', channel_tag_id: 4, total_cost: 1 }], total: 1 })
+    aoaToSheet.mockClear()
+    sheetAddAoa.mockClear()
+    const wrapper = mountRouteFilteredUsageView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await wrapper.get('[data-testid="channel-tag-distribution"] tbody tr td:last-child button').trigger('click')
+    await flushPromises()
+    expect(vm.filters.channel_tag_id).toBe(4)
+    expect(vm.filters.account_id).toBeUndefined()
+    await vm.exportToExcel()
+    expect(exportList).toHaveBeenCalledWith(expect.objectContaining({ channel_tag_id: 4 }), expect.anything())
+    const index = aoaToSheet.mock.calls[0][0][0].indexOf('admin.usage.channelTags.label')
+    expect(index).toBeGreaterThan(0)
+    expect(sheetAddAoa.mock.calls[0][1][0][index]).toBe('Tag A')
+    vm.resetFilters()
+    await flushPromises()
+    expect(vm.filters.channel_tag_id).toBeUndefined()
+    expect(vm.breakdownFilters).not.toHaveProperty('channel_tag_id')
+    expect(wrapper.find('[data-testid="return-to-channel-tags"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
 })

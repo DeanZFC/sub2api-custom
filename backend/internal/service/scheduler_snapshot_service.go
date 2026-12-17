@@ -399,6 +399,12 @@ func (s *SchedulerSnapshotService) GetAccount(ctx context.Context, accountID int
 			}
 		}
 	}()
+	return s.getAccountSnapshot(ctx, accountID)
+}
+
+// getAccountSnapshot reads the persisted account without a separate lookup of
+// performance controls. Only GetAccount should be used for routing decisions.
+func (s *SchedulerSnapshotService) getAccountSnapshot(ctx context.Context, accountID int64) (*Account, error) {
 	if accountID <= 0 {
 		return nil, nil
 	}

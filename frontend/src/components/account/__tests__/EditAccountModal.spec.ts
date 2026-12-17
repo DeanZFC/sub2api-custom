@@ -62,6 +62,7 @@ vi.mock('vue-i18n', async () => {
 })
 
 import EditAccountModal from '../EditAccountModal.vue'
+import ChannelTagPicker from '@/components/admin/account/ChannelTagPicker.vue'
 
 const BaseDialogStub = defineComponent({
   name: 'BaseDialog',
@@ -355,6 +356,28 @@ describe('EditAccountModal', () => {
   })
 
   afterEach(() => vi.useRealTimers())
+
+  it.each([
+    { parent: null, clear: true, expected: 0 },
+    { parent: null, clear: false, expected: undefined },
+    { parent: 42, clear: true, expected: undefined }
+  ])('only sends explicit non-shadow channel tag changes ($parent, $clear)', async ({ parent, clear, expected }) => {
+    const account = { ...buildAccount(), channel_tag_id: 2, parent_account_id: parent }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    await wrapper.setProps({ channelTags: [{ id: 2, name: 'Site A', color: '#123456', archived: false, account_count: 1 }] })
+    const picker = wrapper.getComponent(ChannelTagPicker)
+    expect(picker.props('modelValue')).toBe(2)
+    expect(picker.props('inherited')).toBe(parent !== null)
+    if (clear) picker.vm.$emit('update:modelValue', 0)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    const payload = updateAccountMock.mock.calls[0][1]
+    if (expected === undefined) expect(payload).not.toHaveProperty('channel_tag_id')
+    else expect(payload.channel_tag_id).toBe(expected)
+    wrapper.unmount()
+  })
 
   it('preserves SIWC transport and leaves Codex-only settings out of the edit', async () => {
     const account = buildOpenAIOAuthParentAccount()

@@ -29,6 +29,8 @@
           {{ t('admin.accounts.upstreamBilling.autoSyncGroupHint') }}
         </p>
       </div>
+      <ChannelTagPicker v-if="channelTags" v-model="channelTagId" :tags="channelTags" :inherited="isSparkShadow"
+        @created="emit('tagCreated', $event)" />
       <div>
         <label class="input-label">{{ t('admin.accounts.notes') }}</label>
         <textarea
@@ -3539,6 +3541,8 @@
 </template>
 
 <script setup lang="ts">
+import ChannelTagPicker from '@/components/admin/account/ChannelTagPicker.vue'
+import type { ChannelTag } from '@/api/admin/channelTags'
 import { isSIWCAccount } from '@/utils/siwc'
 import { requestConfirmation } from '@/composables/useDialogRequest'
 import { ref, reactive, computed, watch, nextTick, onBeforeUnmount, onMounted } from 'vue'
@@ -3673,6 +3677,7 @@ import {
 } from '@/composables/useModelWhitelist'
 
 interface Props {
+  channelTags?: ChannelTag[]
   show: boolean
   account: Account | null
   proxies: Proxy[]
@@ -3680,7 +3685,9 @@ interface Props {
 }
 
 const props = defineProps<Props>()
+const channelTagId = ref(0)
 const emit = defineEmits<{
+  tagCreated: [tag: ChannelTag]
   close: []
   updated: [account: Account]
 }>()
@@ -4838,6 +4845,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   mixedChannelWarningDetails.value = null
   mixedChannelWarningRawMessage.value = ''
   mixedChannelWarningAction.value = null
+  channelTagId.value = newAccount.channel_tag_id ?? 0
   form.name = newAccount.name
   form.notes = newAccount.notes || ''
   proxyMode.value = ''
@@ -5950,6 +5958,9 @@ const handleSubmit = async () => {
   }
 
   const updatePayload: Record<string, unknown> = { ...form }
+  if (props.channelTags && !isSparkShadow.value && channelTagId.value !== (props.account.channel_tag_id ?? 0)) {
+    updatePayload.channel_tag_id = channelTagId.value
+  }
   // Only an explicit status edit may override an automatic quality pause
   // that happened while this dialog was open.
   if (form.status === props.account.status) {

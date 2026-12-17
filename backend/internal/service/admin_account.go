@@ -311,6 +311,7 @@ func (s *adminServiceImpl) DuplicateAccount(ctx context.Context, id int64, actor
 	}
 	input := &CreateAccountInput{
 		Name:                  duplicateAccountName(source.Name),
+		ChannelTagID:          cloneAccountValuePointer(source.ChannelTagID),
 		Notes:                 cloneAccountValuePointer(source.Notes),
 		Platform:              source.Platform,
 		Type:                  source.Type,
@@ -536,6 +537,9 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 		Status:      StatusActive,
 		Schedulable: true,
 	}
+	if input.ChannelTagID != nil && *input.ChannelTagID > 0 {
+		account.ChannelTagID = cloneAccountValuePointer(input.ChannelTagID)
+	}
 	groupSync := input.GroupSyncEnabled != nil && *input.GroupSyncEnabled
 	if groupSync && input.ProbeEnabled != nil && !*input.ProbeEnabled {
 		return nil, ErrUpstreamBillingGroupSyncRequiresProbe
@@ -585,6 +589,9 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 }
 
 func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccountInput) (*Account, error) {
+	if err := validateAccountChannelTagEdit(ctx, input.ChannelTagID); err != nil {
+		return nil, err
+	}
 	if input.ProxyMode != "" && len(input.ProxyIDs) == 0 {
 		input.ProxyIDs = nil
 	}
@@ -722,6 +729,9 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 }
 
 func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *UpdateAccountInput) (*Account, error) {
+	if err := validateAccountChannelTagEdit(ctx, input.ChannelTagID); err != nil {
+		return nil, err
+	}
 	if input.ProxyIDs != nil && len(*input.ProxyIDs) == 1 && s.managedProxyID(ctx, &(*input.ProxyIDs)[0]) {
 		input.ProxyID = &(*input.ProxyIDs)[0]
 		input.ProxyIDs = nil
@@ -739,6 +749,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	}
 	if account.IsOVHIPv6Bound() && (input.ProxyID != nil || input.ProxyIDs != nil) && dbent.TxFromContext(ctx) == nil {
 		return s.updateAccountProxyMode(ctx, id, input)
+	}
+	if input.ChannelTagID != nil && account.IsCredentialShadow() {
+		return nil, infraerrors.BadRequest("CHANNEL_TAG_INHERITED", "影子账号的渠道标签跟随母账号，请修改母账号")
 	}
 	if err := prepareSIWCUpdate(ctx, account, input); err != nil {
 		return nil, err
@@ -1121,6 +1134,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if updater != nil {
 		if err := updater.UpdateWithAccountBillingSettings(
 			ctx, account, AccountBillingSettingsUpdate{
+				ChannelTagID: input.ChannelTagID,
 				ProbeEnabled: requestedProbeEnabledUpdate, RateSyncEnabled: requestedRateSyncEnabledUpdate,
 				GroupSyncEnabled: groupSyncUpdate, RateMultiplier: input.RateMultiplier,
 				SetName: input.Name != "", SetNotes: input.Notes != nil,
@@ -1650,6 +1664,12 @@ func (s *adminServiceImpl) resolveBulkUpdateTargetIDs(ctx context.Context, filte
 	}
 
 	groupID := int64(0)
+	if filters.ChannelTagID != nil {
+		if err := validateAccountChannelTagEdit(ctx, filters.ChannelTagID); err != nil {
+			return nil, err
+		}
+		ctx = WithAccountChannelTagFilter(ctx, *filters.ChannelTagID)
+	}
 	switch strings.TrimSpace(filters.Group) {
 	case "":
 	case "ungrouped":
@@ -1898,6 +1918,7 @@ func (s *adminServiceImpl) CreateShadow(ctx context.Context, parentID int64, opt
 		Status:          StatusActive,
 		Credentials:     map[string]any{"model_mapping": defaultSparkShadowModelMapping()},
 		ParentAccountID: &parentID,
+		ChannelTagID:    cloneAccountValuePointer(parent.ChannelTagID),
 		QuotaDimension:  QuotaDimensionSpark,
 		ProxyID:         parent.ProxyID,
 		ProxyIDs:        append([]int64(nil), parent.ProxyIDs...),

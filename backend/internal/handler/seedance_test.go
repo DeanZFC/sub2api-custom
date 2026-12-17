@@ -43,6 +43,7 @@ func TestSeedanceHandlerLifecycleAndOwnership(t *testing.T) {
 	c, w := newContext(http.MethodPost)
 	h.SeedanceTasks(c)
 	require.Equal(t, 200, w.Code, w.Body.String())
+	require.NotContains(t, w.Body.String(), "channel_tag")
 	require.Positive(t, owner)
 	require.Len(t, bindings.pending, 1)
 	slots.assertReleased(t)
@@ -86,6 +87,7 @@ func TestSeedanceHandlerLifecycleAndOwnership(t *testing.T) {
 		billed := prepareSeedanceCompletionBilling(context.Background(), h, key, subject, result.ResponseID, result)
 		if i == 0 {
 			require.NotNil(t, billed)
+			assertVideoChannelTagSnapshot(t, billed, owner)
 			require.Equal(t, "doubao-seedance", billed.BillingModel)
 			require.Equal(t, 12345, billed.Usage.OutputTokens)
 			require.Zero(t, billed.VideoCount)

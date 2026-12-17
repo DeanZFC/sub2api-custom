@@ -191,6 +191,7 @@ issues/
 deploy/docker-compose.updater.json
 
 !docs/channel-quality.md
+!docs/channel-tags.md
 
 !docs/custom-features.md
 !docs/AUTO_UPDATE.md

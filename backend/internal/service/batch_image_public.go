@@ -273,6 +273,7 @@ func (s *BatchImagePublicService) Submit(ctx context.Context, owner BatchImageOw
 		UserID:                  owner.UserID,
 		APIKeyID:                &apiKeyID,
 		AccountID:               &accountID,
+		ChannelTagID:            cloneBatchImageInt64Ptr(account.ChannelTagID),
 		RoutedGroupID:           cloneBatchImageInt64Ptr(routedGroupID),
 		Provider:                provider.Name(),
 		Model:                   normalized.Model,

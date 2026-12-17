@@ -508,6 +508,7 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 			// model/duration/resolution so status can still price if upstream omits them.
 			// Retry once: missing pending causes silent underpricing (status omits resolution).
 			pending := service.GrokVideoPendingBilling{
+				ChannelTagID:         account.ChannelTagID,
 				Model:                requestModel,
 				BillingModel:         firstNonEmptyString(result.BillingModel, requestModel),
 				UpstreamModel:        result.UpstreamModel,
@@ -536,17 +537,17 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		}
 		// Status poll OR content download can observe a successful video.url result.
 		// Both paths share the same claim key so the customer is charged once.
+		var video *videoCompletionBilling
 		if endpoint == service.SeedanceEndpointStatus {
-			if billResult := prepareSeedanceCompletionBilling(requestCtx, h, apiKey, subject, requestID, result); billResult != nil {
-				recordGrokMediaUsage(c, h, reqLog, apiKey, subject, subscription, account, billResult, billResult.Model, body, requestID)
-			}
+			video = prepareSeedanceCompletionBilling(requestCtx, h, apiKey, subject, requestID, result)
 		} else if endpoint == service.GrokMediaEndpointVideoStatus || endpoint == service.GrokMediaEndpointVideoContent {
-			taskID := strings.TrimSpace(requestID)
-			if billResult := prepareGrokVideoCompletionBilling(requestCtx, h, reqLog, apiKey, subject, taskID, result); billResult != nil {
-				recordGrokMediaUsage(c, h, reqLog, apiKey, subject, subscription, account, billResult, billResult.Model, body, taskID)
-			}
+			requestID = strings.TrimSpace(requestID)
+			video = prepareGrokVideoCompletionBilling(requestCtx, h, reqLog, apiKey, subject, requestID, result)
 		} else if shouldRecordGrokMediaUsage(endpoint, requestModel, result) {
 			recordGrokMediaUsage(c, h, reqLog, apiKey, subject, subscription, account, result, requestModel, body, requestID)
+		}
+		if video != nil {
+			recordGrokMediaUsage(c, h, reqLog, apiKey, subject, subscription, video.usageAccount(account), video.OpenAIForwardResult, video.Model, body, requestID)
 		}
 		reqLog.Debug("grok_media.request_completed",
 			zap.Int64("account_id", account.ID),
@@ -619,6 +620,19 @@ func shouldRecordGrokMediaUsage(endpoint service.GrokMediaEndpoint, requestModel
 	return result.ImageCount > 0
 }
 
+type videoCompletionBilling struct {
+	*service.OpenAIForwardResult
+	channelTagID *int64
+}
+
+// Keep the scheduler account and user-facing response untouched. An untagged
+// creation or missing legacy snapshot must stay untagged after reassignment.
+func (v *videoCompletionBilling) usageAccount(current *service.Account) *service.Account {
+	account := *current
+	account.ChannelTagID = v.channelTagID
+	return &account
+}
+
 // prepareGrokVideoCompletionBilling claims one-shot billing for successful video.url
 // observations (status poll or content download). Duration/model prefer status body;
 // resolution uses create-time request (status response does not document resolution).
@@ -630,7 +644,7 @@ func prepareGrokVideoCompletionBilling(
 	subject middleware2.AuthSubject,
 	taskRequestID string,
 	statusResult *service.OpenAIForwardResult,
-) *service.OpenAIForwardResult {
+) *videoCompletionBilling {
 	if h == nil || h.gatewayService == nil || apiKey == nil || statusResult == nil {
 		return nil
 	}
@@ -675,7 +689,9 @@ func prepareGrokVideoCompletionBilling(
 	}
 	// Re-merge with pending: resolution is request-only; model/duration fill gaps.
 	merged := *statusResult
+	billing := &videoCompletionBilling{OpenAIForwardResult: &merged}
 	if pending != nil {
+		billing.channelTagID = pending.ChannelTagID
 		if strings.TrimSpace(merged.Model) == "" {
 			merged.Model = firstNonEmptyString(pending.BillingModel, pending.Model, pending.OriginalModel)
 		}
@@ -721,7 +737,7 @@ func prepareGrokVideoCompletionBilling(
 			merged.Duration = e2e
 		}
 	}
-	return &merged
+	return billing
 }
 
 func firstNonEmptyString(values ...string) string {

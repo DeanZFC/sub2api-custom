@@ -19,7 +19,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
-const usageLogSelectColumns = "id, user_id, api_key_id, account_id, request_id, model, requested_model, upstream_model, upstream_response_model, upstream_model_mismatch, group_id, subscription_id, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, cache_creation_5m_tokens, cache_creation_1h_tokens, image_output_tokens, image_output_cost, image_input_tokens, image_input_cost, input_cost, output_cost, cache_creation_cost, cache_read_cost, total_cost, actual_cost, rate_multiplier, account_rate_multiplier, billing_type, request_type, stream, openai_ws_mode, duration_ms, first_token_ms, user_agent, ip_address, image_count, image_size, image_input_size, image_output_size, image_size_source, image_size_breakdown, video_count, video_resolution, video_duration_seconds, service_tier, reasoning_effort, requested_reasoning_effort, inbound_endpoint, upstream_endpoint, cache_ttl_overridden, long_context_billing_applied, channel_id, model_mapping_chain, billing_tier, billing_mode, account_stats_cost, service_tier_surcharge_waived, upstream_request_id, session_id, native_compaction_v2, cache_creation_30m_tokens, cache_creation_12h_tokens, created_at, http_status, group_price, quality_usage"
+const usageLogSelectColumns = "id, user_id, api_key_id, account_id, request_id, model, requested_model, upstream_model, upstream_response_model, upstream_model_mismatch, group_id, subscription_id, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, cache_creation_5m_tokens, cache_creation_1h_tokens, image_output_tokens, image_output_cost, image_input_tokens, image_input_cost, input_cost, output_cost, cache_creation_cost, cache_read_cost, total_cost, actual_cost, rate_multiplier, account_rate_multiplier, billing_type, request_type, stream, openai_ws_mode, duration_ms, first_token_ms, user_agent, ip_address, image_count, image_size, image_input_size, image_output_size, image_size_source, image_size_breakdown, video_count, video_resolution, video_duration_seconds, service_tier, reasoning_effort, requested_reasoning_effort, inbound_endpoint, upstream_endpoint, cache_ttl_overridden, long_context_billing_applied, channel_id, model_mapping_chain, billing_tier, billing_mode, account_stats_cost, service_tier_surcharge_waived, upstream_request_id, session_id, native_compaction_v2, cache_creation_30m_tokens, cache_creation_12h_tokens, created_at, http_status, group_price, channel_tag_id, quality_usage"
 
 func (r *usageLogRepository) GetByID(ctx context.Context, id int64) (log *service.UsageLog, err error) {
 	query := "SELECT " + usageLogSelectColumns + " FROM usage_logs WHERE id = $1"
@@ -52,15 +52,15 @@ func (r *usageLogRepository) GetByID(ctx context.Context, id int64) (log *servic
 }
 
 func (r *usageLogRepository) ListByUser(ctx context.Context, userID int64, params pagination.PaginationParams) ([]service.UsageLog, *pagination.PaginationResult, error) {
-	return r.listUsageLogsWithPagination(ctx, "WHERE user_id = $1", []any{userID}, params)
+	return r.listUsageLogsWithPagination(ctx, UsageLogFilters{}, "WHERE user_id = $1", []any{userID}, params)
 }
 
 func (r *usageLogRepository) ListByAPIKey(ctx context.Context, apiKeyID int64, params pagination.PaginationParams) ([]service.UsageLog, *pagination.PaginationResult, error) {
-	return r.listUsageLogsWithPagination(ctx, "WHERE api_key_id = $1", []any{apiKeyID}, params)
+	return r.listUsageLogsWithPagination(ctx, UsageLogFilters{}, "WHERE api_key_id = $1", []any{apiKeyID}, params)
 }
 
 func (r *usageLogRepository) ListByAccount(ctx context.Context, accountID int64, params pagination.PaginationParams) ([]service.UsageLog, *pagination.PaginationResult, error) {
-	return r.listUsageLogsWithPagination(ctx, "WHERE account_id = $1", []any{accountID}, params)
+	return r.listUsageLogsWithPagination(ctx, UsageLogFilters{}, "WHERE account_id = $1", []any{accountID}, params)
 }
 
 func (r *usageLogRepository) ListByUserAndTimeRange(ctx context.Context, userID int64, startTime, endTime time.Time) ([]service.UsageLog, *pagination.PaginationResult, error) {
@@ -105,9 +105,9 @@ func (r *usageLogRepository) ListWithFilters(ctx context.Context, params paginat
 		err  error
 	)
 	if shouldUseFastUsageLogTotal(filters) {
-		logs, page, err = r.listUsageLogsWithFastPagination(ctx, whereClause, args, params)
+		logs, page, err = r.listUsageLogsWithFastPagination(ctx, filters, whereClause, args, params)
 	} else {
-		logs, page, err = r.listUsageLogsWithPagination(ctx, whereClause, args, params)
+		logs, page, err = r.listUsageLogsWithPagination(ctx, filters, whereClause, args, params)
 	}
 	if err != nil {
 		return nil, nil, err
@@ -117,6 +117,12 @@ func (r *usageLogRepository) ListWithFilters(ctx context.Context, params paginat
 		return nil, nil, err
 	}
 	return logs, page, nil
+}
+
+// A scheduled probe may belong to several groups. Match it once in the
+// selected group, including in summaries and chart drill-downs.
+func usageGroupCondition(prefix string, pos int) string {
+	return fmt.Sprintf("(%[1]sgroup_id = $%[2]d OR %[1]squality_group_set_id IN (SELECT id FROM channel_quality_group_sets WHERE $%[2]d = ANY(group_ids)))", prefix, pos)
 }
 
 func usageLogConditions(filters UsageLogFilters) ([]string, []any) {
@@ -136,7 +142,7 @@ func usageLogConditions(filters UsageLogFilters) ([]string, []any) {
 		args = append(args, filters.AccountID)
 	}
 	if filters.GroupID > 0 {
-		conditions = append(conditions, fmt.Sprintf("(group_id = $%[1]d OR quality_group_set_id IN (SELECT id FROM channel_quality_group_sets WHERE $%[1]d = ANY(group_ids)))", len(args)+1))
+		conditions = append(conditions, usageGroupCondition("", len(args)+1))
 		args = append(args, filters.GroupID)
 	}
 	if requestID := strings.TrimSpace(filters.RequestID); requestID != "" {
@@ -163,6 +169,10 @@ func usageLogConditions(filters UsageLogFilters) ([]string, []any) {
 		args = append(args, *filters.EndTime)
 	}
 
+	if filters.ChannelTagID != nil {
+		conditions = append(conditions, fmt.Sprintf("effective_channel_tag_id = $%d", len(args)+1))
+		args = append(args, *filters.ChannelTagID)
+	}
 	return conditions, args
 }
 
@@ -181,8 +191,27 @@ func shouldUseFastUsageLogTotal(filters UsageLogFilters) bool {
 	return filters.UserID == 0 && filters.APIKeyID == 0 && filters.AccountID == 0
 }
 
-func (r *usageLogRepository) listUsageLogsWithPagination(ctx context.Context, whereClause string, args []any, params pagination.PaginationParams) ([]service.UsageLog, *pagination.PaginationResult, error) {
-	countQuery := "SELECT COUNT(*) FROM usage_logs " + whereClause
+func usageLogPageSource(f UsageLogFilters) (columns, table string) {
+	table = usageTagTable(f.ChannelTagID, "")
+	expr := "NULL::bigint"
+	if f.ChannelTagID != nil {
+		expr = "effective_channel_tag_id"
+	} else if f.IncludeChannelTag {
+		// Resolve overlays in the projection for just this page. Keep the
+		// unfiltered count and ORDER BY ... LIMIT on the original log table.
+		expr = `COALESCE(channel_tag_id, (
+            SELECT b.channel_tag_id FROM usage_channel_tag_backfills b
+            WHERE b.revoked_at IS NULL AND usage_logs.account_id = ANY(b.account_ids)
+              AND usage_logs.created_at >= b.start_at AND usage_logs.created_at < b.end_at
+              AND (usage_logs.sync_xid IS NULL OR txid_visible_in_snapshot(usage_logs.sync_xid, b.log_snapshot))
+        ), 0)`
+	}
+	return strings.Replace(usageLogSelectColumns, ", channel_tag_id,", ", "+expr+" AS channel_tag_id,", 1), table
+}
+
+func (r *usageLogRepository) listUsageLogsWithPagination(ctx context.Context, filters UsageLogFilters, whereClause string, args []any, params pagination.PaginationParams) ([]service.UsageLog, *pagination.PaginationResult, error) {
+	columns, table := usageLogPageSource(filters)
+	countQuery := "SELECT COUNT(*) FROM " + table + " " + whereClause
 	var total int64
 	if err := scanSingleRow(ctx, r.sql, countQuery, args, &total); err != nil {
 		return nil, nil, err
@@ -191,7 +220,7 @@ func (r *usageLogRepository) listUsageLogsWithPagination(ctx context.Context, wh
 	limitPos := len(args) + 1
 	offsetPos := len(args) + 2
 	listArgs := append(append([]any{}, args...), params.Limit(), params.Offset())
-	query := fmt.Sprintf("SELECT %s FROM usage_logs %s ORDER BY %s LIMIT $%d OFFSET $%d", usageLogSelectColumns, whereClause, usageLogOrderBy(params), limitPos, offsetPos)
+	query := fmt.Sprintf("SELECT %s FROM %s %s ORDER BY %s LIMIT $%d OFFSET $%d", columns, table, whereClause, usageLogOrderBy(params), limitPos, offsetPos)
 	logs, err := r.queryUsageLogs(ctx, query, listArgs...)
 	if err != nil {
 		return nil, nil, err
@@ -199,14 +228,15 @@ func (r *usageLogRepository) listUsageLogsWithPagination(ctx context.Context, wh
 	return logs, paginationResultFromTotal(total, params), nil
 }
 
-func (r *usageLogRepository) listUsageLogsWithFastPagination(ctx context.Context, whereClause string, args []any, params pagination.PaginationParams) ([]service.UsageLog, *pagination.PaginationResult, error) {
+func (r *usageLogRepository) listUsageLogsWithFastPagination(ctx context.Context, filters UsageLogFilters, whereClause string, args []any, params pagination.PaginationParams) ([]service.UsageLog, *pagination.PaginationResult, error) {
+	columns, table := usageLogPageSource(filters)
 	limit := params.Limit()
 	offset := params.Offset()
 
 	limitPos := len(args) + 1
 	offsetPos := len(args) + 2
 	listArgs := append(append([]any{}, args...), limit+1, offset)
-	query := fmt.Sprintf("SELECT %s FROM usage_logs %s ORDER BY %s LIMIT $%d OFFSET $%d", usageLogSelectColumns, whereClause, usageLogOrderBy(params), limitPos, offsetPos)
+	query := fmt.Sprintf("SELECT %s FROM %s %s ORDER BY %s LIMIT $%d OFFSET $%d", columns, table, whereClause, usageLogOrderBy(params), limitPos, offsetPos)
 
 	logs, err := r.queryUsageLogs(ctx, query, listArgs...)
 	if err != nil {
@@ -520,6 +550,7 @@ func scanUsageLog(scanner interface{ Scan(...any) error }) (*service.UsageLog, e
 		cacheCreation12h           int
 		httpStatus                 sql.NullInt64
 		groupPrice                 sql.NullString
+		channelTagID               sql.NullInt64
 		qualityUsage               sql.NullString
 		createdAt                  time.Time
 	)
@@ -593,6 +624,7 @@ func scanUsageLog(scanner interface{ Scan(...any) error }) (*service.UsageLog, e
 		&createdAt,
 		&httpStatus,
 		&groupPrice,
+		&channelTagID,
 		&qualityUsage,
 	); err != nil {
 		return nil, err
@@ -634,6 +666,9 @@ func scanUsageLog(scanner interface{ Scan(...any) error }) (*service.UsageLog, e
 		LongContextBillingApplied:  longContextBillingApplied,
 		ServiceTierSurchargeWaived: serviceTierSurchargeWaived,
 		CreatedAt:                  createdAt,
+	}
+	if channelTagID.Valid {
+		log.ChannelTagID = &channelTagID.Int64
 	}
 	if groupPrice.Valid {
 		if err := json.Unmarshal([]byte(groupPrice.String), &log.GroupPrice); err != nil {

@@ -55,6 +55,7 @@ type LiveCallIdentity struct {
 }
 
 type LiveCallRecord struct {
+	ChannelTagID          *int64 `json:"-"`
 	CallID                string
 	CallHash              string
 	AccountID             int64

@@ -598,6 +598,9 @@ func (c *gatewayCache) SaveLiveCall(ctx context.Context, record *service.LiveCal
 		"inbound_endpoint":        record.InboundEndpoint,
 		"attestation":             record.AttestationCiphertext,
 	}
+	if record.ChannelTagID != nil {
+		values["channel_tag_id"] = *record.ChannelTagID
+	}
 	key := liveCallKey(record.CallHash)
 	pipe := c.rdb.TxPipeline()
 	pipe.HSet(ctx, key, values)
@@ -620,7 +623,12 @@ func (c *gatewayCache) GetLiveCall(ctx context.Context, callHash string) (*servi
 	}
 	createdAt := time.UnixMilli(parseInt("created_at"))
 	expiresAt := time.UnixMilli(parseInt("expires_at"))
+	var tagID *int64
+	if value := parseInt("channel_tag_id"); value > 0 {
+		tagID = &value
+	}
 	return &service.LiveCallRecord{
+		ChannelTagID:          tagID,
 		CallID:                values["call_id"],
 		CallHash:              callHash,
 		AccountID:             parseInt("account_id"),

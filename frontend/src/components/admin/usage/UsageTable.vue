@@ -59,6 +59,10 @@
           <span class="text-sm text-gray-900 dark:text-white">{{ row.account?.name || '-' }}</span>
         </template>
 
+        <template v-if="$slots['cell-channel_tag']" #cell-channel_tag="{ row }">
+          <slot name="cell-channel_tag" :row="row" />
+        </template>
+
         <template #cell-model="{ row }">
           <div class="space-y-0.5 text-xs">
             <div v-if="row.model_mapping_chain && row.model_mapping_chain.includes('→')" class="space-y-0.5">

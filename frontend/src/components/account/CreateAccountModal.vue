@@ -70,6 +70,8 @@
           {{ t('admin.accounts.upstreamBilling.autoSyncGroupHint') }}
         </p>
       </div>
+      <ChannelTagPicker v-if="channelTags" v-model="channelTagId" :tags="channelTags"
+        @created="emit('tagCreated', $event)" />
       <div>
         <label class="input-label">{{ t('admin.accounts.notes') }}</label>
         <textarea
@@ -4406,6 +4408,8 @@
 </template>
 
 <script setup lang="ts">
+import ChannelTagPicker from '@/components/admin/account/ChannelTagPicker.vue'
+import type { ChannelTag } from '@/api/admin/channelTags'
 import { requestConfirmation } from '@/composables/useDialogRequest'
 import { ref, reactive, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -4625,13 +4629,17 @@ const apiKeyValuePlaceholder = computed(() => {
 })
 
 interface Props {
+  channelTags?: ChannelTag[]
   show: boolean
   proxies: Proxy[]
   groups: AdminGroup[]
 }
 
 const props = defineProps<Props>()
+const channelTagId = ref(0)
+const channelTagPayload = computed(() => props.channelTags && channelTagId.value ? { channel_tag_id: channelTagId.value } : {})
 const emit = defineEmits<{
+  tagCreated: [tag: ChannelTag]
   close: []
   created: []
 }>()
@@ -6054,6 +6062,7 @@ const submitCreateAccount = async (payload: CreateAccountRequest) => {
 // Methods
 const resetForm = () => {
   step.value = 1
+  channelTagId.value = 0
   form.name = ''
   form.notes = ''
   form.platform = 'anthropic'
@@ -6721,6 +6730,7 @@ const handleSubmit = async () => {
     ...form,
     ...accountProxyPayload(proxyMode.value, form.proxy_ids),
     group_ids: form.group_ids,
+    ...channelTagPayload.value,
     extra: withUpstreamRequestIdHeader(extra),
     upstream_billing_probe_enabled: upstreamBillingAutoProbeEnabled.value,
     upstream_billing_group_sync_enabled: upstreamGroupSyncEnabled.value,
@@ -6852,6 +6862,7 @@ const createAccountAndFinish = async (
     priority: form.priority,
     rate_multiplier: form.rate_multiplier,
     group_ids: form.group_ids,
+    ...channelTagPayload.value,
     expires_at: form.expires_at,
     // 上游倍率探测对全部 API-key 平台开放（antigravity upstream 走本 helper）；
     // 非 apikey 类型（bedrock/oauth）不传，后端不动作。
@@ -6920,6 +6931,7 @@ const handleGrokValidateRT = async (refreshTokenInput: string) => {
           priority: form.priority,
           rate_multiplier: form.rate_multiplier,
           group_ids: form.group_ids,
+          ...channelTagPayload.value,
           expires_at: form.expires_at,
           auto_pause_on_expired: autoPauseOnExpired.value
         })
@@ -6982,6 +6994,7 @@ const handleGrokImportSSO = async (ssoInput: string) => {
       notes: form.notes || undefined,
       ...accountProxyPayload(proxyMode.value, form.proxy_ids),
       group_ids: form.group_ids,
+      ...channelTagPayload.value,
       credentials,
       concurrency: form.concurrency,
       load_factor: form.load_factor ?? undefined,
@@ -7097,6 +7110,7 @@ const handleGrokAuthorizePassword = async (emailPasswordInput: string) => {
           priority: form.priority,
           rate_multiplier: form.rate_multiplier,
           group_ids: form.group_ids,
+          ...channelTagPayload.value,
           expires_at: form.expires_at,
           auto_pause_on_expired: autoPauseOnExpired.value
         })
@@ -7196,6 +7210,7 @@ const handleOpenAIExchange = async (authCode: string) => {
         priority: form.priority,
         rate_multiplier: form.rate_multiplier,
         group_ids: form.group_ids,
+        ...channelTagPayload.value,
         expires_at: form.expires_at,
         auto_pause_on_expired: autoPauseOnExpired.value
       })
@@ -7301,6 +7316,7 @@ const handleOpenAIImportCodexSession = async (content: string) => {
       priority: form.priority,
       rate_multiplier: form.rate_multiplier,
       group_ids: form.group_ids,
+      ...channelTagPayload.value,
       expires_at: form.expires_at,
       auto_pause_on_expired: autoPauseOnExpired.value,
       credential_extras: Object.keys(credentialExtras).length > 0 ? credentialExtras : undefined,
@@ -7379,6 +7395,7 @@ const handleOpenAIImportCodexPAT = async (accessToken: string) => {
       priority: form.priority,
       rate_multiplier: form.rate_multiplier,
       group_ids: form.group_ids,
+      ...channelTagPayload.value,
       expires_at: form.expires_at,
       auto_pause_on_expired: autoPauseOnExpired.value,
       credential_extras: Object.keys(credentialExtras).length > 0 ? credentialExtras : undefined,
@@ -7477,6 +7494,7 @@ const handleOpenAIBatchRT = async (refreshTokenInput: string, clientId?: string)
             priority: form.priority,
             rate_multiplier: form.rate_multiplier,
             group_ids: form.group_ids,
+            ...channelTagPayload.value,
             expires_at: form.expires_at,
             auto_pause_on_expired: autoPauseOnExpired.value
           })
@@ -7575,6 +7593,7 @@ const handleAntigravityValidateRT = async (refreshTokenInput: string) => {
           priority: form.priority,
           rate_multiplier: form.rate_multiplier,
           group_ids: form.group_ids,
+          ...channelTagPayload.value,
           expires_at: form.expires_at,
           auto_pause_on_expired: autoPauseOnExpired.value
         })
@@ -7956,6 +7975,7 @@ const handleCookieAuth = async (sessionKey: string) => {
           priority: form.priority,
           rate_multiplier: form.rate_multiplier,
           group_ids: form.group_ids,
+          ...channelTagPayload.value,
           expires_at: form.expires_at,
           auto_pause_on_expired: autoPauseOnExpired.value
         })

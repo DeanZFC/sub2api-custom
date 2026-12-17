@@ -45,6 +45,8 @@ export async function getRealtimeMetrics(): Promise<{
 }
 
 export interface TrendParams {
+  channel_tag_id?: number
+  billing_mode?: string | null
   start_date?: string
   end_date?: string
   granularity?: 'day' | 'hour'
@@ -78,6 +80,8 @@ export async function getUsageTrend(params?: TrendParams): Promise<TrendResponse
 }
 
 export interface ModelStatsParams {
+  channel_tag_id?: number
+  billing_mode?: string | null
   start_date?: string
   end_date?: string
   user_id?: number
@@ -110,6 +114,8 @@ export async function getModelStats(params?: ModelStatsParams): Promise<ModelSta
 }
 
 export interface GroupStatsParams {
+  channel_tag_id?: number
+  billing_mode?: string | null
   start_date?: string
   end_date?: string
   user_id?: number
@@ -165,6 +171,10 @@ export async function getGroupStats(params?: GroupStatsParams): Promise<GroupSta
 }
 
 export interface UserBreakdownParams {
+  channel_tag_id?: number
+  requested_model?: string
+  billing_mode?: string | null
+  upstream_model_mismatch?: boolean
   start_date?: string
   end_date?: string
   group_id?: number

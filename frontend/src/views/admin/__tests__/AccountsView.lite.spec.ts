@@ -13,6 +13,8 @@ const {
   getPerformanceStates,
   getBatchTodayStats,
   getBatchUsage,
+  getUpstreamBillingRatesWithEtag,
+  probeUpstreamBilling,
   getUpstreamBillingProbeSettings,
   getAllProxies,
   getAllGroups,
@@ -31,6 +33,8 @@ const {
   getPerformanceStates: vi.fn(),
   getBatchTodayStats: vi.fn(),
   getBatchUsage: vi.fn(),
+  getUpstreamBillingRatesWithEtag: vi.fn(),
+  probeUpstreamBilling: vi.fn(),
   getUpstreamBillingProbeSettings: vi.fn(),
   getAllProxies: vi.fn(),
   getAllGroups: vi.fn(),
@@ -55,6 +59,8 @@ vi.mock('@/api/admin', () => ({
       listWithEtag,
       getBatchTodayStats,
       getBatchUsage,
+      getUpstreamBillingRatesWithEtag,
+      probeUpstreamBilling,
       getUpstreamBillingProbeSettings,
       delete: vi.fn(),
       batchClearError: vi.fn(),
@@ -92,6 +98,8 @@ const DataTableStub = defineComponent({
         <slot name="cell-name" :row="row" :value="row.name" />
         <slot name="cell-groups" :row="row" />
         <slot name="cell-performance" :row="row" />
+        <slot name="cell-upstream_billing_rate" :row="row" />
+        <div data-test="today-stats"><slot name="cell-today_stats" :row="row" /></div>
         <slot name="cell-usage" :row="row" />
         <slot name="cell-actions" :row="row" />
       </div></template>
@@ -189,6 +197,8 @@ describe('admin AccountsView lite account list', () => {
     getById.mockReset().mockResolvedValue(fullAccount)
     getPerformanceStates.mockReset().mockResolvedValue({})
     getBatchTodayStats.mockReset().mockResolvedValue({ stats: {} })
+    getUpstreamBillingRatesWithEtag.mockReset().mockResolvedValue({ notModified: true, data: null })
+    probeUpstreamBilling.mockReset()
     getBatchUsage.mockReset().mockResolvedValue({ usage: { '42': { five_hour: { utilization: 21 }, seven_day: { utilization: 31 } } }, errors: {} })
     getUpstreamBillingProbeSettings.mockReset().mockResolvedValue({ enabled: true })
     getAllProxies.mockReset().mockResolvedValue([])
@@ -426,6 +436,58 @@ describe('admin AccountsView lite account list', () => {
       expect.objectContaining({ signal: expect.any(AbortSignal) })
     )
     wrapper.unmount()
+  })
+
+  it('keeps the last usage on failure and retries only the stats batch, allowing a real zero', async () => {
+    listAccounts.mockResolvedValue({ items: [{ ...listRow, type: 'apikey' }], total: 1, page: 1, page_size: 20, pages: 1 })
+    getBatchTodayStats.mockResolvedValueOnce({ stats: { 42: { requests: 2, tokens: 10, cost: 1.25 } } })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ stats: { 42: { requests: 0, tokens: 0, cost: 0 } } })
+    const wrapper = mountView(true, true)
+    try {
+      await flushPromises()
+      const usage = wrapper.getComponent({ name: 'AccountUsageCell' })
+      expect(usage.text()).toContain('A $1.25')
+      await wrapper.get('[data-test="manual-refresh"]').trigger('click')
+      await flushPromises()
+      const status = usage.get('[data-testid="today-stats-error"]')
+      expect(status.text()).toContain('admin.accounts.stats.refreshFailedAt')
+      expect(status.text()).toContain('admin.accounts.stats.lastUpdatedAt')
+      expect(usage.text()).toContain('A $1.25')
+      listAccounts.mockClear()
+      await status.get('button').trigger('click')
+      await flushPromises()
+      expect(getBatchTodayStats).toHaveBeenCalledTimes(3)
+      expect(getBatchTodayStats).toHaveBeenLastCalledWith([42], expect.any(AbortSignal))
+      expect(listAccounts).not.toHaveBeenCalled()
+      expect(usage.find('[data-testid="today-stats-error"]').exists()).toBe(false)
+      expect(usage.text()).toContain('A $0.00')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('fetches stats when a rate update moves a new account onto the page', async () => {
+    getBatchTodayStats.mockResolvedValueOnce({ stats: { 42: { requests: 2, tokens: 10, cost: 1.25 } } })
+      .mockRejectedValueOnce(new Error('offline'))
+    probeUpstreamBilling.mockResolvedValueOnce({ snapshot: { status: 'ok' } })
+    getUpstreamBillingRatesWithEtag.mockResolvedValueOnce({
+      notModified: false, data: { items: [{ account_id: 43 }], total: 1 }
+    })
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      listAccounts.mockResolvedValueOnce({ items: [{ ...listRow, id: 43 }], total: 1, page: 1, page_size: 20, pages: 1 })
+      wrapper.getComponent({ name: 'UpstreamBillingRateCell' }).vm.$emit('probe')
+      await flushPromises()
+      expect(getBatchTodayStats).toHaveBeenLastCalledWith([43], expect.any(AbortSignal))
+      const status = wrapper.get('[data-test="today-stats"] [data-testid="today-stats-error"]')
+      expect(status.text()).toContain('admin.accounts.stats.refreshFailedAt')
+      expect(status.text()).not.toContain('admin.accounts.stats.lastUpdatedAt')
+      expect(wrapper.findComponent({ name: 'AccountTodayStatsCell' }).exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
   })
 
   it('keeps existing rows mounted and busy while a manual list refresh is pending', async () => {

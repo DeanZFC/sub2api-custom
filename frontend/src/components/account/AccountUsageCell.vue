@@ -230,6 +230,7 @@
 
     <!-- Antigravity OAuth accounts: fetch usage from API -->
     <template v-else-if="account.platform === 'antigravity' && account.type === 'oauth'">
+      <slot name="today-stats-error" />
       <div v-if="todayStats" class="mb-1 text-[10px] text-gray-500 dark:text-gray-400">
         {{ formatKeyRequests }} req · {{ formatKeyTokens }} ·
         <span :title="t('usage.accountBilled')">A ${{ formatKeyCost }}</span>
@@ -609,6 +610,7 @@
 
       <!-- Usage data or unlimited flow -->
       <div class="space-y-1">
+        <slot v-if="showGeminiTodayStats" name="today-stats-error" />
         <div
           v-if="showGeminiTodayStats && todayStats"
           class="mb-0.5 flex items-center"
@@ -723,6 +725,7 @@
         @updated="handleOpenCodeGoUsageUpdated"
       />
       <!-- Today stats row (requests, tokens, cost, user_cost) -->
+      <slot name="today-stats-error" />
       <div
         v-if="todayStats"
         class="mb-0.5 flex items-center"
@@ -780,7 +783,7 @@
 
       <!-- No data at all -->
       <div
-        v-if="!todayStats && !todayStatsLoading && !hasApiKeyQuota && !account.ollama_cloud_usage && !account.opencode_go_usage?.eligible"
+        v-if="!todayStats && !todayStatsLoading && !$slots['today-stats-error'] && !hasApiKeyQuota && !account.ollama_cloud_usage && !account.opencode_go_usage?.eligible"
         class="text-xs text-gray-400"
       >-</div>
     </div>

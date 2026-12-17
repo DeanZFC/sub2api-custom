@@ -263,15 +263,16 @@ func (h *GrokOAuthHandler) ReconcileOAuthAccounts(c *gin.Context) {
 
 func (h *GrokOAuthHandler) CreateAccountFromOAuth(c *gin.Context) {
 	var req struct {
-		SessionID   string  `json:"session_id" binding:"required"`
-		Code        string  `json:"code" binding:"required"`
-		State       string  `json:"state"`
-		RedirectURI string  `json:"redirect_uri"`
-		ProxyID     *int64  `json:"proxy_id"`
-		Name        string  `json:"name"`
-		Concurrency int     `json:"concurrency"`
-		Priority    int     `json:"priority"`
-		GroupIDs    []int64 `json:"group_ids"`
+		ChannelTagID *int64  `json:"channel_tag_id,omitempty" binding:"omitempty,gte=0"`
+		SessionID    string  `json:"session_id" binding:"required"`
+		Code         string  `json:"code" binding:"required"`
+		State        string  `json:"state"`
+		RedirectURI  string  `json:"redirect_uri"`
+		ProxyID      *int64  `json:"proxy_id"`
+		Name         string  `json:"name"`
+		Concurrency  int     `json:"concurrency"`
+		Priority     int     `json:"priority"`
+		GroupIDs     []int64 `json:"group_ids"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "Invalid request: "+err.Error())
@@ -299,14 +300,15 @@ func (h *GrokOAuthHandler) CreateAccountFromOAuth(c *gin.Context) {
 	}
 
 	account, err := h.adminService.CreateAccount(c.Request.Context(), &service.CreateAccountInput{
-		Name:        name,
-		Platform:    service.PlatformGrok,
-		Type:        service.AccountTypeOAuth,
-		Credentials: credentials,
-		ProxyID:     req.ProxyID,
-		Concurrency: req.Concurrency,
-		Priority:    req.Priority,
-		GroupIDs:    req.GroupIDs,
+		ChannelTagID: req.ChannelTagID,
+		Name:         name,
+		Platform:     service.PlatformGrok,
+		Type:         service.AccountTypeOAuth,
+		Credentials:  credentials,
+		ProxyID:      req.ProxyID,
+		Concurrency:  req.Concurrency,
+		Priority:     req.Priority,
+		GroupIDs:     req.GroupIDs,
 	})
 	if err != nil {
 		response.ErrorFrom(c, err)
@@ -317,6 +319,7 @@ func (h *GrokOAuthHandler) CreateAccountFromOAuth(c *gin.Context) {
 }
 
 type GrokSSOToOAuthRequest struct {
+	ChannelTagID       *int64         `json:"channel_tag_id,omitempty" binding:"omitempty,gte=0"`
 	ProxyMode          string         `json:"proxy_mode"`
 	SSOTokens          []string       `json:"sso_tokens"`
 	SSOToken           string         `json:"sso_token"`
@@ -446,6 +449,7 @@ func (h *GrokOAuthHandler) createAccountFromSSOToken(ctx context.Context, req Gr
 	name := grokSSOImportAccountName(req.Name, tokenInfo, index, total)
 	expiresAt, autoPauseOnExpired := grokSSOImportExpiry(req.ExpiresAt, req.AutoPauseOnExpired, tokenInfo)
 	account, err := h.adminService.CreateAccount(ctx, &service.CreateAccountInput{
+		ChannelTagID:       req.ChannelTagID,
 		Name:               name,
 		Notes:              req.Notes,
 		Platform:           service.PlatformGrok,

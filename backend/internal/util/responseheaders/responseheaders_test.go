@@ -2,10 +2,43 @@ package responseheaders
 
 import (
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 )
+
+func TestWriteFilteredHeadersReplacesRetryValuesAndKeepsGatewayVary(t *testing.T) {
+	dst := http.Header{"Vary": {"Origin"}, "X-Gateway": {"keep"}}
+	first := http.Header{
+		"Date":                           {"Wed, 16 Dec 2026 04:00:00 GMT"},
+		"X-Request-Id":                   {"req-1"},
+		"X-Ratelimit-Remaining-Requests": {"0"},
+		"Vary":                           {"Accept-Encoding"},
+	}
+	second := http.Header{
+		"Date":                           {"Wed, 16 Dec 2026 04:01:00 GMT"},
+		"X-Request-Id":                   {"req-2"},
+		"X-Ratelimit-Remaining-Requests": {"100"},
+		"Vary":                           {"origin, Accept-Encoding", "ACCEPT-ENCODING"},
+		"Www-Authenticate":               {"first", "second"},
+		"X-Upstream-Unknown":             {"discard"},
+	}
+	WriteFilteredHeaders(dst, first, nil)
+	WriteFilteredHeaders(dst, second, nil)
+	WriteFilteredHeaders(dst, second, nil)
+	for _, key := range []string{"Date", "X-Request-Id", "X-Ratelimit-Remaining-Requests", "Www-Authenticate"} {
+		if got := dst.Values(key); !slices.Equal(got, second.Values(key)) {
+			t.Errorf("%s: got %v, expected %v", key, got, second.Values(key))
+		}
+	}
+	if got := dst.Values("Vary"); !slices.Equal(got, []string{"Origin", "Accept-Encoding"}) {
+		t.Errorf("unexpected Vary values: %v", got)
+	}
+	if dst.Get("X-Gateway") != "keep" || dst.Get("X-Upstream-Unknown") != "" {
+		t.Fatalf("gateway headers or allowlist changed: %v", dst)
+	}
+}
 
 func TestFilterHeadersDisabledUsesDefaultAllowlist(t *testing.T) {
 	src := http.Header{}

@@ -111,8 +111,35 @@ func FilterHeaders(src http.Header, filter *CompiledHeaderFilter) http.Header {
 }
 
 func WriteFilteredHeaders(dst http.Header, src http.Header, filter *CompiledHeaderFilter) {
-	filtered := FilterHeaders(src, filter)
+	ApplyFilteredHeaders(dst, FilterHeaders(src, filter))
+}
+
+// ApplyFilteredHeaders commits an already filtered attempt, including headers
+// staged until the first output. Replace the whole value list for each field
+// so a retry cannot append a second request ID, date or rate limit.
+func ApplyFilteredHeaders(dst, filtered http.Header) {
 	for key, values := range filtered {
+		if strings.EqualFold(key, "Vary") {
+			// CORS middleware may already have varied this response on Origin.
+			// Vary is a list of field names, including comma-separated values.
+			seen := make(map[string]bool)
+			previous := dst.Values("Vary")
+			dst.Del("Vary")
+			for _, fields := range [][]string{previous, values} {
+				for _, field := range fields {
+					for token := range strings.SplitSeq(field, ",") {
+						token = strings.TrimSpace(token)
+						name := strings.ToLower(token)
+						if name != "" && !seen[name] {
+							seen[name] = true
+							dst.Add("Vary", token)
+						}
+					}
+				}
+			}
+			continue
+		}
+		dst.Del(key)
 		for _, value := range values {
 			dst.Add(key, value)
 		}

@@ -1191,12 +1191,20 @@ func schedulerCachePayload(val any) (string, error) {
 	}
 }
 
+// Persist attribution only in the internal scheduler payload. Generic account JSON
+// must never reveal supplier data to a user or a restricted admin key.
+type schedulerAccountPayload struct {
+	service.Account
+	ChannelTagID *int64 `json:"ChannelTagID,omitempty"`
+}
+
 func decodeCachedAccountPayload(payload string) (*service.Account, error) {
-	var account service.Account
+	var account schedulerAccountPayload
 	if err := json.Unmarshal([]byte(payload), &account); err != nil {
 		return nil, err
 	}
-	return &account, nil
+	account.Account.ChannelTagID = account.ChannelTagID
+	return &account.Account, nil
 }
 
 // schedulerAccountCacheWrite 是一个已编码、待写入的账号载荷。
@@ -1489,11 +1497,11 @@ func marshalSchedulerCacheAccount(account service.Account) ([]byte, []byte, erro
 	// group objects (also repeated in AccountGroups). Keep the caller's graph intact.
 	account.Groups = nil
 	account.AccountGroups = filterSchedulerAccountGroups(account.AccountGroups)
-	fullPayload, err := json.Marshal(account)
+	fullPayload, err := json.Marshal(schedulerAccountPayload{Account: account, ChannelTagID: account.ChannelTagID})
 	if err != nil {
 		return nil, nil, fmt.Errorf("marshal account: %w", err)
 	}
-	metaPayload, err := json.Marshal(buildSchedulerMetadataAccount(account))
+	metaPayload, err := json.Marshal(schedulerAccountPayload{Account: buildSchedulerMetadataAccount(account), ChannelTagID: account.ChannelTagID})
 	if err != nil {
 		return nil, nil, fmt.Errorf("marshal account metadata: %w", err)
 	}
@@ -1544,6 +1552,7 @@ func buildSchedulerMetadataAccount(account service.Account) service.Account {
 		LoadFactor:              account.LoadFactor,
 		Priority:                account.Priority,
 		RateMultiplier:          account.RateMultiplier,
+		ChannelTagID:            account.ChannelTagID,
 		Status:                  account.Status,
 		LastUsedAt:              account.LastUsedAt,
 		ExpiresAt:               account.ExpiresAt,

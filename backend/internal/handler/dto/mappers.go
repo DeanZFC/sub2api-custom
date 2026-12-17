@@ -723,7 +723,6 @@ func usageLogFromServiceUser(l *service.UsageLog) UsageLog {
 		ID:                         l.ID,
 		UserID:                     l.UserID,
 		APIKeyID:                   l.APIKeyID,
-		AccountID:                  l.AccountID,
 		RequestID:                  l.RequestID,
 		HTTPStatus:                 l.HTTPStatus,
 		Model:                      requestedModel,
@@ -825,6 +824,8 @@ func UsageLogFromServiceAdmin(l *service.UsageLog) *AdminUsageLog {
 	usageLog := usageLogFromServiceUser(l)
 	usageLog.UpstreamEndpoint = l.UpstreamEndpoint
 	return &AdminUsageLog{
+		AccountID:               l.AccountID,
+		ChannelTagID:            l.ChannelTagID,
 		UsageLog:                usageLog,
 		QualityUsage:            l.QualityUsage,
 		UpstreamModel:           l.UpstreamModel,

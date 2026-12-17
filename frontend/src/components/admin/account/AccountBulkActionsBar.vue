@@ -44,6 +44,12 @@
     </div>
     <div class="flex flex-wrap gap-2">
       <template v-if="selectedIds.length > 0">
+        <button v-if="channelTagsEnabled" :disabled="selectingAll" class="btn btn-secondary btn-sm" @click="$emit('assign-tag')">
+          {{ t('admin.accounts.channelTag.assign') }}
+        </button>
+        <button v-if="channelTagsEnabled" :disabled="selectingAll" class="btn btn-secondary btn-sm" @click="$emit('backfill-tag')">
+          {{ t('admin.accounts.channelTag.backfill') }}
+        </button>
         <button @click="$emit('delete')" class="btn btn-danger btn-sm">{{ t('admin.accounts.bulkActions.delete') }}</button>
         <button @click="$emit('reset-status')" class="btn btn-secondary btn-sm">{{ t('admin.accounts.bulkActions.resetStatus') }}</button>
         <button @click="$emit('refresh-token')" class="btn btn-secondary btn-sm">{{ t('admin.accounts.bulkActions.refreshToken') }}</button>
@@ -72,6 +78,7 @@ import { useI18n } from 'vue-i18n'
 
 defineProps<{
   selectedIds: number[]
+  channelTagsEnabled?: boolean
   totalResults: number
   selectingAll: boolean
   allResultsSelected: boolean
@@ -79,6 +86,8 @@ defineProps<{
 }>()
 
 defineEmits([
+  'assign-tag',
+  'backfill-tag',
   'delete',
   'edit-selected',
   'edit-filtered',

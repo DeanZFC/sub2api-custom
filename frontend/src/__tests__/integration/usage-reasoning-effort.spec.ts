@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { defineComponent } from 'vue'
+import { defineComponent, reactive } from 'vue'
 
 import UserUsageView from '@/views/user/UsageView.vue'
-import AdminUsageView from '@/views/admin/UsageView.vue'
+import AdminUsageView from '@/views/admin/UsageRoute.vue'
+import { listChannelTags } from '@/api/admin/channelTags'
+import { getChannelTagUsage } from '@/api/admin/usage'
 
 const {
   userQuery,
@@ -109,14 +111,22 @@ vi.mock('@/api/admin', () => ({
 }))
 
 vi.mock('@/api/admin/usage', () => ({
+  getChannelTagUsage: vi.fn().mockResolvedValue({ items: [] }),
   adminUsageAPI: {
     list: adminList,
   },
 }))
 
+vi.mock('@/api/admin/channelTags', () => ({
+  listChannelTags: vi.fn().mockResolvedValue([{ id: 11, name: 'Private channel', color: '#22c55e', archived: false }]),
+}))
+
 vi.mock('@/api/admin/ops', () => ({
   listErrorLogs,
 }))
+
+const auth = reactive({ isAuthenticated: true, isAdmin: true, user: { id: 1 } })
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
@@ -190,6 +200,7 @@ const userMappedLog = {
 
 const adminMappedLog = {
   ...userMappedLog,
+  channel_tag_id: 11,
   request_id: 'req-admin-mapped',
   user_id: 7,
   user: { email: 'liu.jialin@code-dance.com' },
@@ -219,6 +230,9 @@ function reasoningCellText(wrapper: ReturnType<typeof mount>): string {
 describe('usage reasoning effort page display', () => {
   beforeEach(() => {
     localStorage.clear()
+    Object.assign(auth, { isAuthenticated: true, isAdmin: true, user: { id: 1 } })
+    vi.mocked(listChannelTags).mockClear()
+    vi.mocked(getChannelTagUsage).mockClear()
     userQuery.mockReset().mockResolvedValue({ items: [userMappedLog], total: 1, pages: 1 })
     userGetStats.mockReset().mockResolvedValue(emptyStats)
     userGetDashboardModels.mockReset().mockResolvedValue({ models: [], start_date: '2026-08-25', end_date: '2026-08-25' })
@@ -256,6 +270,69 @@ describe('usage reasoning effort page display', () => {
     expect(cell).not.toContain('XHigh')
     expect(cell).not.toContain('↳')
     expect(wrapper.text()).not.toContain('XHigh')
+  })
+
+  it('keeps tag requests and the shared usage table column on the admin page only', async () => {
+    const admin = mount(AdminUsageView, {
+      global: { stubs: {
+        ...sharedPageStubs, UsageFilters: adminFiltersStub, UsageExportProgress: true,
+        UsageCleanupDialog: true, UserBalanceHistoryModal: true, UserTokenRanking: true,
+        OpsErrorLogTable: true, OpsErrorDetailModal: true,
+      } },
+    })
+    await flushPromises()
+    expect(admin.text()).toContain('Private channel')
+    expect(admin.find('[data-testid="channel-tag-distribution"]').exists()).toBe(true)
+    const signal = vi.mocked(getChannelTagUsage).mock.calls[0][1]
+    auth.isAdmin = false
+    await flushPromises()
+    expect(signal?.aborted).toBe(true)
+    expect(admin.text()).toBe('')
+    expect(admin.find('[data-testid="channel-tag-distribution"]').exists()).toBe(false)
+    admin.unmount()
+    vi.mocked(listChannelTags).mockClear()
+    vi.mocked(getChannelTagUsage).mockClear()
+
+    const user = mount(UserUsageView, { global: { stubs: sharedPageStubs } })
+    await flushPromises()
+    expect(listChannelTags).not.toHaveBeenCalled()
+    expect(getChannelTagUsage).not.toHaveBeenCalled()
+    for (const api of [userQuery, userGetStats, userGetDashboardModels, userGetDashboardSnapshotV2]) {
+      for (const [params] of api.mock.calls) expect(params).not.toHaveProperty('channel_tag_id')
+    }
+    expect(user.find('[data-testid="channel-tag-distribution"]').exists()).toBe(false)
+    expect(user.text()).not.toContain('Private channel')
+    expect(user.text()).not.toContain('admin.usage.channelTags')
+    user.unmount()
+  })
+
+  it('does not mount admin usage for an ordinary account or reuse tags after changing accounts', async () => {
+    auth.isAdmin = false
+    const page = mount(AdminUsageView, {
+      global: { stubs: {
+        ...sharedPageStubs, UsageFilters: adminFiltersStub, UsageExportProgress: true,
+        UsageCleanupDialog: true, UserBalanceHistoryModal: true, UserTokenRanking: true,
+        OpsErrorLogTable: true, OpsErrorDetailModal: true,
+      } },
+    })
+    await flushPromises()
+    expect(page.text()).toBe('')
+    for (const api of [adminList, adminGetStats, listChannelTags, getChannelTagUsage]) {
+      expect(api).not.toHaveBeenCalled()
+    }
+    auth.isAdmin = true
+    await flushPromises()
+    expect(page.text()).toContain('Private channel')
+
+    vi.mocked(listChannelTags).mockResolvedValueOnce([])
+    auth.user.id = 2
+    await flushPromises()
+    expect(listChannelTags).toHaveBeenCalledTimes(2)
+    expect(page.text()).not.toContain('Private channel')
+    auth.isAuthenticated = false
+    await flushPromises()
+    expect(page.text()).toBe('')
+    page.unmount()
   })
 
   it('admin usage page shows requested and mapped effort after the column is enabled', async () => {

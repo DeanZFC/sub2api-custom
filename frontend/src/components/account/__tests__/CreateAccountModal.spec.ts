@@ -82,6 +82,7 @@ vi.mock('vue-i18n', async () => {
 })
 
 import CreateAccountModal from '../CreateAccountModal.vue'
+import ChannelTagPicker from '@/components/admin/account/ChannelTagPicker.vue'
 import { adminAPI } from '@/api/admin'
 
 const BaseDialogStub = defineComponent({
@@ -248,6 +249,22 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
   })
 
   afterEach(() => vi.useRealTimers())
+
+  it('sends a chosen channel tag independently of account name, notes and credentials', async () => {
+    const wrapper = mountModal()
+    await wrapper.setProps({ channelTags: [{ id: 2, name: 'Site A', color: '#123456', archived: false, account_count: 0 }] })
+    await selectButtonByText(wrapper, 'OpenAI')
+    await selectButtonByText(wrapper, 'API Key')
+    wrapper.getComponent(ChannelTagPicker).vm.$emit('update:modelValue', 2)
+    await wrapper.get('[data-tour="account-form-name"]').setValue('account')
+    await wrapper.get('form input[type="password"]').setValue('test-key')
+    await wrapper.get('#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    const payload = createAccountMock.mock.calls[0]?.[0]
+    expect(payload).toMatchObject({ channel_tag_id: 2, name: 'account' })
+    expect(payload.credentials).not.toHaveProperty('channel_tag_id')
+    wrapper.unmount()
+  })
 
   it('fills the name and notes from the unsaved API key and its adaptive Chat URL', async () => {
     const wrapper = mountModal()

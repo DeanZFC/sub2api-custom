@@ -358,6 +358,7 @@ type AccountUsageService struct {
 	agentIdentityTaskMu     sync.Mutex
 	agentIdentityWS         agentIdentityWSConnectionInvalidator
 	opsMonitoring           opsMonitoringStatusReader
+	todayStatsReads         singleflight.Group
 }
 
 // NewAccountUsageService 创建AccountUsageService实例
@@ -1671,9 +1672,13 @@ func (s *AccountUsageService) attachTodayUpstreamErrors(ctx context.Context, res
 	}
 }
 
-// GetTodayStatsBatch 批量获取账号今日统计，优先走批量 SQL，失败时回退单账号查询。
+// GetTodayStatsBatch 在每次验权后合并同一站点日期、权限和账号集合的在途查询。
 func (s *AccountUsageService) GetTodayStatsBatch(ctx context.Context, accountIDs []int64) (map[int64]*WindowStats, error) {
-	if adminaccess.RestrictedFromContext(ctx) != nil {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	scope := "full"
+	if principal := adminaccess.RestrictedFromContext(ctx); principal != nil {
 		if len(accountIDs) > 100 {
 			return nil, fmt.Errorf("账户数量超过限制")
 		}
@@ -1682,6 +1687,12 @@ func (s *AccountUsageService) GetTodayStatsBatch(ctx context.Context, accountIDs
 				return nil, err
 			}
 		}
+		// Include the policy as well as the key ID so edits take effect immediately.
+		encoded, err := json.Marshal(principal)
+		if err != nil {
+			return nil, err
+		}
+		scope = fmt.Sprintf("%x", sha256.Sum256(encoded))
 	}
 	uniqueIDs := make([]int64, 0, len(accountIDs))
 	seen := make(map[int64]struct{}, len(accountIDs))
@@ -1696,49 +1707,65 @@ func (s *AccountUsageService) GetTodayStatsBatch(ctx context.Context, accountIDs
 		uniqueIDs = append(uniqueIDs, accountID)
 	}
 
-	result := make(map[int64]*WindowStats, len(uniqueIDs))
 	if len(uniqueIDs) == 0 {
-		return result, nil
+		return map[int64]*WindowStats{}, nil
 	}
 
+	sort.Slice(uniqueIDs, func(i, j int) bool { return uniqueIDs[i] < uniqueIDs[j] })
 	startTime := timezone.Today()
-	if batchReader, ok := s.usageLogRepo.(accountWindowStatsBatchReader); ok {
-		statsByAccount, err := batchReader.GetAccountWindowStatsBatch(ctx, uniqueIDs, startTime)
-		if err == nil {
-			for _, accountID := range uniqueIDs {
-				result[accountID] = windowStatsFromAccountStats(statsByAccount[accountID])
-			}
-			s.attachTodayUpstreamErrors(ctx, result, uniqueIDs)
-			return result, nil
+	key := fmt.Sprintf("%s:%d:%v", scope, startTime.Unix(), uniqueIDs)
+	// Each caller can leave independently. Preserve request values for the
+	// repository, but use a separate deadline for the shared database work.
+	done := s.todayStatsReads.DoChan(key, func() (any, error) {
+		queryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 6*time.Second)
+		defer cancel()
+		return s.readTodayStatsBatch(queryCtx, uniqueIDs, startTime)
+	})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case res := <-done:
+		if res.Err != nil {
+			return nil, res.Err
 		}
+		return res.Val.(map[int64]*WindowStats), nil
 	}
+}
 
-	var mu sync.Mutex
-	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(8)
-
-	for _, accountID := range uniqueIDs {
-		id := accountID
-		g.Go(func() error {
-			stats, err := s.usageLogRepo.GetAccountWindowStats(gctx, id, startTime)
+func (s *AccountUsageService) readTodayStatsBatch(ctx context.Context, ids []int64, startTime time.Time) (map[int64]*WindowStats, error) {
+	var values map[int64]*usagestats.AccountStats
+	var err error
+	if reader, ok := s.usageLogRepo.(accountWindowStatsBatchReader); ok {
+		values, err = reader.GetAccountWindowStatsBatch(ctx, ids, startTime)
+		if err != nil {
+			// Do not amplify a failing batch into one database call per account.
+			return nil, err
+		}
+	} else {
+		// Compatibility with repositories that do not implement batch reads.
+		values = make(map[int64]*usagestats.AccountStats, len(ids))
+		for _, id := range ids {
+			values[id], err = s.usageLogRepo.GetAccountWindowStats(ctx, id, startTime)
 			if err != nil {
-				return nil
+				return nil, err
 			}
-			mu.Lock()
-			result[id] = windowStatsFromAccountStats(stats)
-			mu.Unlock()
-			return nil
-		})
-	}
-
-	_ = g.Wait()
-
-	for _, accountID := range uniqueIDs {
-		if _, ok := result[accountID]; !ok {
-			result[accountID] = &WindowStats{}
 		}
 	}
-	s.attachTodayUpstreamErrors(ctx, result, uniqueIDs)
+	result := make(map[int64]*WindowStats, len(ids))
+	for _, id := range ids {
+		// The repository explicitly supplies a zero row after a complete query.
+		if values[id] == nil {
+			return nil, fmt.Errorf("account statistics incomplete")
+		}
+		result[id] = windowStatsFromAccountStats(values[id])
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.attachTodayUpstreamErrors(ctx, result, ids)
+	if !timezone.Today().Equal(startTime) {
+		return nil, fmt.Errorf("account statistics day changed during query")
+	}
 	return result, nil
 }
 

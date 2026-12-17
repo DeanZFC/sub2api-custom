@@ -76,6 +76,7 @@ func (p *GroupProbeMeter) reserve(ctx context.Context, tokens int64) bool {
 	p.usage = &groupProbeUsage{ScheduledTestUsage: ScheduledTestUsage{
 		Source: "group_probe", ReservationID: r.ID, AccountID: p.account.ID,
 		Platform: p.account.Platform, GroupIDs: []int64{p.groupID}, Model: p.model, Stream: true,
+		ChannelTagID:          p.account.ChannelTagID,
 		AccountRateMultiplier: p.account.BillingRateMultiplier(),
 		Attempt:               ScheduledTestRequestAttempt{StartedAt: time.Now()},
 	}}
