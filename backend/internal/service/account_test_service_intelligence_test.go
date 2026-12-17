@@ -23,13 +23,15 @@ func TestAccountTestIntelligenceNativeProtocols(t *testing.T) {
 	}
 	chat := wire{"/chat/completions", "max_tokens", "messages.0.content", `{"choices":[{"message":{"content":"21"},"finish_reason":"stop"}]}`}
 	anthropic := wire{"/messages", "max_tokens", "messages.0.content.0.text", `{"content":[{"type":"text","text":"21"}],"stop_reason":"end_turn"}`}
+	officialAnthropic := anthropic
+	officialAnthropic.promptField = "messages.0.content"
 	responses := wire{"/responses", "max_output_tokens", "input.0.content.0.text", `{"status":"completed","output":[{"content":[{"type":"output_text","text":"21"}]}]}`}
 	gemini := wire{":streamGenerateContent", "generationConfig.maxOutputTokens", "contents.0.parts.0.text", `data:{"response":{"candidates":[{"content":{"parts":[{"thought":true,"text":"99"},{"text":"21"}]},"finishReason":"STOP"}]}}`}
 	for _, tc := range []struct {
 		platform, protocol, target string
 		want                       wire
 	}{
-		{PlatformAnthropic, "", "claude-sonnet-4-6", anthropic},
+		{PlatformAnthropic, "", "claude-sonnet-4-6", officialAnthropic},
 		{PlatformGemini, "", "gemini-2.5-flash", gemini},
 		{PlatformAntigravity, "", "gemini-2.5-flash", gemini},
 		{PlatformGrok, "", "grok-4.3", responses},

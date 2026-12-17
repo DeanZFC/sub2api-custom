@@ -202,6 +202,9 @@ type FailoverState struct {
 	ForceCacheBilling     bool
 	hasBoundSession       bool
 	accountSwitchPinned   bool // Cached content belongs to one credential even in strict mode.
+	// boundAccountID 是请求开始时粘性会话绑定的账号（无绑定为 0），
+	// 供 ForceCacheBillingFor 判断最终服务账号是否就是原绑定账号。
+	boundAccountID int64
 
 	// 转发准入已否决的账号持续排除，防止 503 退避清空 FailedAccountIDs 后反复重选。
 	admissionVetoedAccountIDs map[int64]struct{}
@@ -219,6 +222,26 @@ func NewFailoverState(maxSwitches int, hasBoundSession bool) *FailoverState {
 		hasBoundSession:           hasBoundSession,
 		admissionVetoedAccountIDs: make(map[int64]struct{}),
 	}
+}
+
+// SetBoundAccountID 记录请求开始时粘性会话绑定的账号 ID。
+// 仅在 hasBoundSession 为 true 时生效；调用方传入的 ID 必须在 failover
+// 循环改写本地绑定变量之前取得。
+func (s *FailoverState) SetBoundAccountID(accountID int64) {
+	if s.hasBoundSession && accountID > 0 {
+		s.boundAccountID = accountID
+	}
+}
+
+// ForceCacheBillingFor 返回由 accountID 完成本次请求时是否强制缓存计费。
+// failover 后最终回到粘性会话原绑定账号时，该账号的上游 usage 已如实反映
+// 缓存命中，不再把 input_tokens 转为 cache_read 计费；其余情况沿用
+// ForceCacheBilling。
+func (s *FailoverState) ForceCacheBillingFor(accountID int64) bool {
+	if !s.ForceCacheBilling {
+		return false
+	}
+	return s.boundAccountID == 0 || accountID != s.boundAccountID
 }
 
 // RecordAdmissionVeto 记录一次转发准入否决并将账号加入本次请求的排除列表。

@@ -303,8 +303,8 @@ type ccStreamScanState struct {
 	SawOutput       bool
 	// ErrorPayload is retained only for the existing sanitized Ops error recorder.
 	ErrorPayload []byte
-	// Err includes read failures, malformed/error events and missing output or
-	// completion. Callers must skip successful finalization when it is non-nil.
+	// Err includes read failures, idle timeouts, malformed/error events and missing
+	// output or completion. Callers must skip successful finalization when it is non-nil.
 	Err error
 }
 
@@ -316,6 +316,7 @@ func (s *OpenAIGatewayService) scanCCStream(
 	resp *http.Response,
 	account *Account,
 	upstreamModel string,
+	clientProtocol string,
 	startTime time.Time,
 	emit func(*apicompat.ChatCompletionsChunk),
 ) ccStreamScanState {
@@ -325,29 +326,29 @@ func (s *OpenAIGatewayService) scanCCStream(
 	var eventType string
 
 	scanner := s.newUpstreamSSEScanner(resp.Body)
-	for scanner.Scan() {
-		line := scanner.Text()
+	// handleLine 处理一行上游 SSE；返回 true 表示读到 [DONE] 哨兵或发生错误，停止读取。
+	handleLine := func(line string) bool {
 		if line == "" {
 			eventType = ""
 		}
 		if strings.HasPrefix(line, "event:") {
 			eventType = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
-			continue
+			return false
 		}
 		// Ollama Cloud DeepSeek 出站：在解析成 chunk 之前把 reasoning/thinking 归一化
 		// 成 reasoning_content，让协议转换器看到与官方 DeepSeek 完全一致的形态。
 		line = applyRawChatCompletionsReasoningCompatSSELine(account, upstreamModel, line)
 		payload, ok := extractOpenAISSEDataLine(line)
 		if !ok {
-			continue
+			return false
 		}
 		payload = strings.TrimSpace(payload)
 		if payload == "" {
-			continue
+			return false
 		}
 		if payload == "[DONE]" {
 			st.SawDone = true
-			break
+			return true
 		}
 		// 观察上游 CC chunk 回显的 model / service_tier；档位仅用于诊断，计费使用出站请求档位。
 		// CC chunk 无 type 字段，按 untyped payload 观察（上游约束：只有终止
@@ -370,13 +371,13 @@ func (s *OpenAIGatewayService) scanCCStream(
 			eventType == "error" || eventType == "response.failed" {
 			st.ErrorPayload = []byte(payload)
 			st.Err = errOpenAIUpstreamStreamError
-			break
+			return true
 		}
 
 		var chunk apicompat.ChatCompletionsChunk
 		if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
 			st.Err = fmt.Errorf("%w: %w", errOpenAIUpstreamInvalidStream, err)
-			break
+			return true
 		}
 		for _, choice := range chunk.Choices {
 			if choice.FinishReason != nil && strings.TrimSpace(*choice.FinishReason) != "" {
@@ -386,7 +387,7 @@ func (s *OpenAIGatewayService) scanCCStream(
 				explicitIncomplete = explicitIncomplete || *choice.FinishReason == "length" || *choice.FinishReason == "content_filter"
 			}
 		}
-		if chatChunkStartsResponsesOutput(&chunk) {
+		if chatChunkStartsOutput(&chunk, clientProtocol) {
 			st.SawOutput = true
 			if st.FirstTokenMs == nil {
 				ms := int(time.Since(startTime).Milliseconds())
@@ -394,10 +395,41 @@ func (s *OpenAIGatewayService) scanCCStream(
 			}
 		}
 		emit(&chunk)
+		return false
 	}
 
-	if st.Err == nil {
-		st.Err = scanner.Err()
+	// 读间隔上限：上游返回 200 后挂住 SSE（不发数据也不断连）时结束读取，
+	// 与原生 Responses / Chat 流路径共用 gateway.stream_data_interval_timeout。
+	streamInterval := anthropicNativeStreamInterval(s.cfg)
+	if streamInterval <= 0 {
+		for scanner.Scan() {
+			if handleLine(scanner.Text()) {
+				break
+			}
+		}
+		if st.Err == nil {
+			st.Err = scanner.Err()
+		}
+	} else {
+		pump := newAnthropicNativeLinePump(scanner, streamInterval, s.cfg)
+		defer pump.stop()
+		for {
+			line, rerr := pump.next()
+			if rerr != nil {
+				if !errors.Is(rerr, io.EOF) {
+					st.Err = rerr
+				}
+				break
+			}
+			if handleLine(line) {
+				break
+			}
+		}
+	}
+
+	if errors.Is(st.Err, errAnthropicNativeStreamIdle) {
+		// 关闭上游连接，解除泵 goroutine 阻塞的读并归还连接池位。
+		_ = resp.Body.Close()
 	}
 	if st.Err == nil {
 		switch {
@@ -462,6 +494,12 @@ func (s *OpenAIGatewayService) ccStreamFailure(
 	log := logger.L()
 	if c != nil && c.Request != nil {
 		log = logger.FromContext(c.Request.Context())
+		if errors.Is(st.Err, errAnthropicNativeStreamIdle) {
+			fields = append(fields, zap.Duration("interval", anthropicNativeStreamInterval(s.cfg)))
+			if s.rateLimitService != nil {
+				s.rateLimitService.HandleStreamTimeout(c.Request.Context(), account, upstreamModel)
+			}
+		}
 	}
 	log.Warn(logPrefix+": upstream stream failed", fields...)
 	return newOpenAIUpstreamStreamReadError(st.Err), false

@@ -274,7 +274,7 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsResponses(
 		c.Writer.Flush()
 	}
 
-	scan := s.scanCCStream(c, resp, account, upstreamModel, startTime, func(chunk *apicompat.ChatCompletionsChunk) {
+	scan := s.scanCCStream(c, resp, account, upstreamModel, APIProtocolResponses, startTime, func(chunk *apicompat.ChatCompletionsChunk) {
 		events := apicompat.ChatCompletionsChunkToResponsesEvents(chunk, state)
 		s.cacheReasoningItemsFromEvents(events)
 		writeEvents(events)
@@ -365,7 +365,7 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsResponses(
 	}, nil
 }
 
-func chatChunkStartsResponsesOutput(chunk *apicompat.ChatCompletionsChunk) bool {
+func chatChunkStartsOutput(chunk *apicompat.ChatCompletionsChunk, clientProtocol string) bool {
 	if chunk == nil {
 		return false
 	}
@@ -374,7 +374,9 @@ func chatChunkStartsResponsesOutput(chunk *apicompat.ChatCompletionsChunk) bool 
 		if reasoning == nil {
 			reasoning = choice.Delta.Reasoning
 		}
-		if (choice.Delta.Content != nil && *choice.Delta.Content != "") ||
+		// Only the Responses bridge emits refusal deltas to the client.
+		if (clientProtocol == APIProtocolResponses && choice.Delta.Refusal != nil && *choice.Delta.Refusal != "") ||
+			(choice.Delta.Content != nil && *choice.Delta.Content != "") ||
 			(reasoning != nil && *reasoning != "") || len(choice.Delta.ToolCalls) > 0 {
 			return true
 		}

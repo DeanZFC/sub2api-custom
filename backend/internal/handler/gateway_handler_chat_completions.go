@@ -147,14 +147,21 @@ func (h *GatewayHandler) chatCompletions(c *gin.Context, probe *service.GroupPro
 
 	service.SetOpsLatencyMs(c, service.OpsAuthLatencyMsKey, time.Since(requestStart).Milliseconds())
 
+	// 内部探测不计费，仍随探测请求取消；仅普通非流式请求在断开后等待上游用量。
+	slotCtx := c.Request.Context()
+	var nonStreamDrain *nonStreamDrainTracker
 	if probe == nil {
+		var cleanupNonStreamDrain func()
+		slotCtx, nonStreamDrain, cleanupNonStreamDrain = h.prepareNonStreamDisconnectDrain(c, reqLog, reqStream)
+		defer cleanupNonStreamDrain()
+
 		userReleaseFunc, err := h.concurrencyHelper.AcquireUserSlotWithWait(c, subject.UserID, subject.Concurrency, reqStream, &streamStarted)
 		if err != nil {
 			reqLog.Warn("gateway.cc.user_slot_acquire_failed", zap.Error(err))
 			h.handleConcurrencyError(c, err, "user", streamStarted)
 			return
 		}
-		userReleaseFunc = wrapReleaseOnDone(c.Request.Context(), userReleaseFunc)
+		userReleaseFunc = wrapReleaseOnDone(slotCtx, userReleaseFunc)
 		if userReleaseFunc != nil {
 			defer userReleaseFunc()
 		}
@@ -403,7 +410,7 @@ func (h *GatewayHandler) chatCompletions(c *gin.Context, probe *service.GroupPro
 				reqLog.Warn("gateway.cc.bind_sticky_session_after_profit_admission_failed", zap.Int64("account_id", account.ID), zap.Error(err))
 			}
 		}
-		accountReleaseFunc = wrapReleaseOnDone(c.Request.Context(), accountReleaseFunc)
+		accountReleaseFunc = wrapReleaseOnDone(slotCtx, accountReleaseFunc)
 
 		if groupPlatform == service.PlatformGemini && account.Platform != service.PlatformGemini {
 			if accountReleaseFunc != nil {
@@ -503,6 +510,7 @@ func (h *GatewayHandler) chatCompletions(c *gin.Context, probe *service.GroupPro
 		} else {
 			result, err = h.gatewayService.ForwardAsChatCompletions(attemptCtx, c, account, forwardBody, parsedReq)
 		}
+		nonStreamDrain.noteForward(account, result, err)
 
 		if accountReleaseFunc != nil {
 			accountReleaseFunc()
@@ -543,6 +551,7 @@ func (h *GatewayHandler) chatCompletions(c *gin.Context, probe *service.GroupPro
 			if probe != nil {
 				return
 			}
+			logNonStreamDisconnectBilling(c, reqLog, nonStreamDrain, account, result)
 			userAgent := c.GetHeader("User-Agent")
 			clientIP := ip.GetClientIP(c)
 			requestPayloadHash := service.HashUsageRequestPayload(body)

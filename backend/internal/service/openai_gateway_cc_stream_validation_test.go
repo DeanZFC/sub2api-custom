@@ -139,17 +139,19 @@ func TestCCFallbackStreamPreservesCompatibleCompletions(t *testing.T) {
 				terminal := "event: response.completed"
 				if protocol == "messages" {
 					terminal = "event: message_stop"
-				} else if tc.name == "explicit output limit" {
+				} else if tc.name == "explicit output limit" || tc.name == "explicit content filter" {
 					terminal = "event: response.incomplete"
 					require.NotContains(t, rec.Body.String(), "event: response.completed")
+					require.Contains(t, rec.Body.String(), `"status":"incomplete"`)
+					if tc.name == "explicit content filter" {
+						require.Contains(t, rec.Body.String(), `"reason":"content_filter"`)
+					} else {
+						require.Contains(t, rec.Body.String(), `"reason":"max_output_tokens"`)
+					}
 				}
 				require.Equal(t, 1, strings.Count(rec.Body.String(), terminal))
-				if tc.name == "explicit output limit" {
-					if protocol == "responses" {
-						require.Contains(t, rec.Body.String(), `"status":"incomplete"`)
-					} else {
-						require.Contains(t, rec.Body.String(), `"stop_reason":"max_tokens"`)
-					}
+				if protocol == "messages" && tc.name == "explicit output limit" {
+					require.Contains(t, rec.Body.String(), `"stop_reason":"max_tokens"`)
 				}
 				_, hasUpstreamError := c.Get(OpsUpstreamErrorsKey)
 				require.False(t, hasUpstreamError)

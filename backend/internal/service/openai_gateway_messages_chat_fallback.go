@@ -253,7 +253,7 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsAnthropic(
 		}
 	}
 
-	scan := s.scanCCStream(c, resp, account, upstreamModel, startTime, emitChunk)
+	scan := s.scanCCStream(c, resp, account, upstreamModel, APIProtocolAnthropic, startTime, emitChunk)
 	streamErr, clientDisconnected := s.ccStreamFailure(c, account, resp, &scan, clientDisconnected, "openai messages chat fallback", upstreamModel)
 	usage := scan.Usage
 

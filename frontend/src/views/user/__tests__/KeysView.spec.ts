@@ -359,6 +359,9 @@ describe('user KeysView', () => {
     { platform: 'openai', choice: 'codexHttp', app: 'codex', webSocket: false },
     { platform: 'openai', choice: 'codexWebSocket', app: 'codex', webSocket: true },
     { platform: 'antigravity', choice: 'geminiCli', app: 'gemini', webSocket: undefined },
+    { platform: 'composite', choice: 'claudeCode', app: 'claude', webSocket: undefined },
+    { platform: 'composite', choice: 'codexHttp', app: 'codex', webSocket: false },
+    { platform: 'composite', choice: 'geminiCli', app: 'gemini', webSocket: undefined },
   ])('imports a $platform key to CC Switch after choosing $choice', async ({ platform, choice, app, webSocket }) => {
     vi.mocked(keysAPI.regenerate).mockResolvedValue({
       ...createApiKey(), group_id: 1, group: createGroup(1, 'Test group', platform as GroupPlatform),
@@ -375,6 +378,13 @@ describe('user KeysView', () => {
       const importButton = getButtonByText(wrapper, 'keys.importToCcSwitch')
       await importButton.trigger('click')
       expect(wrapper.findAll('[role="dialog"]')).toHaveLength(2)
+      if (platform === 'composite') {
+        const dialogText = wrapper.findAll('[role="dialog"]')[1].text()
+        expect(dialogText).toContain('keys.ccsClientSelect.claudeCode')
+        expect(dialogText).toContain('keys.ccsClientSelect.codexHttp')
+        expect(dialogText).toContain('keys.ccsClientSelect.geminiCli')
+        expect(dialogText).not.toContain('keys.ccsClientSelect.codexWebSocket')
+      }
       await wrapper.findAll('[role="dialog"]')[1].get('[data-test="close-dialog"]').trigger('click')
       expect(wrapper.findAll('[role="dialog"]')).toHaveLength(1)
       expect(open).not.toHaveBeenCalled()
@@ -388,7 +398,8 @@ describe('user KeysView', () => {
       expect(params.get('app')).toBe(app)
 
       if (webSocket === undefined) {
-        expect(params.get('endpoint')).toBe(`${window.location.origin}/antigravity`)
+        const suffix = platform === 'antigravity' ? '/antigravity' : ''
+        expect(params.get('endpoint')).toBe(`${window.location.origin}${suffix}`)
         expect(params.has('config')).toBe(false)
       } else {
         const { config } = JSON.parse(atob(params.get('config') || '')) as { config: string }
