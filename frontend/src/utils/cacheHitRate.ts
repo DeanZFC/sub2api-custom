@@ -2,6 +2,12 @@ import type { UsageRequestTypeLike } from './usageRequestType'
 
 type TokenCount = number | null | undefined
 
+/** Keep an empty number input distinct from a valid 0% limit. */
+export const parseCacheHitRateLimit = (value: number | ''): number | undefined =>
+  typeof value === 'number' && value >= 0 && value <= 100 && Number(value.toFixed(2)) === value
+    ? value
+    : undefined
+
 const normalizeTokenCount = (value: TokenCount): number => {
   const numeric = Number(value)
   return Number.isFinite(numeric) && numeric > 0 ? numeric : 0

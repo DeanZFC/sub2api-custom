@@ -1155,6 +1155,15 @@ export default {
         peakMultiplier: '高峰倍率',
         multiplierHint: '作用于 token 计费倍率；token 计费的图片 token 同样适用，0 表示高峰 token 请求按 0 倍计费'
       },
+      cacheControl: {
+        enable: '启用缓存控制',
+        hint: '仅适用于 OpenAI 文本请求，图片、Claude 等请求保持原样。超出命中率上限的缓存读取 token 转为普通输入，客户端用量、记录、计费和账号成本同步调整。',
+        limit: '缓存命中率上限（%）',
+        limitHint: '每次请求的上限随机向上浮动最多 1 个百分点，最高为 100%。',
+        range: '每次请求在 {min}% 至 {max}% 之间随机选取上限。',
+        fullRate: '上限为 100% 时，保留全部缓存命中。',
+        invalidLimit: '请输入 0 到 100 之间的缓存命中率上限，最多保留两位小数。'
+      },
       profitControl: {
         enable: '启用利润控制',
         enabledHint: '调度 token 请求时，仅允许"账号倍率 ≤ 请求实际下游倍率 ×（1 − 最低毛利率 − 安全缓冲）"的账号进入候选池；账号倍率可手工维护或由探测同步，既有排序、粘性与熔断在合格账号间照常工作。图片/视频调度暂不参与。',

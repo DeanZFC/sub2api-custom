@@ -46,13 +46,6 @@ const messages: Record<string, string> = {
 	'common.no': 'No',
 }
 
-const formatLocalDate = (date: Date): string => {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
-
 vi.mock('@/api/admin', () => ({
   adminAPI: {
     usage: {
@@ -217,6 +210,40 @@ describe('admin UsageView route filters', () => {
   afterEach(() => {
     Object.keys(routeQuery).forEach((key) => delete routeQuery[key])
     vi.useRealTimers()
+  })
+
+  it('queries only the local calendar day on entry and recalculates today on reset', async () => {
+    vi.setSystemTime(new Date(2026, 11, 18, 23, 58))
+    const wrapper = mountRouteFilteredUsageView()
+    vi.advanceTimersByTime(120)
+    await flushPromises()
+
+    const expectToday = (date: string) => {
+      const range = { start_date: date, end_date: date }
+      expect(list).toHaveBeenLastCalledWith(expect.objectContaining(range), expect.anything())
+      expect(getStats).toHaveBeenLastCalledWith(expect.objectContaining(range))
+      expect(getModelStats).toHaveBeenLastCalledWith(expect.objectContaining(range))
+      expect(getChannelTagUsage).toHaveBeenLastCalledWith(expect.objectContaining(range), expect.anything())
+      expect(getSnapshotV2).toHaveBeenLastCalledWith(expect.objectContaining({ ...range, granularity: 'hour' }))
+    }
+    expectToday('2026-12-18')
+
+    vi.setSystemTime(new Date(2026, 11, 19, 0, 1))
+    wrapper.findComponent(UsageFiltersStub).vm.$emit('reset')
+    await flushPromises()
+    expectToday('2026-12-19')
+    wrapper.unmount()
+  })
+
+  it('preserves an explicit date range when opening usage from the dashboard', async () => {
+    const range = { start_date: '2026-03-02', end_date: '2026-03-08' }
+    Object.assign(routeQuery, range)
+    const wrapper = mountRouteFilteredUsageView()
+    vi.advanceTimersByTime(120)
+    await flushPromises()
+    expect(list).toHaveBeenCalledWith(expect.objectContaining(range), expect.anything())
+    expect(getSnapshotV2).toHaveBeenCalledWith(expect.objectContaining({ ...range, granularity: 'day' }))
+    wrapper.unmount()
   })
 
   it('shows the routed user while applying user_id to usage requests', async () => {
@@ -450,13 +477,6 @@ describe('admin UsageView distribution metric toggles', () => {
     await flushPromises()
 
     expect(getSnapshotV2).toHaveBeenCalledTimes(1)
-    const now = new Date()
-    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000)
-    expect(getSnapshotV2).toHaveBeenCalledWith(expect.objectContaining({
-      start_date: formatLocalDate(yesterday),
-      end_date: formatLocalDate(now),
-      granularity: 'hour'
-    }))
 
     const modelChart = wrapper.find('[data-test="model-chart"]')
     const groupChart = wrapper.find('[data-test="group-chart"]')
@@ -973,6 +993,36 @@ describe('admin UsageView channel tag scope', () => {
     wrapper.unmount()
   })
 
+  it('filters by current account tag independently of historical tags and keeps archived tags historical', async () => {
+    vi.mocked(listChannelTags).mockResolvedValueOnce([
+      { id: 4, name: 'Tag A', color: '#456789', archived: false, account_count: 2 },
+      { id: 5, name: 'Tag B', color: '#123456', archived: true, account_count: 0 },
+    ])
+    const wrapper = mountRouteFilteredUsageView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.accountTagOptions.map((o: { value: number | null }) => o.value)).toEqual([null, 0, 4])
+    expect(vm.channelTagOptions.map((o: { value: number | null }) => o.value)).toEqual([null, 0, 4, 5])
+    vm.filters.account_tag_id = 0
+    vm.applyFilters()
+    await flushPromises()
+    const untagged = expect.objectContaining({ account_tag_id: 0 })
+    expect(list).toHaveBeenLastCalledWith(untagged, expect.anything())
+    expect(getChannelTagUsage).toHaveBeenLastCalledWith(untagged, expect.anything())
+    for (const call of [getStats, getModelStats, getSnapshotV2]) {
+      expect(call).toHaveBeenLastCalledWith(untagged)
+    }
+    expect(vm.breakdownFilters).toEqual(untagged)
+    expect(vm.breakdownFilters).not.toHaveProperty('channel_tag_id')
+    vm.openCleanupDialog()
+    expect(vm.cleanupDialogVisible).toBe(false)
+    await wrapper.findAll('[data-testid="usage-detail-tab"]')[1].trigger('click')
+    await flushPromises()
+    expect(listErrorLogs.mock.calls[0][0]).not.toHaveProperty('account_tag_id')
+    expect(wrapper.text()).toContain('admin.usage.channelTags.errorsHint')
+    wrapper.unmount()
+  })
+
   it('uses tag 0 in all usage requests but never in errors or cleanup, and restores the expanded account on return', async () => {
     const wrapper = mountRouteFilteredUsageView()
     vi.advanceTimersByTime(120)
@@ -980,7 +1030,7 @@ describe('admin UsageView channel tag scope', () => {
     const vm = wrapper.vm as any
     const scope = {
       model: 'gpt-5.5', user_id: 8, group_id: 3, billing_type: 0, request_type: 'stream',
-      billing_mode: 'token', upstream_model_mismatch: false,
+      billing_mode: 'token', upstream_model_mismatch: false, account_tag_id: 4,
     }
     Object.assign(vm.filters, scope)
     vm.applyFilters()
@@ -1020,6 +1070,7 @@ describe('admin UsageView channel tag scope', () => {
     await wrapper.get('[data-testid="return-to-channel-tags"]').trigger('click')
     await flushPromises()
     expect(vm.filters.channel_tag_id).toBeUndefined()
+    expect(vm.filters.account_tag_id).toBe(4)
     expect(vm.filters.account_id).toBeUndefined()
     expect(vm.filters.model).toBe(scope.model)
     expect(wrapper.get('[data-test="account-filter-label"]').text()).toBe('')
@@ -1052,19 +1103,22 @@ describe('admin UsageView channel tag scope', () => {
     const wrapper = mountRouteFilteredUsageView()
     await flushPromises()
     const vm = wrapper.vm as any
+    vm.filters.account_tag_id = 0
     await wrapper.get('[data-testid="channel-tag-distribution"] tbody tr td:last-child button').trigger('click')
     await flushPromises()
     expect(vm.filters.channel_tag_id).toBe(4)
     expect(vm.filters.account_id).toBeUndefined()
     await vm.exportToExcel()
-    expect(exportList).toHaveBeenCalledWith(expect.objectContaining({ channel_tag_id: 4 }), expect.anything())
+    expect(exportList).toHaveBeenCalledWith(expect.objectContaining({ account_tag_id: 0, channel_tag_id: 4 }), expect.anything())
     const index = aoaToSheet.mock.calls[0][0][0].indexOf('admin.usage.channelTags.label')
     expect(index).toBeGreaterThan(0)
     expect(sheetAddAoa.mock.calls[0][1][0][index]).toBe('Tag A')
     vm.resetFilters()
     await flushPromises()
     expect(vm.filters.channel_tag_id).toBeUndefined()
+    expect(vm.filters.account_tag_id).toBeUndefined()
     expect(vm.breakdownFilters).not.toHaveProperty('channel_tag_id')
+    expect(vm.breakdownFilters).not.toHaveProperty('account_tag_id')
     expect(wrapper.find('[data-testid="return-to-channel-tags"]').exists()).toBe(false)
     wrapper.unmount()
   })

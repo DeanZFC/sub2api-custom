@@ -249,7 +249,7 @@
                 v-if="row.service_tier_surcharge_waived"
                 :title="t('usage.freeFastBillingHint')"
                 class="inline-flex whitespace-nowrap rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold leading-tight text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"
-              >{{ t(normalizeUsageServiceTier(row.service_tier) === 'ultrafast' ? 'usage.freeUltrafast' : 'usage.freeFast') }}</span>
+              >{{ freeTierLabel(row) }}</span>
               <span
                 v-if="row.long_context_billing_applied"
                 data-testid="long-context-billing-marker"
@@ -467,48 +467,51 @@
       ref="costTooltipElement"
       role="tooltip"
       data-testid="cost-details-tooltip"
-      class="fixed z-[9999] overflow-y-auto overscroll-contain rounded-lg border border-gray-700 bg-gray-900 text-xs text-white shadow-xl dark:border-gray-600 dark:bg-gray-800"
+      class="fixed z-[9999] overflow-y-auto overscroll-contain rounded-lg border text-xs text-white shadow-xl"
+      :class="waivedCosts
+        ? 'border-[#374151] bg-[#111827] [&_.border-gray-700]:border-[#374151] [&_.text-gray-400]:text-[#9ca3af]'
+        : 'border-gray-700 bg-gray-900 dark:border-gray-600 dark:bg-gray-800'"
       :style="tooltipStyle"
       @mouseleave="hideTooltip"
     >
       <div class="break-words px-3 py-2.5 [overflow-wrap:anywhere]">
         <div class="space-y-1.5">
           <!-- Cost Breakdown -->
-          <div v-if="!isUnpricedQualityUsage(tooltipData)" class="mb-2 border-b border-gray-700 pb-1.5">
+          <div v-if="tooltipCosts && !isUnpricedQualityUsage(tooltipData)" class="mb-2 border-b border-gray-700 pb-1.5">
             <div class="text-xs font-semibold text-gray-300 mb-1">{{ t('usage.costDetails') }}</div>
-            <div v-if="tooltipData && tooltipData.input_cost > 0" class="flex items-center justify-between gap-4">
+            <div v-if="tooltipCosts.input_cost > 0" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('admin.usage.inputCost') }}</span>
-              <span class="font-medium text-white">${{ tooltipData.input_cost.toFixed(8) }}</span>
+              <span class="font-medium text-white">${{ tooltipCosts.input_cost.toFixed(8) }}</span>
             </div>
-            <div v-if="tooltipData && hasImageInputCost(tooltipData)" class="flex items-center justify-between gap-4">
+            <div v-if="hasImageInputCost(tooltipCosts)" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('usage.imageInputCost') }}</span>
-              <span class="font-medium text-fuchsia-300">${{ tooltipData.image_input_cost.toFixed(8) }}</span>
+              <span class="font-medium text-fuchsia-300">${{ tooltipCosts.image_input_cost.toFixed(8) }}</span>
             </div>
-            <div v-if="tooltipData && tooltipData.output_cost > 0" class="flex items-center justify-between gap-4">
+            <div v-if="tooltipCosts.output_cost > 0" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('admin.usage.outputCost') }}</span>
-              <span class="font-medium text-white">${{ tooltipData.output_cost.toFixed(8) }}</span>
+              <span class="font-medium text-white">${{ tooltipCosts.output_cost.toFixed(8) }}</span>
             </div>
-            <div v-if="tooltipData && hasImageOutputCost(tooltipData)" class="flex items-center justify-between gap-4">
+            <div v-if="hasImageOutputCost(tooltipCosts)" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('usage.imageOutputCost') }}</span>
-              <span class="font-medium text-pink-300">${{ tooltipData.image_output_cost.toFixed(8) }}</span>
+              <span class="font-medium text-pink-300">${{ tooltipCosts.image_output_cost.toFixed(8) }}</span>
             </div>
             <!-- Token billing: show unit prices per 1M tokens -->
             <template v-if="tooltipData && !isImageUsage(tooltipData) && (!tooltipData.billing_mode || tooltipData.billing_mode === BILLING_MODE_TOKEN)">
-              <div v-if="tooltipData && textInputTokens(tooltipData) > 0" class="flex items-center justify-between gap-4">
-                <span class="text-gray-400">{{ t('usage.inputTokenPrice') }}</span>
-                <span class="font-medium text-sky-300">{{ formatTokenPricePerMillion(tooltipData.input_cost, textInputTokens(tooltipData)) }} {{ t('usage.perMillionTokens') }}</span>
+              <div v-if="textInputTokens(tooltipData) > 0" class="flex items-center justify-between gap-4">
+                <span class="shrink-0 text-gray-400">{{ t('usage.inputTokenPrice') }}</span>
+                <UsageTokenPrice class="text-sky-300" :tokens="textInputTokens(tooltipData)" :original-cost="tooltipData.input_cost" :cost="tooltipCosts.input_cost" />
               </div>
-              <div v-if="tooltipData && hasImageInputTokens(tooltipData)" class="flex items-center justify-between gap-4">
-                <span class="text-gray-400">{{ t('usage.imageInputTokenPrice') }}</span>
-                <span class="font-medium text-fuchsia-300">{{ formatTokenPricePerMillion(tooltipData.image_input_cost ?? 0, tooltipData.image_input_tokens) }} {{ t('usage.perMillionTokens') }}</span>
+              <div v-if="hasImageInputTokens(tooltipData)" class="flex items-center justify-between gap-4">
+                <span class="shrink-0 text-gray-400">{{ t('usage.imageInputTokenPrice') }}</span>
+                <UsageTokenPrice class="text-fuchsia-300" :tokens="tooltipData.image_input_tokens" :original-cost="tooltipData.image_input_cost ?? 0" :cost="tooltipCosts.image_input_cost ?? 0" />
               </div>
-              <div v-if="tooltipData && tooltipData.output_cost > 0 && textOutputTokens(tooltipData) > 0" class="flex items-center justify-between gap-4">
-                <span class="text-gray-400">{{ t('usage.outputTokenPrice') }}</span>
-                <span class="font-medium text-violet-300">{{ formatTokenPricePerMillion(tooltipData.output_cost, textOutputTokens(tooltipData)) }} {{ t('usage.perMillionTokens') }}</span>
+              <div v-if="tooltipData.output_cost > 0 && textOutputTokens(tooltipData) > 0" class="flex items-center justify-between gap-4">
+                <span class="shrink-0 text-gray-400">{{ t('usage.outputTokenPrice') }}</span>
+                <UsageTokenPrice class="text-violet-300" :tokens="textOutputTokens(tooltipData)" :original-cost="tooltipData.output_cost" :cost="tooltipCosts.output_cost" />
               </div>
-              <div v-if="tooltipData && hasImageOutputTokens(tooltipData)" class="flex items-center justify-between gap-4">
-                <span class="text-gray-400">{{ t('usage.imageOutputTokenPrice') }}</span>
-                <span class="font-medium text-pink-300">{{ formatTokenPricePerMillion(tooltipData.image_output_cost ?? 0, tooltipData.image_output_tokens) }} {{ t('usage.perMillionTokens') }}</span>
+              <div v-if="hasImageOutputTokens(tooltipData)" class="flex items-center justify-between gap-4">
+                <span class="shrink-0 text-gray-400">{{ t('usage.imageOutputTokenPrice') }}</span>
+                <UsageTokenPrice class="text-pink-300" :tokens="tooltipData.image_output_tokens" :original-cost="tooltipData.image_output_cost ?? 0" :cost="tooltipCosts.image_output_cost ?? 0" />
               </div>
             </template>
             <template v-else-if="tooltipData && isImageUsage(tooltipData)">
@@ -549,13 +552,13 @@
               <span class="text-gray-400">{{ t('usage.unitPrice') }}</span>
               <span class="font-medium text-sky-300">${{ tooltipData?.total_cost?.toFixed(8) || '0.00000000' }}</span>
             </div>
-            <div v-if="tooltipData && tooltipData.cache_creation_cost > 0" class="flex items-center justify-between gap-4">
+            <div v-if="tooltipCosts.cache_creation_cost > 0" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('admin.usage.cacheCreationCost') }}</span>
-              <span class="font-medium text-white">${{ tooltipData.cache_creation_cost.toFixed(8) }}</span>
+              <span class="font-medium text-white">${{ tooltipCosts.cache_creation_cost.toFixed(8) }}</span>
             </div>
-            <div v-if="tooltipData && tooltipData.cache_read_cost > 0" class="flex items-center justify-between gap-4">
+            <div v-if="tooltipCosts.cache_read_cost > 0" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('admin.usage.cacheReadCost') }}</span>
-              <span class="font-medium text-white">${{ tooltipData.cache_read_cost.toFixed(8) }}</span>
+              <span class="font-medium text-white">${{ tooltipCosts.cache_read_cost.toFixed(8) }}</span>
             </div>
           </div>
           <div v-if="tooltipData?.group_price" class="flex items-center justify-between gap-6">
@@ -574,12 +577,13 @@
           <div class="flex items-center justify-between gap-6">
             <span class="text-gray-400">{{ t('usage.original') }}</span>
             <span v-if="isUnpricedQualityUsage(tooltipData)" class="font-medium text-gray-400">{{ t('usage.notPriced') }}</span>
-            <span v-else class="font-medium text-white">${{ tooltipData?.total_cost?.toFixed(8) || '0.00000000' }}</span>
+            <span v-else class="font-medium text-white">${{ tooltipCosts?.total_cost?.toFixed(8) || '0.00000000' }}</span>
           </div>
           <div class="flex items-center justify-between gap-6">
             <span class="text-gray-400">{{ t('usage.userBilled') }}</span>
             <span class="font-semibold text-green-400">${{ tooltipData?.actual_cost?.toFixed(8) || '0.00000000' }}</span>
           </div>
+          <p v-if="waivedCosts && !tooltipData?.service_tier_waiver" class="max-w-[17rem] text-[11px] text-gray-400">{{ t('usage.estimatedTierCosts') }}</p>
           <!-- Account billing (separated from user billing) -->
           <template v-if="showAccountBilling">
             <div class="flex items-center justify-between gap-6 border-t border-gray-700 pt-1.5">
@@ -605,7 +609,7 @@ import { useAppStore } from '@/stores/app'
 import { formatDateTime, formatReasoningEffort, reasoningEffortValuesEqual } from '@/utils/format'
 import { formatCacheTokens, formatMultiplier } from '@/utils/formatters'
 import { calculateCacheHitRate, formatCacheRate, isCacheEligibleRequest } from '@/utils/cacheHitRate'
-import { accountBilledCost, formatTokenPricePerMillion, isUnpricedQualityUsage } from '@/utils/usagePricing'
+import { accountBilledCost, getWaivedTierCosts, isUnpricedQualityUsage } from '@/utils/usagePricing'
 import { getUsageServiceTierLabel, normalizeUsageServiceTier } from '@/utils/usageServiceTier'
 import { resolveUsageRequestType } from '@/utils/usageRequestType'
 import { getFloatingPanelPosition, getTooltipPosition } from '@/utils/floatingPanel'
@@ -644,6 +648,7 @@ import DataTable from '@/components/common/DataTable.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import IpGeoCell from '@/components/common/IpGeoCell.vue'
 import Icon from '@/components/icons/Icon.vue'
+import UsageTokenPrice from './UsageTokenPrice.vue'
 import { fetchBatch, getEntry } from '@/utils/ipGeoLookup'
 import type { AdminUsageLog } from '@/types'
 import type { Column } from '@/components/common/types'
@@ -783,6 +788,16 @@ function formatAccountCost(row: AdminUsageLog, digits: number): string {
 }
 
 const tooltipData = computed(() => tooltipVisible.value ? activeTooltip.value!.row : null)
+const waivedCosts = computed(() => getWaivedTierCosts(tooltipData.value))
+const tooltipCosts = computed(() => waivedCosts.value ?? tooltipData.value)
+
+function freeTierLabel(row: AdminUsageLog): string {
+  const tier = normalizeUsageServiceTier(row.service_tier_waiver?.tier ?? row.service_tier)
+  if (tier === 'ultrafast') return t('usage.freeUltrafast')
+  if (tier === 'priority') return t('usage.freeFast')
+  return t('usage.freeMixedTiers')
+}
+
 const tokenTooltipVisible = computed(() => activeTooltip.value?.kind === 'token')
 const tokenTooltipData = computed(() => tokenTooltipVisible.value ? activeTooltip.value!.row : null)
 
@@ -842,24 +857,28 @@ const showDetailsTooltip = async (event: MouseEvent, row: AdminUsageLog, kind: D
   const rect = target.getBoundingClientRect()
   const viewportWidth = document.documentElement.clientWidth || window.innerWidth
 
-  if (pinned) {
-    const position = getFloatingPanelPosition(rect, viewportWidth, window.innerHeight, { viewportPadding: 8 })
-    tooltipStyle.value = {
-      left: `${position.left}px`,
-      top: position.top == null ? undefined : `${position.top}px`,
-      bottom: position.bottom == null ? undefined : `${position.bottom}px`,
-      width: `${position.width}px`,
-      maxHeight: `${position.maxHeight}px`,
+  if (!pinned) {
+    tooltipStyle.value = { left: '0px', top: '0px', maxWidth: 'min(320px, calc(100vw - 16px))', maxHeight: '70vh' }
+    await nextTick()
+    const panel = currentTooltipElement()
+    if (!panel || activeTooltip.value !== details) return
+    const box = panel.getBoundingClientRect()
+    const { left, top } = getTooltipPosition(rect, box, viewportWidth, window.innerHeight, 'right')
+    // A wide price comparison must leave the trigger clickable on narrow screens.
+    if (left >= rect.right || left + box.width <= rect.left) {
+      tooltipStyle.value = { ...tooltipStyle.value, left: `${left}px`, top: `${top}px` }
+      return
     }
-    return
   }
 
-  tooltipStyle.value = { left: '0px', top: '0px', maxWidth: 'min(320px, calc(100vw - 16px))', maxHeight: '70vh' }
-  await nextTick()
-  const panel = currentTooltipElement()
-  if (!panel || activeTooltip.value !== details) return
-  const { left, top } = getTooltipPosition(rect, panel.getBoundingClientRect(), viewportWidth, window.innerHeight, 'right')
-  tooltipStyle.value = { ...tooltipStyle.value, left: `${left}px`, top: `${top}px` }
+  const position = getFloatingPanelPosition(rect, viewportWidth, window.innerHeight, { viewportPadding: 8 })
+  tooltipStyle.value = {
+    left: `${position.left}px`,
+    top: position.top == null ? undefined : `${position.top}px`,
+    bottom: position.bottom == null ? undefined : `${position.bottom}px`,
+    width: `${position.width}px`,
+    maxHeight: `${position.maxHeight}px`,
+  }
 }
 
 const closeDetailsTooltip = () => {

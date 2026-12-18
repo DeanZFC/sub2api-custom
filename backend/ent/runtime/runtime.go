@@ -1283,6 +1283,14 @@ func init() {
 	groupDescProfitSafetyBuffer := groupFields[70].Descriptor()
 	// group.DefaultProfitSafetyBuffer holds the default value on creation for the profit_safety_buffer field.
 	group.DefaultProfitSafetyBuffer = groupDescProfitSafetyBuffer.Default.(float64)
+	// groupDescCacheControlEnabled is the schema descriptor for cache_control_enabled field.
+	groupDescCacheControlEnabled := groupFields[71].Descriptor()
+	// group.DefaultCacheControlEnabled holds the default value on creation for the cache_control_enabled field.
+	group.DefaultCacheControlEnabled = groupDescCacheControlEnabled.Default.(bool)
+	// groupDescCacheHitRateLimit is the schema descriptor for cache_hit_rate_limit field.
+	groupDescCacheHitRateLimit := groupFields[72].Descriptor()
+	// group.DefaultCacheHitRateLimit holds the default value on creation for the cache_hit_rate_limit field.
+	group.DefaultCacheHitRateLimit = groupDescCacheHitRateLimit.Default.(float64)
 	idempotencyrecordMixin := schema.IdempotencyRecord{}.Mixin()
 	idempotencyrecordMixinFields0 := idempotencyrecordMixin[0].Fields()
 	_ = idempotencyrecordMixinFields0

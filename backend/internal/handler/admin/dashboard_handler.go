@@ -484,7 +484,8 @@ func (h *DashboardHandler) GetUserBreakdown(c *gin.Context) {
 		return
 	}
 	dim := usagestats.UserBreakdownDimension{
-		UserID: filters.UserID, APIKeyID: filters.APIKeyID, AccountID: filters.AccountID, GroupID: filters.GroupID, ChannelTagID: filters.ChannelTagID,
+		UserID: filters.UserID, APIKeyID: filters.APIKeyID, AccountID: filters.AccountID, GroupID: filters.GroupID,
+		ChannelTagID: filters.ChannelTagID, AccountTagID: filters.AccountTagID,
 		RequestType: filters.RequestType, Stream: filters.Stream, NativeCompactionV2: filters.NativeCompactionV2, BillingType: filters.BillingType,
 		BillingMode: filters.BillingMode, UpstreamModelMismatch: filters.UpstreamModelMismatch, Model: filters.Model, RequestedModel: strings.TrimSpace(c.Query("requested_model")),
 	}

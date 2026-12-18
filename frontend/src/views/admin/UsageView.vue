@@ -97,7 +97,13 @@
           </button>
         </div>
 
-        <UsageFilters v-model="filters" ref="usageFiltersRef" flat :mode="activeTab" class="border-b border-gray-100 dark:border-dark-700/50" :start-date="startDate" :end-date="endDate" :exporting="exporting" :model-options="modelNameOptions" :channel-tag-options="channelTagOptions" @change="applyFilters" @refresh="refreshData" @reset="resetFilters" @cleanup="openCleanupDialog" @export="exportToExcel">
+        <UsageFilters
+          v-model="filters" ref="usageFiltersRef" flat :mode="activeTab"
+          class="border-b border-gray-100 dark:border-dark-700/50"
+          :start-date="startDate" :end-date="endDate" :exporting="exporting"
+          :model-options="modelNameOptions" :account-tag-options="accountTagOptions" :channel-tag-options="channelTagOptions"
+          @change="applyFilters" @refresh="refreshData" @reset="resetFilters" @cleanup="openCleanupDialog" @export="exportToExcel"
+        >
           <template #after-reset>
             <div v-if="activeTab !== 'ranking'" class="relative" ref="columnDropdownRef">
               <button
@@ -174,7 +180,7 @@
           <Pagination v-if="pagination.total > 0" :page="pagination.page" :total="pagination.total" :page-size="pagination.page_size" @update:page="handlePageChange" @update:pageSize="handlePageSizeChange" />
         </div>
         <div v-show="activeTab === 'errors'" class="overflow-hidden rounded-b-2xl">
-          <p v-if="filters.channel_tag_id != null" class="bg-amber-50 px-4 py-2 text-xs text-amber-800 dark:bg-amber-900/20 dark:text-amber-300">
+          <p v-if="hasTagFilter" class="bg-amber-50 px-4 py-2 text-xs text-amber-800 dark:bg-amber-900/20 dark:text-amber-300">
             {{ t('admin.usage.channelTags.errorsHint') }}
           </p>
           <OpsErrorLogTable
@@ -299,6 +305,7 @@ const breakdownFilters = computed(() => {
   if (filters.value.user_id) f.user_id = filters.value.user_id
   if (filters.value.api_key_id) f.api_key_id = filters.value.api_key_id
   if (filters.value.account_id) f.account_id = filters.value.account_id
+  if (filters.value.account_tag_id != null) f.account_tag_id = filters.value.account_tag_id
   if (filters.value.channel_tag_id != null) f.channel_tag_id = filters.value.channel_tag_id
   if (filters.value.model) f.model = filters.value.model
   if (filters.value.group_id) f.group_id = filters.value.group_id
@@ -340,20 +347,13 @@ const handleRankingSelectUser = (userId: number, email: string) => {
 }
 
 const granularityOptions = computed(() => [{ value: 'day', label: t('admin.dashboard.day') }, { value: 'hour', label: t('admin.dashboard.hour') }])
-// Use local timezone to avoid UTC timezone issues
-const formatLD = (d: Date) => {
+// Match the date picker's local calendar day.
+const getLocalToday = () => {
+  const d = new Date()
   const year = d.getFullYear()
   const month = String(d.getMonth() + 1).padStart(2, '0')
   const day = String(d.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
-}
-const getLast24HoursRangeDates = (): { start: string; end: string } => {
-  const end = new Date()
-  const start = new Date(end.getTime() - 24 * 60 * 60 * 1000)
-  return {
-    start: formatLD(start),
-    end: formatLD(end)
-  }
 }
 const getGranularityForRange = (start: string, end: string): 'day' | 'hour' => {
   const startTime = new Date(`${start}T00:00:00`).getTime()
@@ -361,8 +361,9 @@ const getGranularityForRange = (start: string, end: string): 'day' | 'hour' => {
   const daysDiff = Math.ceil((endTime - startTime) / (1000 * 60 * 60 * 24))
   return daysDiff <= 1 ? 'hour' : 'day'
 }
-const defaultRange = getLast24HoursRangeDates()
-const startDate = ref(defaultRange.start); const endDate = ref(defaultRange.end)
+const initialDate = getLocalToday()
+const startDate = ref(initialDate)
+const endDate = ref(initialDate)
 const filters = ref<AdminUsageQueryParams>({ user_id: undefined, model: undefined, group_id: undefined, request_type: undefined, native_compaction_v2: null, billing_type: null, start_date: startDate.value, end_date: endDate.value })
 const channelTagCard = ref<InstanceType<typeof ChannelTagDistribution> | null>(null)
 const detailCard = ref<HTMLElement | null>(null)
@@ -386,12 +387,16 @@ const channelTagMap = computed(() => {
 })
 const channelTagName = (id?: number, tags = channelTagMap.value) =>
   id == null ? '—' : tags.get(id)?.name ?? '#' + id
-const channelTagOptions = computed(() => {
-  const options = Array.from(channelTagMap.value, ([value, tag]) => ({ value, label: tag.name }))
-  const selected = filters.value.channel_tag_id
+const hasTagFilter = computed(() => filters.value.account_tag_id != null || filters.value.channel_tag_id != null)
+const tagOptions = (all: string, selected: number | undefined, includeArchived: boolean) => {
+  const options = channelTags.value
+    .filter(tag => includeArchived || !tag.archived || tag.id === selected)
+    .map(tag => ({ value: tag.id, label: channelTagName(tag.id) }))
   if (selected != null && !channelTagMap.value.has(selected)) options.push({ value: selected, label: '#' + selected })
-  return [{ value: null, label: t('admin.usage.channelTags.all') }, ...options]
-})
+  return [{ value: null, label: all }, { value: 0, label: channelTagName(0) }, ...options]
+}
+const accountTagOptions = computed(() => tagOptions(t('admin.usage.channelTags.allAccounts'), filters.value.account_tag_id, false))
+const channelTagOptions = computed(() => tagOptions(t('admin.usage.channelTags.all'), filters.value.channel_tag_id, true))
 
 const channelTagReturn = ref<{
   channelTagId?: number
@@ -540,6 +545,7 @@ const buildStatsParams = (): AdminUsageStatsParams => {
     model: f.model,
     api_key_id: f.api_key_id,
     account_id: f.account_id,
+    account_tag_id: f.account_tag_id,
     channel_tag_id: f.channel_tag_id,
     group_id: f.group_id,
     request_type: f.request_type,
@@ -675,9 +681,9 @@ const refreshData = () => {
   if (rankingMounted.value) rankingRef.value?.reload()
 }
 const resetFilters = () => {
-  const range = getLast24HoursRangeDates()
-  startDate.value = range.start
-  endDate.value = range.end
+  const today = getLocalToday()
+  startDate.value = today
+  endDate.value = today
   filters.value = { start_date: startDate.value, end_date: endDate.value, request_type: undefined, native_compaction_v2: null, billing_type: null, billing_mode: undefined }
   granularity.value = getGranularityForRange(startDate.value, endDate.value)
   applyFilters()
@@ -696,7 +702,7 @@ const handleIpGeoBatchFailed = () => {
 }
 const cancelExport = () => exportAbortController?.abort()
 const openCleanupDialog = () => {
-  if (filters.value.channel_tag_id == null) cleanupDialogVisible.value = true
+  if (!hasTagFilter.value) cleanupDialogVisible.value = true
 }
 const getRequestTypeLabel = (log: AdminUsageLog): string => {
   const requestType = resolveUsageRequestType(log)

@@ -666,6 +666,8 @@ export interface AdminGroup extends Group {
   free_openai_fast: boolean
   free_openai_ultrafast: boolean
   model_pricing: import('@/api/admin/channels').ChannelModelPricing[]
+  cache_control_enabled?: boolean
+  cache_hit_rate_limit?: number // 百分数，80 表示 80%
   // 分组利润控制，profit_min_margin 和 profit_safety_buffer 按小数存储。
   // 仅管理员可见：与 rate_multiplier 相乘即可反推上游成本上限，不得下放到 Group。
   profit_control_enabled: boolean
@@ -883,6 +885,8 @@ export interface CreateGroupRequest {
   peak_start?: string
   peak_end?: string
   peak_rate_multiplier?: number
+  cache_control_enabled?: boolean
+  cache_hit_rate_limit?: number
   // 分组利润控制，profit_min_margin 和 profit_safety_buffer 按小数提交。
   profit_control_enabled?: boolean
   profit_min_margin?: number
@@ -957,6 +961,8 @@ export interface UpdateGroupRequest {
   peak_start?: string
   peak_end?: string
   peak_rate_multiplier?: number
+  cache_control_enabled?: boolean
+  cache_hit_rate_limit?: number
   // 分组利润控制，profit_min_margin 和 profit_safety_buffer 按小数提交。
   profit_control_enabled?: boolean
   profit_min_margin?: number
@@ -1900,7 +1906,17 @@ export type UsageRequestType = 'unknown' | 'sync' | 'stream' | 'ws_v2' | 'cyber'
 export type ImageSizeSource = 'output' | 'input' | 'default' | 'legacy'
 export type ImageSizeBreakdown = Record<string, number>
 
-export interface UsageLog {
+export interface UsageCostBreakdown {
+  input_cost: number
+  output_cost: number
+  cache_creation_cost: number
+  cache_read_cost: number
+  image_input_cost: number
+  image_output_cost: number
+  total_cost: number
+}
+
+export interface UsageLog extends UsageCostBreakdown {
   http_status?: number | null
   id: number
   user_id: number
@@ -1911,6 +1927,8 @@ export interface UsageLog {
   response_model?: string | null
   service_tier?: string | null
   service_tier_surcharge_waived?: boolean
+  /** After the tier waiver, before the user rate and settlement rounding. */
+  service_tier_waiver?: (UsageCostBreakdown & { tier: 'priority' | 'ultrafast' | 'mixed' }) | null
   reasoning_effort?: string | null
   inbound_endpoint?: string | null
   upstream_endpoint?: string | null
@@ -1927,11 +1945,6 @@ export interface UsageLog {
   cache_creation_30m_tokens?: number
   cache_creation_12h_tokens?: number
 
-  input_cost: number
-  output_cost: number
-  cache_creation_cost: number
-  cache_read_cost: number
-  total_cost: number
   actual_cost: number
   rate_multiplier: number
   long_context_billing_applied: boolean
@@ -1952,9 +1965,7 @@ export interface UsageLog {
   image_size_source: ImageSizeSource | null
   image_size_breakdown: ImageSizeBreakdown | null
   image_input_tokens: number
-  image_input_cost: number
   image_output_tokens: number
-  image_output_cost: number
 
   // User-Agent
   user_agent: string | null

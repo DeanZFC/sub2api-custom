@@ -104,12 +104,14 @@ func TestModerationConfigWriteRejectsGroupDeletedAfterValidation(t *testing.T) {
 
 func (s *GroupRepoSuite) TestCreate() {
 	group := &service.Group{
-		Name:             "test-create",
-		Platform:         service.PlatformAnthropic,
-		RateMultiplier:   1.0,
-		IsExclusive:      false,
-		Status:           service.StatusActive,
-		SubscriptionType: service.SubscriptionTypeStandard,
+		Name:                "test-create",
+		CacheControlEnabled: true,
+		CacheHitRateLimit:   78.34,
+		Platform:            service.PlatformOpenAI,
+		RateMultiplier:      1.0,
+		IsExclusive:         false,
+		Status:              service.StatusActive,
+		SubscriptionType:    service.SubscriptionTypeStandard,
 	}
 
 	err := s.repo.Create(s.ctx, group)
@@ -119,6 +121,8 @@ func (s *GroupRepoSuite) TestCreate() {
 	got, err := s.repo.GetByID(s.ctx, group.ID)
 	s.Require().NoError(err, "GetByID")
 	s.Require().Equal("test-create", got.Name)
+	s.Require().True(got.CacheControlEnabled)
+	s.Require().Equal(78.34, got.CacheHitRateLimit)
 }
 
 func (s *GroupRepoSuite) TestCreateFromSourcePreservesPriorityAndFiltersIneligibleAccounts() {
@@ -235,7 +239,7 @@ func (s *GroupRepoSuite) TestGetByIDLite_DoesNotUseAccountCount() {
 func (s *GroupRepoSuite) TestUpdate() {
 	group := &service.Group{
 		Name:             "original",
-		Platform:         service.PlatformAnthropic,
+		Platform:         service.PlatformOpenAI,
 		RateMultiplier:   1.0,
 		IsExclusive:      false,
 		Status:           service.StatusActive,
@@ -244,12 +248,16 @@ func (s *GroupRepoSuite) TestUpdate() {
 	s.Require().NoError(s.repo.Create(s.ctx, group))
 
 	group.Name = "updated"
+	group.CacheControlEnabled = true
+	group.CacheHitRateLimit = 62.75
 	err := s.repo.Update(s.ctx, group)
 	s.Require().NoError(err, "Update")
 
 	got, err := s.repo.GetByID(s.ctx, group.ID)
 	s.Require().NoError(err, "GetByID after update")
 	s.Require().Equal("updated", got.Name)
+	s.Require().True(got.CacheControlEnabled)
+	s.Require().Equal(62.75, got.CacheHitRateLimit)
 }
 
 func (s *GroupRepoSuite) TestI18n_RoundTrip() {

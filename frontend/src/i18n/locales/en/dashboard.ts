@@ -508,6 +508,8 @@ export default {
     serviceTierUltrafast: 'Ultrafast',
     freeFast: 'Free Fast',
     freeUltrafast: 'Free Ultra Fast',
+    freeMixedTiers: 'Free Fast / Ultra Fast',
+    estimatedTierCosts: 'For this older request, the original cost and breakdown are estimated from the charge and rate.',
     freeFastBillingHint: 'Billed at the Standard price',
     serviceTierFlex: 'Flex',
     serviceTierStandard: 'Standard',

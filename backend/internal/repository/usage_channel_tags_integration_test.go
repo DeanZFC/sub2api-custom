@@ -148,6 +148,64 @@ func TestUsageChannelTagAttribution(t *testing.T) {
 	require.NoError(t, err)
 	require.Positive(t, batch.ID)
 	check(4, 0, 7)
+	t.Run("current account tag intersects recorded and backfilled channel tags", func(t *testing.T) {
+		tx := testEntTx(t)
+		logs := newUsageLogRepositoryWithSQL(tx.Client(), tx)
+		shadow := mustCreateAccount(t, tx.Client(), &service.Account{
+			Name: "usage-tag-shadow", ParentAccountID: &one.ID, QuotaDimension: service.QuotaDimensionSpark,
+		})
+		created, err := logs.Create(ctx, &service.UsageLog{
+			UserID: owner.ID, APIKeyID: key.ID, AccountID: shadow.ID, RequestID: "tag-shadow",
+			Model: upstream, RequestedModel: f.Model, ChannelTagID: &first.ID, CreatedAt: start.Add(time.Hour),
+		})
+		require.NoError(t, err)
+		require.True(t, created)
+
+		assertRequests := func(filters UsageLogFilters, want ...string) {
+			t.Helper()
+			rows, page, err := logs.ListWithFilters(ctx, pagination.PaginationParams{Page: 1, PageSize: 20}, filters)
+			require.NoError(t, err)
+			require.EqualValues(t, len(want), page.Total)
+			var got []string
+			for _, row := range rows {
+				got = append(got, row.RequestID)
+			}
+			require.ElementsMatch(t, want, got)
+		}
+		untagged := f
+		untagged.AccountTagID = new(int64)
+		assertRequests(untagged, "tag-other")
+		current := f
+		current.AccountTagID = &second.ID
+		assertRequests(current, "tag-owner", "tag-legacy", "tag-recent", "tag-reassigned", "tag-shadow")
+		both := current
+		both.ChannelTagID = &first.ID
+		assertRequests(both, "tag-owner", "tag-legacy", "tag-recent", "tag-shadow")
+		stats, err := logs.GetStatsWithFilters(ctx, both)
+		require.NoError(t, err)
+		require.EqualValues(t, 4, stats.TotalRequests)
+		parts, err := logs.GetChannelTagUsage(ctx, both, false)
+		require.NoError(t, err)
+		require.Len(t, parts, 1)
+		require.Equal(t, first.ID, parts[0].ChannelTagID)
+		require.Equal(t, stats.TotalRequests, parts[0].Requests)
+		trend, err := logs.GetUsageTrendWithUsageFilters(ctx, start, end, "day", both)
+		require.NoError(t, err)
+		require.Len(t, trend, 1)
+		require.Equal(t, stats.TotalRequests, trend[0].Requests)
+		ranking, err := logs.GetUserBreakdownStats(ctx, start, end, usagestats.UserBreakdownDimension{
+			UserID: owner.ID, AccountTagID: both.AccountTagID, ChannelTagID: both.ChannelTagID,
+		}, 10)
+		require.NoError(t, err)
+		require.Len(t, ranking, 1)
+		require.Equal(t, stats.TotalRequests, ranking[0].Requests)
+
+		// The shadow loses its current binding when its parent is deleted.
+		_, err = tx.ExecContext(ctx, "UPDATE accounts SET deleted_at=NOW() WHERE id IN ($1,$2)", one.ID, two.ID)
+		require.NoError(t, err)
+		assertRequests(current)
+		assertRequests(untagged)
+	})
 	history, err := svc.ChannelTagBackfills(ctx, 0)
 	require.NoError(t, err)
 	require.NotEmpty(t, history)

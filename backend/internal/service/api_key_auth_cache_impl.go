@@ -12,7 +12,7 @@ import (
 	"github.com/dgraph-io/ristretto"
 )
 
-const apiKeyAuthSnapshotVersion = 34 // v34: include group Ultrafast billing policy.
+const apiKeyAuthSnapshotVersion = 35 // v35: include group cache hit rate policy.
 
 type apiKeyAuthCacheConfig struct {
 	l1Size        int
@@ -402,6 +402,8 @@ func apiKeyAuthGroupSnapshotFromGroup(group *Group) *APIKeyAuthGroupSnapshot {
 		ProfitControlEnabled:            group.ProfitControlEnabled,
 		ProfitMinMargin:                 group.ProfitMinMargin,
 		ProfitSafetyBuffer:              group.ProfitSafetyBuffer,
+		CacheControlEnabled:             group.CacheControlEnabled,
+		CacheHitRateLimit:               group.CacheHitRateLimit,
 	}
 }
 
@@ -480,6 +482,8 @@ func apiKeyAuthGroupFromSnapshot(snapshot *APIKeyAuthGroupSnapshot) *Group {
 		ProfitControlEnabled:            snapshot.ProfitControlEnabled,
 		ProfitMinMargin:                 snapshot.ProfitMinMargin,
 		ProfitSafetyBuffer:              snapshot.ProfitSafetyBuffer,
+		CacheControlEnabled:             snapshot.CacheControlEnabled,
+		CacheHitRateLimit:               snapshot.CacheHitRateLimit,
 	}
 }
 
@@ -603,6 +607,8 @@ func (s *APIKeyService) snapshotFromAPIKey(ctx context.Context, apiKey *APIKey) 
 			ProfitControlEnabled:            apiKey.Group.ProfitControlEnabled,
 			ProfitMinMargin:                 apiKey.Group.ProfitMinMargin,
 			ProfitSafetyBuffer:              apiKey.Group.ProfitSafetyBuffer,
+			CacheControlEnabled:             apiKey.Group.CacheControlEnabled,
+			CacheHitRateLimit:               apiKey.Group.CacheHitRateLimit,
 		}
 	}
 	if apiKey.FallbackGroup != nil && apiKey.FallbackGroup.IsActive() && s.canUserBindGroup(ctx, apiKey.User, apiKey.FallbackGroup) {
@@ -728,6 +734,8 @@ func (s *APIKeyService) snapshotToAPIKey(key string, snapshot *APIKeyAuthSnapsho
 			ProfitControlEnabled:            snapshot.Group.ProfitControlEnabled,
 			ProfitMinMargin:                 snapshot.Group.ProfitMinMargin,
 			ProfitSafetyBuffer:              snapshot.Group.ProfitSafetyBuffer,
+			CacheControlEnabled:             snapshot.Group.CacheControlEnabled,
+			CacheHitRateLimit:               snapshot.Group.CacheHitRateLimit,
 		}
 	}
 	if snapshot.FallbackGroup != nil {

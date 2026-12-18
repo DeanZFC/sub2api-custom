@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -21,6 +22,30 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/typesafe"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 )
+
+const defaultCacheHitRateLimit = 100
+
+// Require an explicit limit when switching on. Omission on other edits keeps
+// the stored value, including an intentional 0%.
+func resolveGroupCacheControl(platform string, enabled *bool, limit *float64, currentEnabled bool, currentLimit float64) (bool, float64, error) {
+	if platform != PlatformOpenAI {
+		return false, defaultCacheHitRateLimit, nil
+	}
+	active := currentEnabled
+	if enabled != nil {
+		active = *enabled
+	}
+	if limit == nil {
+		if active && !currentEnabled {
+			return false, 0, infraerrors.BadRequest("INVALID_CACHE_HIT_RATE_LIMIT", "cache_hit_rate_limit is required when enabling cache control")
+		}
+		return active, currentLimit, nil
+	}
+	if *limit < 0 || *limit > 100 || math.Round(*limit*100)/100 != *limit {
+		return false, 0, infraerrors.BadRequest("INVALID_CACHE_HIT_RATE_LIMIT", "cache_hit_rate_limit must be between 0 and 100 with at most two decimal places")
+	}
+	return active, *limit, nil
+}
 
 // Group management implementations
 func (s *adminServiceImpl) ValidateSimpleModeGroupOperation(operation AdminGroupOperation) error {
@@ -548,6 +573,10 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 	if err := ValidateProfitControlConfig(platform, profitControlEnabled, profitMinMargin, profitSafetyBuffer); err != nil {
 		return nil, err
 	}
+	cacheControlEnabled, cacheHitRateLimit, err := resolveGroupCacheControl(platform, &input.CacheControlEnabled, input.CacheHitRateLimit, false, defaultCacheHitRateLimit)
+	if err != nil {
+		return nil, err
+	}
 
 	fallbackOnUnavailable := input.FallbackGroupIDOnUnavailable
 	if fallbackOnUnavailable != nil && *fallbackOnUnavailable <= 0 {
@@ -652,6 +681,8 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 		ProfitControlEnabled:            profitControlEnabled,
 		ProfitMinMargin:                 profitMinMargin,
 		ProfitSafetyBuffer:              profitSafetyBuffer,
+		CacheControlEnabled:             cacheControlEnabled,
+		CacheHitRateLimit:               cacheHitRateLimit,
 		ImagePrice1K:                    imagePrice1K,
 		ImagePrice2K:                    imagePrice2K,
 		ImagePrice4K:                    imagePrice4K,
@@ -989,6 +1020,12 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 	// 再对合并后的最终配置统一校验，防止部分字段更新拼出非法组合入库。
 	group.ProfitControlEnabled, group.ProfitMinMargin, group.ProfitSafetyBuffer = NormalizeProfitControlConfig(group.Platform, group.ProfitControlEnabled, group.ProfitMinMargin, group.ProfitSafetyBuffer)
 	if err := ValidateProfitControlConfig(group.Platform, group.ProfitControlEnabled, group.ProfitMinMargin, group.ProfitSafetyBuffer); err != nil {
+		return nil, err
+	}
+	group.CacheControlEnabled, group.CacheHitRateLimit, err = resolveGroupCacheControl(
+		group.Platform, input.CacheControlEnabled, input.CacheHitRateLimit, group.CacheControlEnabled, group.CacheHitRateLimit,
+	)
+	if err != nil {
 		return nil, err
 	}
 	if input.ImagePrice1K != nil {

@@ -398,6 +398,11 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	imageCounter := newOpenAIImageOutputCounter()
 	var firstTokenMs *int
 	responseID := ""
+	// This HTTP response uses the upstream WS turn ID for settlement.
+	cacheState := cacheResponseState(c)
+	if cacheState != nil {
+		defer func() { cacheState.wsRequestID = "" }()
+	}
 	var finalResponse []byte
 	wroteDownstream := false
 	needModelReplace := originalModel != mappedModel
@@ -656,6 +661,9 @@ readLoop:
 
 		if responseID == "" && eventResponseID != "" {
 			responseID = eventResponseID
+			if cacheState != nil {
+				cacheState.wsRequestID = responseID
+			}
 		}
 
 		isTokenEvent := isOpenAIWSTokenEvent(eventType)
@@ -930,6 +938,9 @@ readLoop:
 		populateOpenAIUsageFromResponseJSON(finalResponse, usage)
 		if responseID == "" {
 			responseID = strings.TrimSpace(gjson.GetBytes(finalResponse, "id").String())
+			if cacheState != nil {
+				cacheState.wsRequestID = responseID
+			}
 		}
 
 		c.Data(http.StatusOK, "application/json", stripOpenAISafetyReviewDetailsFromFailedResponseForClient(finalResponse))

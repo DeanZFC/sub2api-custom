@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/stretchr/testify/require"
 )
@@ -22,13 +23,23 @@ func TestProxyPoolPersistenceOrderingAndRollback(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, createAccountRecord(ctx, tx.Client(), account))
 	require.NoError(t, tx.Commit())
-	repo := newAccountRepositoryWithSQL(client, nil, nil)
+	// The proxy pool uses SQLite. Mock the PostgreSQL tag lookup for each account read.
+	db, mock := newSQLMock(t)
+	tagID := int64(7)
+	for range 4 {
+		mock.ExpectQuery("SELECT a.id,owner.channel_tag_id FROM accounts").
+			WithArgs(sqlmock.AnyArg()).
+			WillReturnRows(sqlmock.NewRows([]string{"id", "channel_tag_id"}).AddRow(account.ID, tagID))
+	}
+	repo := newAccountRepositoryWithSQL(client, db, nil)
 	got, err := repo.GetByID(ctx, account.ID)
 	require.NoError(t, err)
+	require.Equal(t, &tagID, got.ChannelTagID)
 	require.Equal(t, account.ProxyIDs, got.ProxyIDs)
 	require.Len(t, got.Proxies, 3)
 	batch, err := repo.GetByIDs(ctx, []int64{account.ID})
 	require.NoError(t, err)
+	require.Equal(t, &tagID, batch[0].ChannelTagID)
 	require.Equal(t, account.ProxyIDs, batch[0].ProxyIDs)
 	tx, err = client.Tx(ctx)
 	require.NoError(t, err)
@@ -44,4 +55,5 @@ func TestProxyPoolPersistenceOrderingAndRollback(t *testing.T) {
 	got, err = repo.GetByID(ctx, account.ID)
 	require.NoError(t, err)
 	require.Empty(t, got.ProxyIDs)
+	require.NoError(t, mock.ExpectationsWereMet())
 }

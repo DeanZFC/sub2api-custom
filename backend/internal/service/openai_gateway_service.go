@@ -331,6 +331,7 @@ type OpenAIForwardResult struct {
 	wsReplayOutputsComplete      bool
 	wsAccountFailoverReplayInput []json.RawMessage
 	streamReadIncomplete         bool
+	skipCacheControl             bool // keep the same decision for downstream usage and detached billing
 }
 
 // SucceededForScheduling reports whether this result is an upstream success

@@ -1158,6 +1158,15 @@ export default {
         peakMultiplier: 'Peak multiplier',
         multiplierHint: 'Applies to token billing multiplier; image tokens in token billing are also affected. 0 means peak token requests are billed at 0x.'
       },
+      cacheControl: {
+        enable: 'Enable cache control',
+        hint: 'Applies only to OpenAI text requests. Image, Claude and other requests are unchanged. Excess cache reads count as regular input tokens in client responses, usage logs, user charges and account costs.',
+        limit: 'Cache hit rate limit (%)',
+        limitHint: 'Each request randomly increases the limit by up to 1 percentage point, capped at 100%.',
+        range: 'Each request uses a random limit between {min}% and {max}%.',
+        fullRate: 'A 100% limit keeps all cache hits.',
+        invalidLimit: 'Enter a cache hit rate limit between 0 and 100 with up to two decimal places.'
+      },
       profitControl: {
         enable: 'Enable profit control',
         enabledHint: 'For token requests, the scheduler only admits accounts whose account multiplier ≤ the request\'s effective downstream multiplier × (1 − min margin − safety buffer). Account multipliers may be maintained manually or synchronized from probes; existing ordering, stickiness and breakers keep working among qualified accounts. Image/video scheduling is not covered yet.',

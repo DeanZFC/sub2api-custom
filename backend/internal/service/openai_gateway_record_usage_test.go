@@ -3288,6 +3288,14 @@ func TestOpenAIGatewayServiceRecordUsage_OutboundTierIgnoresUpstreamTier(t *test
 						require.Equal(t, observed, result.UpstreamResponseServiceTier, "preserve the upstream declaration for diagnostics")
 						base, err := svc.billingService.CalculateCost(tierCase.model, UsageTokens{InputTokens: 100, OutputTokens: 50, CacheReadTokens: 20}, 1)
 						require.NoError(t, err)
+						if log.ServiceTierSurchargeWaived {
+							require.NotNil(t, log.ServiceTierWaiver)
+							require.Equal(t, "ultrafast", log.ServiceTierWaiver.Tier)
+							require.InDelta(t, base.CacheReadCost, log.ServiceTierWaiver.CacheReadCost, 1e-12)
+							require.InDelta(t, base.TotalCost, log.ServiceTierWaiver.TotalCost, 1e-12)
+						} else {
+							require.Nil(t, log.ServiceTierWaiver)
+						}
 						require.InDelta(t, base.InputCost*tierCase.multiplier, log.InputCost, 1e-10)
 						require.InDelta(t, base.OutputCost*tierCase.multiplier, log.OutputCost, 1e-10)
 						require.InDelta(t, base.CacheReadCost*tierCase.multiplier, log.CacheReadCost, 1e-10)
@@ -3471,12 +3479,58 @@ func TestOpenAIGatewayServiceRecordUsage_FreeOpenAIFastChargesStandard(t *testin
 
 				standardTotal := float64(tokens.InputTokens)*inputPrice + float64(tokens.OutputTokens)*outputPrice
 				require.True(t, usageRepo.lastLog.ServiceTierSurchargeWaived)
+				waiver := usageRepo.lastLog.ServiceTierWaiver
+				require.NotNil(t, waiver)
+				require.Equal(t, "priority", waiver.Tier)
+				require.InDelta(t, float64(tokens.InputTokens)*inputPrice, waiver.InputCost, 1e-12)
+				require.InDelta(t, float64(tokens.OutputTokens)*outputPrice, waiver.OutputCost, 1e-12)
+				require.InDelta(t, standardTotal, waiver.TotalCost, 1e-12)
 				require.InDelta(t, standardTotal*fastMultiplier, usageRepo.lastLog.TotalCost, 1e-10)
 				require.InDelta(t, standardTotal*0.5, usageRepo.lastLog.ActualCost, 1e-10)
 				require.Equal(t, 1, userRepo.deductCalls)
 				require.InDelta(t, standardTotal*0.5, userRepo.lastAmount, 1e-10)
 			})
 		}
+	}
+}
+
+func TestOpenAIGatewayServiceRecordUsage_FreeFastMixedTurns(t *testing.T) {
+	for _, tc := range []struct {
+		freeUltra bool
+		tier      string
+		outputUSD float64
+	}{
+		{false, "priority", 6 * 50 * 50e-6},
+		{true, "mixed", 50 * 50e-6},
+	} {
+		t.Run(tc.tier, func(t *testing.T) {
+			logs := &openAIRecordUsageLogRepoStub{inserted: true}
+			svc := newOpenAIRecordUsageServiceForTest(logs, &openAIRecordUsageUserRepoStub{}, &openAIRecordUsageSubRepoStub{}, nil)
+			groupID := int64(77)
+			result := &OpenAIForwardResult{
+				Model: "gpt-6-astra", RequestID: "mixed-turns", Usage: OpenAIUsage{InputTokens: 100, OutputTokens: 50},
+				TurnUsages: []OpenAIUsage{
+					{InputTokens: 100, HasBillingServiceTier: true, BillingServiceTier: "fast"},
+					{OutputTokens: 50, HasBillingServiceTier: true, BillingServiceTier: "ultrafast"},
+				},
+			}
+			require.NoError(t, svc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{
+				Result: result,
+				APIKey: &APIKey{ID: 1, GroupID: &groupID, Group: &Group{
+					ID: groupID, Platform: PlatformOpenAI, RateMultiplier: 0.5, FreeOpenAIFast: true, FreeOpenAIUltrafast: tc.freeUltra,
+				}},
+				User: &User{ID: 2}, Account: &Account{ID: 3, Platform: PlatformOpenAI, Type: AccountTypeAPIKey},
+			}))
+			log := logs.lastLog
+			require.NotNil(t, log)
+			require.NotNil(t, log.ServiceTierWaiver)
+			require.Equal(t, tc.tier, log.ServiceTierWaiver.Tier)
+			require.InDelta(t, 100*10e-6, log.ServiceTierWaiver.InputCost, 1e-12)
+			require.InDelta(t, tc.outputUSD, log.ServiceTierWaiver.OutputCost, 1e-12)
+			require.InDelta(t, 0.5*(100*10e-6+tc.outputUSD), log.ActualCost, 1e-12)
+			require.Equal(t, "ultrafast", *log.ServiceTier)
+			require.Equal(t, "fast", result.TurnUsages[0].BillingServiceTier)
+		})
 	}
 }
 

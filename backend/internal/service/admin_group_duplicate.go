@@ -94,6 +94,10 @@ func cloneGroupMessagesDispatchModelConfig(value OpenAIMessagesDispatchModelConf
 }
 
 func cloneGroupForDuplicate(source *Group, operationID string) *Group {
+	cacheEnabled, cacheLimit := source.CacheControlEnabled, source.CacheHitRateLimit
+	if source.Platform != PlatformOpenAI {
+		cacheEnabled, cacheLimit = false, defaultCacheHitRateLimit
+	}
 	return &Group{
 		Name:                            duplicateGroupName(source.Name, 1),
 		Description:                     source.Description,
@@ -107,6 +111,8 @@ func cloneGroupForDuplicate(source *Group, operationID string) *Group {
 		ProfitControlEnabled:            source.ProfitControlEnabled,
 		ProfitMinMargin:                 source.ProfitMinMargin,
 		ProfitSafetyBuffer:              source.ProfitSafetyBuffer,
+		CacheControlEnabled:             cacheEnabled,
+		CacheHitRateLimit:               cacheLimit,
 		IsExclusive:                     source.IsExclusive,
 		Status:                          duplicateGroupInactiveStatus,
 		DuplicateOperationID:            operationID,

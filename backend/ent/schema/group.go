@@ -331,6 +331,14 @@ func (Group) Fields() []ent.Field {
 			SchemaType(map[string]string{dialect.Postgres: "decimal(10,4)"}).
 			Default(0).
 			Comment("安全缓冲，小数；与 margin 相加后从下游倍率中扣除，默认 0"),
+
+		field.Bool("cache_control_enabled").
+			Default(false).
+			Comment("是否限制计费用量中的缓存命中率"),
+		field.Float("cache_hit_rate_limit").
+			SchemaType(map[string]string{dialect.Postgres: "decimal(5,2)"}).
+			Default(100).
+			Comment("缓存命中率上限，百分数（80 表示 80%）"),
 	}
 }
 

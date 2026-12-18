@@ -12,6 +12,7 @@ var usageStatsCache = newSnapshotCache(30 * time.Second)
 
 type usageStatsCacheKeyData struct {
 	ChannelTagID          *int64 `json:"channel_tag_id"`
+	AccountTagID          *int64 `json:"account_tag_id"`
 	StartTime             string `json:"start_time"`
 	EndTime               string `json:"end_time"`
 	UserID                int64  `json:"user_id"`
@@ -38,6 +39,7 @@ func usageStatsCacheKey(filters usagestats.UsageLogFilters) string {
 	}
 	return mustMarshalDashboardCacheKey(usageStatsCacheKeyData{
 		ChannelTagID:          filters.ChannelTagID,
+		AccountTagID:          filters.AccountTagID,
 		StartTime:             start,
 		EndTime:               end,
 		UserID:                filters.UserID,

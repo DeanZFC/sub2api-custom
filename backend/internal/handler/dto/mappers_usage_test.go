@@ -124,6 +124,7 @@ func TestUsageLogFromService_IncludesServiceTierForUserAndAdmin(t *testing.T) {
 		Model:                      "gpt-5.4",
 		ServiceTier:                &serviceTier,
 		ServiceTierSurchargeWaived: true,
+		ServiceTierWaiver:          &service.ServiceTierWaiver{Tier: serviceTier, InputCost: 0.12, TotalCost: 0.12},
 		InboundEndpoint:            &inboundEndpoint,
 		UpstreamEndpoint:           &upstreamEndpoint,
 		AccountRateMultiplier:      f64Ptr(1.5),
@@ -141,6 +142,8 @@ func TestUsageLogFromService_IncludesServiceTierForUserAndAdmin(t *testing.T) {
 	require.Equal(t, serviceTier, *adminDTO.ServiceTier)
 	require.True(t, userDTO.ServiceTierSurchargeWaived)
 	require.True(t, adminDTO.ServiceTierSurchargeWaived)
+	require.Equal(t, log.ServiceTierWaiver, userDTO.ServiceTierWaiver)
+	require.Equal(t, log.ServiceTierWaiver, adminDTO.ServiceTierWaiver)
 	require.NotNil(t, adminDTO.InboundEndpoint)
 	require.Equal(t, inboundEndpoint, *adminDTO.InboundEndpoint)
 	require.NotNil(t, adminDTO.UpstreamEndpoint)

@@ -46,6 +46,7 @@ func NewUsageHandler(
 // CreateUsageCleanupTaskRequest represents cleanup task creation request
 type CreateUsageCleanupTaskRequest struct {
 	ChannelTagID *int64  `json:"channel_tag_id"`
+	AccountTagID *int64  `json:"account_tag_id"`
 	StartDate    string  `json:"start_date"`
 	EndDate      string  `json:"end_date"`
 	UserID       *int64  `json:"user_id"`
@@ -130,7 +131,7 @@ func (h *UsageHandler) Stats(c *gin.Context) {
 	}
 	var stats *usagestats.UsageStats
 	// nocache: 绕过缓存直接回源,刷新者本人拿最新;不回写缓存(管理台"我刷新我自己拿最新"语义,非全局失效)。
-	if filters.ChannelTagID != nil || parseBoolQueryWithDefault(c.Query("nocache"), false) {
+	if filters.HasTagFilter() || parseBoolQueryWithDefault(c.Query("nocache"), false) {
 		s, err := h.usageService.GetStatsWithFilters(c.Request.Context(), filters)
 		if err != nil {
 			response.ErrorFrom(c, err)
@@ -275,6 +276,10 @@ func (h *UsageHandler) CreateCleanupTask(c *gin.Context) {
 	}
 	if req.ChannelTagID != nil || c.Query("channel_tag_id") != "" {
 		response.BadRequest(c, "Usage cleanup by channel tag is not supported")
+		return
+	}
+	if req.AccountTagID != nil || c.Query("account_tag_id") != "" {
+		response.BadRequest(c, "Usage cleanup by account tag is not supported")
 		return
 	}
 	req.StartDate = strings.TrimSpace(req.StartDate)

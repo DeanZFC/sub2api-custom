@@ -84,8 +84,11 @@ type RelayOptions struct {
 	FirstMessageSent                bool
 	StartClientAfterFirstDownstream bool
 	OnUsageParseFailure             func(eventType string, usageRaw string)
-	OnTurnComplete                  func(turn RelayTurnResult)
-	BeforeWriteClient               func(msgType coderws.MessageType, payload []byte, wroteDownstream bool) error
+	// CacheReadFallback applies only when both canonical counters are absent.
+	// A compatibility alias does not establish canonical cache telemetry.
+	CacheReadFallback func(usage gjson.Result, frame []byte) int
+	OnTurnComplete    func(turn RelayTurnResult)
+	BeforeWriteClient func(msgType coderws.MessageType, payload []byte, wroteDownstream bool) error
 	// Returning nil for a nonempty frame consumes it without a downstream
 	// write. The original frame still contributes to upstream observations.
 	TransformClientPayload func(msgType coderws.MessageType, payload []byte, wroteDownstream bool) []byte
@@ -113,6 +116,7 @@ type RelayTraceEvent struct {
 type relayState struct {
 	usage                   Usage
 	turnUsage               Usage
+	cacheReadFallback       func(usage gjson.Result, frame []byte) int
 	turnWroteDownstream     atomic.Bool
 	requestModelMu          sync.RWMutex
 	requestModel            string
@@ -192,7 +196,11 @@ func Relay(
 		firstMessageType = coderws.MessageText
 	}
 	startAt := nowFn()
-	state := &relayState{requestModel: result.RequestModel, isFirstTokenEvent: options.IsFirstTokenEvent}
+	state := &relayState{
+		requestModel:      result.RequestModel,
+		isFirstTokenEvent: options.IsFirstTokenEvent,
+		cacheReadFallback: options.CacheReadFallback,
+	}
 	if isClientResponseCreateFrame(firstMessageType, firstClientMessage) {
 		firstTurnStartedAt := options.FirstTurnStartedAt
 		if firstTurnStartedAt.IsZero() {
@@ -1177,6 +1185,9 @@ func parseUsageAndAccumulate(
 		}
 		// 解析失败时不做部分字段累加，避免计费 usage 出现“半有效”状态。
 		return Usage{}
+	}
+	if !cachedResult.Exists() && state.cacheReadFallback != nil {
+		cachedTokens = state.cacheReadFallback(usageResult, message)
 	}
 	reasoningTokens := usageResult.Get("output_tokens_details.reasoning_tokens").Int()
 	if reasoningTokens == 0 {

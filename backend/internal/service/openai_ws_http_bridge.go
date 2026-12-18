@@ -725,10 +725,16 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		}
 	}
 
+	key, ok := APIKeyForUsageContext(ctx)
+	if !ok && c != nil {
+		key = getAPIKeyFromContext(c)
+	}
+	cacheControl := newOpenAIWSCacheControl(key, account, originalModel, mappedModel, body)
 	resultWithUsage := func() *OpenAIForwardResult {
 		imageCount := imageCounter.Count()
 		result := &OpenAIForwardResult{
 			RequestID:                     responseID,
+			skipCacheControl:              cacheControl.skipped(),
 			CacheDiagnostics:              wire.diagnostics(s, c),
 			Usage:                         usage,
 			Model:                         originalModel,
@@ -839,6 +845,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 		}
 		eventType, eventResponseID, _ := parseOpenAIWSEventEnvelope(upstreamMessage)
 		responseModelObserver.ObserveOpenAI(upstreamMessage, eventType)
+		cacheControl.observe(upstreamMessage)
 		if responseID == "" && eventResponseID != "" {
 			responseID = eventResponseID
 		}
@@ -856,7 +863,8 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 				firstTokenMs = &ms
 			}
 		}
-		if openAIWSMessageShouldParseUsage(eventType, upstreamMessage) {
+		hasUsage := openAIWSMessageShouldParseUsage(eventType, upstreamMessage)
+		if hasUsage {
 			parseOpenAIWSResponseUsageFromCompletedEvent(upstreamMessage, &usage)
 		}
 		if eventType == "error" || eventType == "response.failed" {
@@ -965,6 +973,9 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			}
 		}
 		if !clientDisconnected && !suppressClientMessage {
+			if hasUsage {
+				clientMessage = cacheControl.rewrite(ctx, clientMessage, responseID)
+			}
 			isKeepalive := eventType == "keepalive"
 			stageBeforeSemanticOutput := turn == 1 && account.Platform == PlatformOpenAI && !wroteDownstream
 			commitStagedMessages := !stageBeforeSemanticOutput ||

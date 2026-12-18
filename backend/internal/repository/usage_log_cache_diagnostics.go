@@ -8,18 +8,6 @@ import (
 )
 
 // Keep diagnostic data out of the common usage list, export and reporting paths.
-// A missing fingerprint must never prevent a usage record from being billed.
-func cacheDiagnosticsJSON(d *service.CacheDiagnostics) any {
-	if d == nil {
-		return nil
-	}
-	b, err := json.Marshal(d)
-	if err != nil {
-		return nil
-	}
-	return string(b)
-}
-
 const cacheDiagnosticColumns = `
 	id, created_at, COALESCE(user_id, 0) AS user_id, COALESCE(api_key_id, 0) AS api_key_id,
 	group_id, account_id, NULLIF(BTRIM(session_id), '') AS session_id,

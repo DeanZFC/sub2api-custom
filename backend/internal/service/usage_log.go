@@ -101,6 +101,20 @@ func ApplyLegacyRequestFields(requestType RequestType, fallbackStream bool, fall
 	}
 }
 
+// ServiceTierWaiver is the customer price after waiving the selected tier
+// surcharges, before the user's rate multiplier and settlement rounding.
+// The original tier costs stay on UsageLog for upstream accounting.
+type ServiceTierWaiver struct {
+	Tier              string  `json:"tier"` // priority, ultrafast, or mixed
+	InputCost         float64 `json:"input_cost"`
+	OutputCost        float64 `json:"output_cost"`
+	CacheCreationCost float64 `json:"cache_creation_cost"`
+	CacheReadCost     float64 `json:"cache_read_cost"`
+	ImageInputCost    float64 `json:"image_input_cost"`
+	ImageOutputCost   float64 `json:"image_output_cost"`
+	TotalCost         float64 `json:"total_cost"`
+}
+
 type UsageLog struct {
 	GroupPrice *GroupPrice
 	ID         int64
@@ -136,6 +150,7 @@ type UsageLog struct {
 	// or Anthropic "fast".
 	ServiceTier                *string
 	ServiceTierSurchargeWaived bool
+	ServiceTierWaiver          *ServiceTierWaiver
 	// ReasoningEffort is the effective effort recorded for this request after
 	// group policy rewriting and model-family remapping (e.g. max -> xhigh).
 	// OpenAI: "low" / "medium" / "high" / "xhigh"; Claude: "low" / "medium" / "high" / "max".

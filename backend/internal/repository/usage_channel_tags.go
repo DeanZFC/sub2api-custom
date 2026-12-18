@@ -38,11 +38,25 @@ func usageTagTable(id *int64, alias string) string {
 	return table
 }
 
-func appendUsageTagFilter(query string, args []any, id *int64) (string, []any) {
-	if id == nil {
-		return query, args
+func appendUsageTagConditions(conditions []string, args []any, f UsageLogFilters, prefix string) ([]string, []any) {
+	if f.ChannelTagID != nil {
+		args = append(args, *f.ChannelTagID)
+		conditions = append(conditions, fmt.Sprintf("%seffective_channel_tag_id = $%d", prefix, len(args)))
 	}
-	return query + fmt.Sprintf(" AND effective_channel_tag_id = $%d", len(args)+1), append(args, *id)
+	if f.AccountTagID != nil {
+		// Match the live account list, including shadows that inherit their parent's tag.
+		// A deleted account has no current binding, even for the untagged selection.
+		match := "IS NULL"
+		if *f.AccountTagID != 0 {
+			args = append(args, *f.AccountTagID)
+			match = fmt.Sprintf("= $%d", len(args))
+		}
+		conditions = append(conditions, prefix+`account_id IN (
+			SELECT a.id FROM accounts a
+			JOIN accounts owner ON owner.id = COALESCE(a.parent_account_id, a.id)
+			WHERE a.deleted_at IS NULL AND owner.deleted_at IS NULL AND owner.channel_tag_id `+match+")")
+	}
+	return conditions, args
 }
 
 func (r *usageLogRepository) GetChannelTagUsage(ctx context.Context, f UsageLogFilters, byAccount bool) ([]service.ChannelTagUsage, error) {

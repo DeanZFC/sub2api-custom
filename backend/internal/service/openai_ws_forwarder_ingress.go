@@ -48,6 +48,64 @@ func (s *OpenAIGatewayService) openAIWSIngressInterTurnIdleTimeout() time.Durati
 	return time.Duration(s.cfg.Gateway.OpenAIWS.IngressInterTurnIdleTimeoutSeconds) * time.Second
 }
 
+func (h *OpenAIWSIngressHooks) billingAPIKey(ctx context.Context, c *gin.Context, turn int) *APIKey {
+	if h != nil && h.TurnBillingAPIKey != nil {
+		return h.TurnBillingAPIKey(turn)
+	}
+	if key, ok := APIKeyForUsageContext(ctx); ok {
+		return key
+	}
+	if c != nil {
+		return getAPIKeyFromContext(c)
+	}
+	return nil
+}
+
+// Each response.create gets a separate policy. The upstream reader accumulates
+// exclusions before rewriting models or tool names for the client. A streamed
+// image tool call can precede a terminal usage frame that only has text counts.
+type openAIWSCacheControl struct {
+	key  *APIKey
+	skip bool
+}
+
+func newOpenAIWSCacheControl(key *APIKey, account *Account, requestedModel, upstreamModel string, request []byte) *openAIWSCacheControl {
+	if !groupCacheControlEnabled(apiKeyGroup(key)) {
+		return nil
+	}
+	return &openAIWSCacheControl{
+		key: key,
+		skip: account == nil || !account.IsOpenAI() || !cacheControlModelAllowed(requestedModel) ||
+			!cacheControlModelAllowed(upstreamModel) || cacheControlHasImage(request),
+	}
+}
+
+func (p *openAIWSCacheControl) observe(frame []byte) {
+	if p == nil || p.skip {
+		return
+	}
+	if cacheControlHasImage(frame) || (bytes.Contains(frame, []byte(`"model"`)) &&
+		!cacheControlModelAllowed(firstValidTrimmedGJSONString(frame, "response.model", "model"))) {
+		p.skip = true
+	}
+}
+
+func (p *openAIWSCacheControl) skipped() bool {
+	return p != nil && p.skip
+}
+
+// WS billing uses the upstream response ID per turn, in preference to the
+// shared handshake request ID. Only rewrite the outgoing copy of each frame.
+func (p *openAIWSCacheControl) rewrite(ctx context.Context, payload []byte, responseID string) []byte {
+	if p == nil || p.skip {
+		return payload
+	}
+	if responseID == "" {
+		responseID = resolveUsageBillingRequestID(ctx, "")
+	}
+	return rewriteCacheUsageJSON(payload, p.key, responseID)
+}
+
 // newOpenAIWSDownstreamWriteContext binds writes directly to the client
 // lifecycle while excluding the separate ingress-lease cancellation signal.
 // This lets a lease-loss path finish its current client write before
@@ -832,7 +890,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				disabled: !cacheTurn,
 			}
 			result, bridgeErr := s.proxyOpenAIWSHTTPBridgeTurn(
-				ctx,
+				WithAPIKeyForUsageContext(ctx, hooks.billingAPIKey(ctx, c, turn)),
 				c,
 				account,
 				token,
@@ -1229,6 +1287,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				mappedModelBytes = []byte(mappedModel)
 			}
 		}
+		cacheControl := newOpenAIWSCacheControl(hooks.billingAPIKey(ctx, c, turn), account, originalModel, mappedModel, upstreamPayload)
 		for {
 			upstreamMessage, readErr := lease.ReadMessageWithContextTimeout(ctx, s.openAIWSReadTimeout())
 			if readErr != nil {
@@ -1245,6 +1304,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 
 			eventType, eventResponseID, _ := parseOpenAIWSEventEnvelope(upstreamMessage)
 			responseModelObserver.ObserveOpenAI(upstreamMessage, eventType)
+			cacheControl.observe(upstreamMessage)
 			if responseID == "" && eventResponseID != "" {
 				responseID = eventResponseID
 			}
@@ -1255,7 +1315,8 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				}
 				lastEventType = eventType
 			}
-			if openAIWSMessageShouldParseUsage(eventType, upstreamMessage) {
+			hasUsage := openAIWSMessageShouldParseUsage(eventType, upstreamMessage)
+			if hasUsage {
 				parseOpenAIWSResponseUsageFromCompletedEvent(upstreamMessage, &usage)
 			}
 			if eventType == "error" || eventType == "response.failed" {
@@ -1451,6 +1512,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 						clientMessage = stripped
 					}
 				}
+				if hasUsage {
+					clientMessage = cacheControl.rewrite(ctx, clientMessage, responseID)
+				}
 				if err := writeClientMessage(clientMessage); err != nil {
 					if isOpenAIWSClientDisconnectError(err) {
 						clientDisconnected = true
@@ -1508,6 +1572,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				imageCount := imageCounter.Count()
 				result := &OpenAIForwardResult{
 					RequestID:                     responseID,
+					skipCacheControl:              cacheControl.skipped(),
 					CacheDiagnostics:              s.cacheDiagnosticsForWSJSON(c, json.RawMessage(upstreamPayload), true),
 					Usage:                         usage,
 					Model:                         originalModel,

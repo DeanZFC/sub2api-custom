@@ -910,6 +910,9 @@ export default {
       channelTags: {
         title: 'Channel tag distribution',
         label: 'Channel tag',
+        accountLabel: 'Current account tag',
+        requestLabel: 'Channel tag at request time',
+        allAccounts: 'All account tags',
         all: 'All channel tags',
         untagged: 'Untagged',
         archived: '{name} (archived)',
@@ -922,8 +925,8 @@ export default {
         back: 'Back to channel tag distribution',
         hint: 'Tags reflect the time of the request. Expand a row to see accounts. Account costs use local prices and multipliers.',
         tokenParts: 'Input {input} · Output {output} · Cache {cache}',
-        errorsHint: 'Error requests ignore the channel tag filter. It still applies when you return to usage details.',
-        cleanupHint: 'Cleanup does not support channel tags. Select all channel tags first.',
+        errorsHint: 'Account and channel tag filters do not apply to error requests. They still apply when you return to usage details.',
+        cleanupHint: 'Clear the account and channel tag filters before running cleanup.',
         failedToLoad: 'Failed to load channel tag distribution',
         labelsUnavailable: 'Could not load channel tag names. Showing IDs instead.'
       },

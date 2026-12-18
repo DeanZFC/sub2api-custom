@@ -278,7 +278,10 @@ func appendUsageChartFilters(query string, args []any, f UsageLogFilters, alias 
 	if alias != "" {
 		prefix = alias + "."
 	}
-	query, args = appendUsageTagFilter(query, args, f.ChannelTagID)
+	tagConditions, args := appendUsageTagConditions(nil, args, f, prefix)
+	for _, condition := range tagConditions {
+		query += " AND " + condition
+	}
 	if f.UserID > 0 {
 		query += fmt.Sprintf(" AND %suser_id = $%d", prefix, len(args)+1)
 		args = append(args, f.UserID)
@@ -396,7 +399,7 @@ func shouldUsePreaggregatedTrend(granularity string, f UsageLogFilters) bool {
 		f.UserID == 0 && f.APIKeyID == 0 && f.AccountID == 0 && f.GroupID == 0 &&
 		f.Model == "" && f.RequestID == "" && f.RequestType == nil && f.Stream == nil &&
 		f.BillingType == nil && f.BillingMode == "" && f.UpstreamModelMismatch == nil &&
-		f.NativeCompactionV2 == nil && f.ChannelTagID == nil
+		f.NativeCompactionV2 == nil && !f.HasTagFilter()
 }
 
 func (r *usageLogRepository) getUsageTrendFromAggregates(ctx context.Context, startTime, endTime time.Time, granularity string) (results []TrendDataPoint, err error) {
@@ -600,7 +603,8 @@ func (r *usageLogRepository) GetUserBreakdownStats(ctx context.Context, startTim
 		WHERE ul.user_id IS NOT NULL AND ul.created_at >= $1 AND ul.created_at < $2
 	`
 	query, args := appendUsageChartFilters(query, []any{startTime, endTime}, UsageLogFilters{
-		UserID: dim.UserID, APIKeyID: dim.APIKeyID, AccountID: dim.AccountID, GroupID: dim.GroupID, ChannelTagID: dim.ChannelTagID,
+		UserID: dim.UserID, APIKeyID: dim.APIKeyID, AccountID: dim.AccountID, GroupID: dim.GroupID,
+		ChannelTagID: dim.ChannelTagID, AccountTagID: dim.AccountTagID,
 		Model: dim.RequestedModel, ModelFilterSource: usagestats.ModelSourceRequested,
 		RequestType: dim.RequestType, Stream: dim.Stream, BillingType: dim.BillingType, BillingMode: dim.BillingMode,
 		NativeCompactionV2: dim.NativeCompactionV2, UpstreamModelMismatch: dim.UpstreamModelMismatch,

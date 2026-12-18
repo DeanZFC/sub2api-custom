@@ -75,10 +75,50 @@ func TestUsageChannelTagAdminOnly(t *testing.T) {
 			require.Contains(t, response.Header().Get("Cache-Control"), "no-store")
 		}
 	}
-	for _, route := range []string{"GET /usage?channel_tag_id=9", "GET /stats?channel_tag_id=0"} {
+	for _, route := range []string{
+		"GET /usage?channel_tag_id=9", "GET /stats?channel_tag_id=0",
+		"GET /usage?account_tag_id=9", "GET /stats?account_tag_id=0",
+	} {
 		require.Equal(t, 403, r.request(service.RoleAdmin, true, route, "").Code)
 	}
 	require.Equal(t, 400, r.request(service.RoleAdmin, false, "POST /cleanup", `{"channel_tag_id":0,"start_date":"2025-01-01","end_date":"2025-01-01"}`).Code)
+	require.Equal(t, 400, r.request(service.RoleAdmin, false, "POST /cleanup", `{"account_tag_id":0,"start_date":"2025-01-01","end_date":"2025-01-01"}`).Code)
+	require.Equal(t, 400, r.request(service.RoleAdmin, false, "POST /cleanup?account_tag_id=9", `{"start_date":"2025-01-01","end_date":"2025-01-01"}`).Code)
+}
+
+func TestUsageAccountTagFilterAndCache(t *testing.T) {
+	repo := &adminUsageRepoCapture{}
+	router := newAdminUsageRequestTypeTestRouter(repo)
+	for _, value := range []string{"-1", "abc", ""} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest("GET", "/admin/usage?account_tag_id="+value, nil))
+		require.Equal(t, 400, rec.Code)
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest("GET", "/admin/usage?account_tag_id=9&channel_tag_id=0&exact_total=true", nil))
+	require.Equal(t, 200, rec.Code)
+	require.True(t, repo.listFilters.ExactTotal)
+	require.EqualValues(t, 9, *repo.listFilters.AccountTagID)
+	require.Equal(t, new(int64), repo.listFilters.ChannelTagID)
+
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest("GET", "/admin/usage/stats?account_tag_id=0", nil))
+	require.Equal(t, 200, rec.Code)
+	require.Equal(t, "bypass", rec.Header().Get("X-Usage-Stats-Cache"))
+	require.Contains(t, rec.Header().Get("Cache-Control"), "no-store")
+	require.Equal(t, new(int64), repo.statsFilters.AccountTagID)
+	require.Nil(t, repo.statsFilters.ChannelTagID)
+	require.Empty(t, adminUsageCacheKey(repo.statsFilters, "key"))
+	unfiltered := repo.statsFilters
+	unfiltered.AccountTagID = nil
+	require.NotEqual(t, usageStatsCacheKey(repo.statsFilters), usageStatsCacheKey(unfiltered))
+
+	breakdown := &userBreakdownRepoCapture{}
+	rec = httptest.NewRecorder()
+	newUserBreakdownRouter(breakdown).ServeHTTP(rec, httptest.NewRequest("GET", "/admin/dashboard/user-breakdown?account_tag_id=0&channel_tag_id=9", nil))
+	require.Equal(t, 200, rec.Code)
+	require.Equal(t, new(int64), breakdown.capturedDim.AccountTagID)
+	require.EqualValues(t, 9, *breakdown.capturedDim.ChannelTagID)
 }
 
 func TestUsageChannelTagFilterAndCache(t *testing.T) {

@@ -77,13 +77,15 @@ func (s *UsageLogRepoSuite) TestCreate() {
 		ServiceTier:                &tier,
 		GroupPrice:                 price,
 		ServiceTierSurchargeWaived: true,
+		ServiceTierWaiver:          &service.ServiceTierWaiver{Tier: tier, InputCost: 0.1, OutputCost: 0.4, TotalCost: 0.5},
 		UserID:                     user.ID,
 		APIKeyID:                   apiKey.ID,
 		AccountID:                  account.ID,
 		Model:                      "gpt-6-astra",
 		InputTokens:                10,
 		OutputTokens:               20,
-		TotalCost:                  0.5,
+		TotalCost:                  3,
+		RateMultiplier:             price.Rate,
 		ActualCost:                 0.4,
 	}
 
@@ -93,6 +95,7 @@ func (s *UsageLogRepoSuite) TestCreate() {
 	saved, err := s.repo.GetByID(s.ctx, log.ID)
 	s.Require().NoError(err)
 	s.Require().True(saved.ServiceTierSurchargeWaived)
+	s.Require().Equal(log.ServiceTierWaiver, saved.ServiceTierWaiver)
 	s.Require().Equal(tier, *saved.ServiceTier)
 	s.Require().Equal(price, saved.GroupPrice)
 }

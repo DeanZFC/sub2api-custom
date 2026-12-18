@@ -319,6 +319,32 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		}
 	}
 
+	requestID := resolveUsageBillingRequestID(ctx, result.RequestID)
+	if result.OpenAIWSMode {
+		if upstreamRequestID := strings.TrimSpace(result.RequestID); upstreamRequestID != "" {
+			requestID = upstreamRequestID
+		}
+	}
+	// Async Grok video: always use the stable task id for dedup (status + content polls
+	// share one bill). Context-local client/local IDs would otherwise create a new row
+	// per poll if Redis claim is lost.
+	if result.VideoCount > 0 {
+		if stable := StableGrokVideoBillingRequestID(firstNonEmpty(
+			strings.TrimPrefix(strings.TrimSpace(result.RequestID), "grok-video:"),
+			strings.TrimSpace(result.ResponseID),
+			strings.TrimPrefix(strings.TrimSpace(requestID), "grok-video:"),
+		)); stable != "" {
+			requestID = stable
+		}
+	}
+
+	if groupCacheControlEnabled(apiKeyGroup(apiKey)) && account != nil && account.IsOpenAI() &&
+		(input.InboundEndpoint == "" || cacheControlEndpointAllowed(input.InboundEndpoint)) &&
+		!strings.HasSuffix(input.UpstreamEndpoint, "/messages") && !strings.HasSuffix(result.UpstreamEndpoint, "/messages") &&
+		cacheControlModelAllowed(input.OriginalModel) {
+		result.controlCacheReads(apiKey, requestID)
+	}
+
 	// OpenAI input_tokens 是总输入，包含缓存读取和缓存写入明细。
 	// 将三类 token 拆成互斥桶，避免缓存写入同时按普通输入和 cache_write 重复计费。
 	billingUsage := result.Usage
@@ -472,17 +498,28 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	// Retain the outbound tier and its TotalCost for upstream accounting.
 	// When the group waives the tier surcharge, recalculate ActualCost at
 	// the Standard tier using the same channel, peak, and long-context policy.
-	serviceTierSurchargeWaived := false
+	var waiver *ServiceTierWaiver
 	if resultBillsOpenAIFastAtStandard(apiKey, billingAccount, result, serviceTier) {
 		// Only waive the tiers enabled by this group. Preserve the original
 		// outbound tiers for account stats, including mixed Fast and Ultrafast turns.
 		standardResult := *result
 		standardResult.TurnUsages = slices.Clone(result.TurnUsages)
+		// The last turn's service tier need not be the tier that was waived.
+		var waivedTier string
 		for i := range standardResult.TurnUsages {
 			turn := &standardResult.TurnUsages[i]
 			if groupBillsOpenAIFastAtStandard(apiKey, billingAccount, turn.BillingServiceTier) {
+				tier := normalizedOpenAIServiceTierValue(turn.BillingServiceTier)
+				if waivedTier == "" {
+					waivedTier = tier
+				} else if waivedTier != tier {
+					waivedTier = "mixed"
+				}
 				turn.BillingServiceTier = ""
 			}
+		}
+		if waivedTier == "" {
+			waivedTier = normalizedOpenAIServiceTierValue(serviceTier)
 		}
 		standardCost, standardErr := s.calculateOpenAIRecordUsageCost(
 			ctx,
@@ -506,7 +543,16 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		// usage row instead of dropping it on the Standard re-evaluation.
 		if standardErr == nil && cost != nil && standardCost != nil {
 			cost.ActualCost = standardCost.ActualCost
-			serviceTierSurchargeWaived = true
+			waiver = &ServiceTierWaiver{
+				Tier:              waivedTier,
+				InputCost:         standardCost.InputCost,
+				OutputCost:        standardCost.OutputCost,
+				CacheCreationCost: standardCost.CacheCreationCost,
+				CacheReadCost:     standardCost.CacheReadCost,
+				ImageInputCost:    standardCost.ImageInputCost,
+				ImageOutputCost:   standardCost.ImageOutputCost,
+				TotalCost:         standardCost.TotalCost,
+			}
 		}
 	}
 
@@ -520,25 +566,6 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	// Create usage log
 	durationMs := int(result.Duration.Milliseconds())
 	accountRateMultiplier := account.BillingRateMultiplier()
-	requestID := resolveUsageBillingRequestID(ctx, result.RequestID)
-	if result.OpenAIWSMode {
-		if upstreamRequestID := strings.TrimSpace(result.RequestID); upstreamRequestID != "" {
-			requestID = upstreamRequestID
-		}
-	}
-	// Async Grok video: always use the stable task id for dedup (status + content polls
-	// share one bill). Context-local client/local IDs would otherwise create a new row
-	// per poll if Redis claim is lost.
-	if result.VideoCount > 0 {
-		if stable := StableGrokVideoBillingRequestID(firstNonEmpty(
-			strings.TrimPrefix(strings.TrimSpace(result.RequestID), "grok-video:"),
-			strings.TrimSpace(result.ResponseID),
-			strings.TrimPrefix(strings.TrimSpace(requestID), "grok-video:"),
-		)); stable != "" {
-			requestID = stable
-		}
-	}
-
 	// 确定 RequestedModel（渠道映射前的原始模型）
 	requestedModel := result.Model
 	if input.OriginalModel != "" {
@@ -729,7 +756,10 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		writeUsageLogBestEffort(ctx, s.usageLogRepo, usageLog, "service.openai_gateway")
 		return billingErr
 	}
-	usageLog.ServiceTierSurchargeWaived = applied && !simpleModeKeyRateLimitOnly && serviceTierSurchargeWaived
+	if applied && !simpleModeKeyRateLimitOnly && waiver != nil {
+		usageLog.ServiceTierSurchargeWaived = true
+		usageLog.ServiceTierWaiver = waiver
+	}
 	writeUsageLogBestEffort(ctx, s.usageLogRepo, usageLog, "service.openai_gateway")
 
 	return nil

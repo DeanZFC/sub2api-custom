@@ -1010,6 +1010,34 @@ func (_c *GroupCreate) SetNillableProfitSafetyBuffer(v *float64) *GroupCreate {
 	return _c
 }
 
+// SetCacheControlEnabled sets the "cache_control_enabled" field.
+func (_c *GroupCreate) SetCacheControlEnabled(v bool) *GroupCreate {
+	_c.mutation.SetCacheControlEnabled(v)
+	return _c
+}
+
+// SetNillableCacheControlEnabled sets the "cache_control_enabled" field if the given value is not nil.
+func (_c *GroupCreate) SetNillableCacheControlEnabled(v *bool) *GroupCreate {
+	if v != nil {
+		_c.SetCacheControlEnabled(*v)
+	}
+	return _c
+}
+
+// SetCacheHitRateLimit sets the "cache_hit_rate_limit" field.
+func (_c *GroupCreate) SetCacheHitRateLimit(v float64) *GroupCreate {
+	_c.mutation.SetCacheHitRateLimit(v)
+	return _c
+}
+
+// SetNillableCacheHitRateLimit sets the "cache_hit_rate_limit" field if the given value is not nil.
+func (_c *GroupCreate) SetNillableCacheHitRateLimit(v *float64) *GroupCreate {
+	if v != nil {
+		_c.SetCacheHitRateLimit(*v)
+	}
+	return _c
+}
+
 // AddAPIKeyIDs adds the "api_keys" edge to the APIKey entity by IDs.
 func (_c *GroupCreate) AddAPIKeyIDs(ids ...int64) *GroupCreate {
 	_c.mutation.AddAPIKeyIDs(ids...)
@@ -1358,6 +1386,14 @@ func (_c *GroupCreate) defaults() error {
 		v := group.DefaultProfitSafetyBuffer
 		_c.mutation.SetProfitSafetyBuffer(v)
 	}
+	if _, ok := _c.mutation.CacheControlEnabled(); !ok {
+		v := group.DefaultCacheControlEnabled
+		_c.mutation.SetCacheControlEnabled(v)
+	}
+	if _, ok := _c.mutation.CacheHitRateLimit(); !ok {
+		v := group.DefaultCacheHitRateLimit
+		_c.mutation.SetCacheHitRateLimit(v)
+	}
 	return nil
 }
 
@@ -1590,6 +1626,12 @@ func (_c *GroupCreate) check() error {
 	}
 	if _, ok := _c.mutation.ProfitSafetyBuffer(); !ok {
 		return &ValidationError{Name: "profit_safety_buffer", err: errors.New(`ent: missing required field "Group.profit_safety_buffer"`)}
+	}
+	if _, ok := _c.mutation.CacheControlEnabled(); !ok {
+		return &ValidationError{Name: "cache_control_enabled", err: errors.New(`ent: missing required field "Group.cache_control_enabled"`)}
+	}
+	if _, ok := _c.mutation.CacheHitRateLimit(); !ok {
+		return &ValidationError{Name: "cache_hit_rate_limit", err: errors.New(`ent: missing required field "Group.cache_hit_rate_limit"`)}
 	}
 	return nil
 }
@@ -1913,6 +1955,14 @@ func (_c *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.ProfitSafetyBuffer(); ok {
 		_spec.SetField(group.FieldProfitSafetyBuffer, field.TypeFloat64, value)
 		_node.ProfitSafetyBuffer = value
+	}
+	if value, ok := _c.mutation.CacheControlEnabled(); ok {
+		_spec.SetField(group.FieldCacheControlEnabled, field.TypeBool, value)
+		_node.CacheControlEnabled = value
+	}
+	if value, ok := _c.mutation.CacheHitRateLimit(); ok {
+		_spec.SetField(group.FieldCacheHitRateLimit, field.TypeFloat64, value)
+		_node.CacheHitRateLimit = value
 	}
 	if nodes := _c.mutation.APIKeysIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{
@@ -3253,6 +3303,36 @@ func (u *GroupUpsert) UpdateProfitSafetyBuffer() *GroupUpsert {
 // AddProfitSafetyBuffer adds v to the "profit_safety_buffer" field.
 func (u *GroupUpsert) AddProfitSafetyBuffer(v float64) *GroupUpsert {
 	u.Add(group.FieldProfitSafetyBuffer, v)
+	return u
+}
+
+// SetCacheControlEnabled sets the "cache_control_enabled" field.
+func (u *GroupUpsert) SetCacheControlEnabled(v bool) *GroupUpsert {
+	u.Set(group.FieldCacheControlEnabled, v)
+	return u
+}
+
+// UpdateCacheControlEnabled sets the "cache_control_enabled" field to the value that was provided on create.
+func (u *GroupUpsert) UpdateCacheControlEnabled() *GroupUpsert {
+	u.SetExcluded(group.FieldCacheControlEnabled)
+	return u
+}
+
+// SetCacheHitRateLimit sets the "cache_hit_rate_limit" field.
+func (u *GroupUpsert) SetCacheHitRateLimit(v float64) *GroupUpsert {
+	u.Set(group.FieldCacheHitRateLimit, v)
+	return u
+}
+
+// UpdateCacheHitRateLimit sets the "cache_hit_rate_limit" field to the value that was provided on create.
+func (u *GroupUpsert) UpdateCacheHitRateLimit() *GroupUpsert {
+	u.SetExcluded(group.FieldCacheHitRateLimit)
+	return u
+}
+
+// AddCacheHitRateLimit adds v to the "cache_hit_rate_limit" field.
+func (u *GroupUpsert) AddCacheHitRateLimit(v float64) *GroupUpsert {
+	u.Add(group.FieldCacheHitRateLimit, v)
 	return u
 }
 
@@ -4666,6 +4746,41 @@ func (u *GroupUpsertOne) AddProfitSafetyBuffer(v float64) *GroupUpsertOne {
 func (u *GroupUpsertOne) UpdateProfitSafetyBuffer() *GroupUpsertOne {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateProfitSafetyBuffer()
+	})
+}
+
+// SetCacheControlEnabled sets the "cache_control_enabled" field.
+func (u *GroupUpsertOne) SetCacheControlEnabled(v bool) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetCacheControlEnabled(v)
+	})
+}
+
+// UpdateCacheControlEnabled sets the "cache_control_enabled" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdateCacheControlEnabled() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateCacheControlEnabled()
+	})
+}
+
+// SetCacheHitRateLimit sets the "cache_hit_rate_limit" field.
+func (u *GroupUpsertOne) SetCacheHitRateLimit(v float64) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetCacheHitRateLimit(v)
+	})
+}
+
+// AddCacheHitRateLimit adds v to the "cache_hit_rate_limit" field.
+func (u *GroupUpsertOne) AddCacheHitRateLimit(v float64) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.AddCacheHitRateLimit(v)
+	})
+}
+
+// UpdateCacheHitRateLimit sets the "cache_hit_rate_limit" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdateCacheHitRateLimit() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateCacheHitRateLimit()
 	})
 }
 
@@ -6245,6 +6360,41 @@ func (u *GroupUpsertBulk) AddProfitSafetyBuffer(v float64) *GroupUpsertBulk {
 func (u *GroupUpsertBulk) UpdateProfitSafetyBuffer() *GroupUpsertBulk {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateProfitSafetyBuffer()
+	})
+}
+
+// SetCacheControlEnabled sets the "cache_control_enabled" field.
+func (u *GroupUpsertBulk) SetCacheControlEnabled(v bool) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetCacheControlEnabled(v)
+	})
+}
+
+// UpdateCacheControlEnabled sets the "cache_control_enabled" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdateCacheControlEnabled() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateCacheControlEnabled()
+	})
+}
+
+// SetCacheHitRateLimit sets the "cache_hit_rate_limit" field.
+func (u *GroupUpsertBulk) SetCacheHitRateLimit(v float64) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetCacheHitRateLimit(v)
+	})
+}
+
+// AddCacheHitRateLimit adds v to the "cache_hit_rate_limit" field.
+func (u *GroupUpsertBulk) AddCacheHitRateLimit(v float64) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.AddCacheHitRateLimit(v)
+	})
+}
+
+// UpdateCacheHitRateLimit sets the "cache_hit_rate_limit" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdateCacheHitRateLimit() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateCacheHitRateLimit()
 	})
 }
 

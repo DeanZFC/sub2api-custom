@@ -126,6 +126,80 @@ func (s *groupRepoStubForAdmin) ListBindableWithFilters(ctx context.Context, par
 	return s.ListWithFilters(ctx, params, platform, status, search, isExclusive)
 }
 
+func TestAdminGroupCacheControl(t *testing.T) {
+	ctx := context.Background()
+	repo := &groupRepoStubForAdmin{createID: 1}
+	svc := &adminServiceImpl{groupRepo: repo}
+	input := &CreateGroupInput{Name: "cache", Platform: PlatformOpenAI, RateMultiplier: 1}
+	created, err := svc.CreateGroup(ctx, input)
+	require.NoError(t, err)
+	require.False(t, created.CacheControlEnabled)
+	require.Equal(t, 100.0, created.CacheHitRateLimit)
+
+	input.CacheControlEnabled = true
+	input.CacheHitRateLimit = new(80.01)
+	created, err = svc.CreateGroup(ctx, input)
+	require.NoError(t, err)
+	require.True(t, created.CacheControlEnabled)
+	require.Equal(t, 80.01, created.CacheHitRateLimit)
+
+	repo.getByID = created
+	updated, err := svc.UpdateGroup(ctx, created.ID, &UpdateGroupInput{Name: "renamed"})
+	require.NoError(t, err)
+	require.True(t, updated.CacheControlEnabled)
+	require.Equal(t, 80.01, updated.CacheHitRateLimit)
+
+	updated, err = svc.UpdateGroup(ctx, created.ID, &UpdateGroupInput{CacheControlEnabled: new(false)})
+	require.NoError(t, err)
+	require.False(t, updated.CacheControlEnabled)
+	require.Equal(t, 80.01, updated.CacheHitRateLimit)
+
+	updated, err = svc.UpdateGroup(ctx, created.ID, &UpdateGroupInput{CacheControlEnabled: new(true), CacheHitRateLimit: new(0.0)})
+	require.NoError(t, err)
+	require.True(t, updated.CacheControlEnabled)
+	require.Zero(t, updated.CacheHitRateLimit)
+
+	updated, err = svc.UpdateGroup(ctx, created.ID, &UpdateGroupInput{CacheHitRateLimit: new(100.0)})
+	require.NoError(t, err)
+	require.True(t, updated.CacheControlEnabled)
+	require.Equal(t, 100.0, updated.CacheHitRateLimit)
+}
+
+func TestAdminGroupCacheControlOnlyOpenAI(t *testing.T) {
+	for _, platform := range []string{PlatformAnthropic, PlatformGemini, PlatformComposite, PlatformGrok} {
+		repo := &groupRepoStubForAdmin{createID: 1}
+		svc := &adminServiceImpl{groupRepo: repo}
+		ctx := context.Background()
+		created, err := svc.CreateGroup(ctx, &CreateGroupInput{Name: "other", Platform: platform, RateMultiplier: 1,
+			CacheControlEnabled: true, CacheHitRateLimit: new(80.0)})
+		require.NoError(t, err)
+		require.False(t, created.CacheControlEnabled)
+		require.Equal(t, 100.0, created.CacheHitRateLimit)
+		repo.getByID = &Group{ID: 1, Platform: PlatformOpenAI, CacheControlEnabled: true, CacheHitRateLimit: 80}
+		updated, err := svc.UpdateGroup(ctx, 1, &UpdateGroupInput{Platform: platform})
+		require.NoError(t, err)
+		require.False(t, updated.CacheControlEnabled)
+		require.Equal(t, 100.0, updated.CacheHitRateLimit)
+	}
+}
+
+func TestAdminGroupCacheControlRejectsInvalidLimit(t *testing.T) {
+	ctx := context.Background()
+	for _, limit := range []*float64{nil, new(-0.01), new(100.01), new(20.111)} {
+		repo := &groupRepoStubForAdmin{getByID: &Group{ID: 1, Platform: PlatformOpenAI}}
+		svc := &adminServiceImpl{groupRepo: repo}
+		_, err := svc.CreateGroup(ctx, &CreateGroupInput{
+			Name: "cache", Platform: PlatformOpenAI, RateMultiplier: 1,
+			CacheControlEnabled: true, CacheHitRateLimit: limit,
+		})
+		require.Equal(t, "INVALID_CACHE_HIT_RATE_LIMIT", infraerrors.Reason(err))
+		require.Nil(t, repo.created)
+		_, err = svc.UpdateGroup(ctx, 1, &UpdateGroupInput{CacheControlEnabled: new(true), CacheHitRateLimit: limit})
+		require.Equal(t, "INVALID_CACHE_HIT_RATE_LIMIT", infraerrors.Reason(err))
+		require.Nil(t, repo.updated)
+	}
+}
+
 func TestAdminServiceSimpleModeValidatesRequestedGroupIDsDirectly(t *testing.T) {
 	groups := make(map[int64]*Group, 1002)
 	for id := int64(1); id <= 1001; id++ {

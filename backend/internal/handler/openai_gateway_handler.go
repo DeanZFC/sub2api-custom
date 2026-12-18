@@ -3847,6 +3847,9 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 			MaxReasoningEffortOverLimit: maxReasoningEffortOverLimit,
 			ReasoningEffortMappings:     reasoningEffortMappings,
 			TurnStarted:                 recordTurnStart,
+			TurnBillingAPIKey: func(turn int) *service.APIKey {
+				return turnBillingAPIKeys.forTurn(turn, apiKey)
+			},
 			BeforeRequest: func(turn int, payload []byte, originalModel string) error {
 				if err := requestmodel.ValidateWebSocketRequestFields(payload); err != nil {
 					middleware2.MarkIngressRejected(c, middleware2.IngressRejectConflictingRequestFields)

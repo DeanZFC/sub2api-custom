@@ -164,6 +164,10 @@ const (
 	FieldProfitMinMargin = "profit_min_margin"
 	// FieldProfitSafetyBuffer holds the string denoting the profit_safety_buffer field in the database.
 	FieldProfitSafetyBuffer = "profit_safety_buffer"
+	// FieldCacheControlEnabled holds the string denoting the cache_control_enabled field in the database.
+	FieldCacheControlEnabled = "cache_control_enabled"
+	// FieldCacheHitRateLimit holds the string denoting the cache_hit_rate_limit field in the database.
+	FieldCacheHitRateLimit = "cache_hit_rate_limit"
 	// EdgeAPIKeys holds the string denoting the api_keys edge name in mutations.
 	EdgeAPIKeys = "api_keys"
 	// EdgeFallbackAPIKeys holds the string denoting the fallback_api_keys edge name in mutations.
@@ -322,6 +326,8 @@ var Columns = []string{
 	FieldProfitControlEnabled,
 	FieldProfitMinMargin,
 	FieldProfitSafetyBuffer,
+	FieldCacheControlEnabled,
+	FieldCacheHitRateLimit,
 }
 
 var (
@@ -483,6 +489,10 @@ var (
 	DefaultProfitMinMargin float64
 	// DefaultProfitSafetyBuffer holds the default value on creation for the "profit_safety_buffer" field.
 	DefaultProfitSafetyBuffer float64
+	// DefaultCacheControlEnabled holds the default value on creation for the "cache_control_enabled" field.
+	DefaultCacheControlEnabled bool
+	// DefaultCacheHitRateLimit holds the default value on creation for the "cache_hit_rate_limit" field.
+	DefaultCacheHitRateLimit float64
 )
 
 // OrderOption defines the ordering options for the Group queries.
@@ -811,6 +821,16 @@ func ByProfitMinMargin(opts ...sql.OrderTermOption) OrderOption {
 // ByProfitSafetyBuffer orders the results by the profit_safety_buffer field.
 func ByProfitSafetyBuffer(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldProfitSafetyBuffer, opts...).ToFunc()
+}
+
+// ByCacheControlEnabled orders the results by the cache_control_enabled field.
+func ByCacheControlEnabled(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldCacheControlEnabled, opts...).ToFunc()
+}
+
+// ByCacheHitRateLimit orders the results by the cache_hit_rate_limit field.
+func ByCacheHitRateLimit(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldCacheHitRateLimit, opts...).ToFunc()
 }
 
 // ByAPIKeysCount orders the results by api_keys count.

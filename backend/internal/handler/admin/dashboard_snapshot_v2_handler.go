@@ -184,17 +184,25 @@ func parseAdminUsageFilters(c *gin.Context) (usagestats.UsageLogFilters, bool) {
 		response.BadRequest(c, err.Error())
 		return usagestats.UsageLogFilters{}, false
 	}
-	if raw, exists := c.GetQuery("channel_tag_id"); exists {
+	for _, key := range []string{"channel_tag_id", "account_tag_id"} {
+		raw, exists := c.GetQuery(key)
+		if !exists {
+			continue
+		}
 		if adminaccess.RestrictedFromContext(c.Request.Context()) != nil {
 			response.ErrorFrom(c, service.ErrChannelTagDenied)
 			return usagestats.UsageLogFilters{}, false
 		}
 		id, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || id < 0 {
-			response.BadRequest(c, "Invalid channel_tag_id")
+			response.BadRequest(c, "Invalid "+key)
 			return usagestats.UsageLogFilters{}, false
 		}
-		filters.ChannelTagID = &id
+		if key == "account_tag_id" {
+			filters.AccountTagID = &id
+		} else {
+			filters.ChannelTagID = &id
+		}
 		c.Header("Cache-Control", "private, no-store")
 	}
 	return *filters, true

@@ -145,6 +145,38 @@ func TestPrepareUsageLogInsert_UpstreamRequestIDArgWiring(t *testing.T) {
 	require.Contains(t, usageLogSelectColumns, "upstream_request_id")
 }
 
+func TestPrepareUsageLogInsert_ServiceTierWaiver(t *testing.T) {
+	idx := usageColumnArgIndex(t, "service_tier_waiver")
+	require.Equal(t, "jsonb", usageLogInsertArgTypes[idx])
+	require.Nil(t, prepareUsageLogInsert(&service.UsageLog{}).args[idx])
+
+	log := &service.UsageLog{
+		RequestID: "waiver", APIKeyID: 1, ServiceTierSurchargeWaived: true,
+		ServiceTierWaiver: &service.ServiceTierWaiver{
+			Tier: "ultrafast", InputCost: 0.11, OutputCost: 0.12, CacheReadCost: 0.13,
+			CacheCreationCost: 0.14, ImageInputCost: 0.15, ImageOutputCost: 0.16, TotalCost: 0.81,
+		},
+		CacheDiagnostics: &service.CacheDiagnostics{Version: 1},
+	}
+	prepared := prepareUsageLogInsert(log)
+	require.JSONEq(t, `{
+		"tier":"ultrafast","input_cost":0.11,"output_cost":0.12,
+		"cache_read_cost":0.13,"cache_creation_cost":0.14,
+		"image_input_cost":0.15,"image_output_cost":0.16,"total_cost":0.81
+	}`, prepared.args[idx].(string))
+
+	key := usageLogBatchKey(log.RequestID, log.APIKeyID)
+	batch, args := buildUsageLogBatchInsertQuery([]string{key}, map[string]usageLogInsertPrepared{key: prepared})
+	bestEffort, bestEffortArgs := buildUsageLogBestEffortInsertQuery([]usageLogInsertPrepared{prepared})
+	require.Equal(t, prepared.args[idx], args[idx+1]) // Batch includes the row index.
+	require.Equal(t, prepared.args[idx], bestEffortArgs[idx])
+	for _, query := range []string{batch, bestEffort} {
+		// The CTE, INSERT and SELECT lists must keep both JSON snapshots in order.
+		columns := strings.Join(strings.Fields(query), " ")
+		require.Equal(t, 3, strings.Count(columns, "channel_tag_id, service_tier_waiver, cache_diagnostics"))
+	}
+}
+
 func TestCacheDiagnosticsInsertIsOptionalAndPrivate(t *testing.T) {
 	log := &service.UsageLog{UserID: 1, APIKeyID: 2, Model: "gpt-6.3-astra"}
 	last := len(usageLogInsertArgTypes) - 1

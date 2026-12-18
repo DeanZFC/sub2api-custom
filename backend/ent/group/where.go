@@ -375,6 +375,16 @@ func ProfitSafetyBuffer(v float64) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldProfitSafetyBuffer, v))
 }
 
+// CacheControlEnabled applies equality check predicate on the "cache_control_enabled" field. It's identical to CacheControlEnabledEQ.
+func CacheControlEnabled(v bool) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldCacheControlEnabled, v))
+}
+
+// CacheHitRateLimit applies equality check predicate on the "cache_hit_rate_limit" field. It's identical to CacheHitRateLimitEQ.
+func CacheHitRateLimit(v float64) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldCacheHitRateLimit, v))
+}
+
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.
 func CreatedAtEQ(v time.Time) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldCreatedAt, v))
@@ -2863,6 +2873,56 @@ func ProfitSafetyBufferLT(v float64) predicate.Group {
 // ProfitSafetyBufferLTE applies the LTE predicate on the "profit_safety_buffer" field.
 func ProfitSafetyBufferLTE(v float64) predicate.Group {
 	return predicate.Group(sql.FieldLTE(FieldProfitSafetyBuffer, v))
+}
+
+// CacheControlEnabledEQ applies the EQ predicate on the "cache_control_enabled" field.
+func CacheControlEnabledEQ(v bool) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldCacheControlEnabled, v))
+}
+
+// CacheControlEnabledNEQ applies the NEQ predicate on the "cache_control_enabled" field.
+func CacheControlEnabledNEQ(v bool) predicate.Group {
+	return predicate.Group(sql.FieldNEQ(FieldCacheControlEnabled, v))
+}
+
+// CacheHitRateLimitEQ applies the EQ predicate on the "cache_hit_rate_limit" field.
+func CacheHitRateLimitEQ(v float64) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldCacheHitRateLimit, v))
+}
+
+// CacheHitRateLimitNEQ applies the NEQ predicate on the "cache_hit_rate_limit" field.
+func CacheHitRateLimitNEQ(v float64) predicate.Group {
+	return predicate.Group(sql.FieldNEQ(FieldCacheHitRateLimit, v))
+}
+
+// CacheHitRateLimitIn applies the In predicate on the "cache_hit_rate_limit" field.
+func CacheHitRateLimitIn(vs ...float64) predicate.Group {
+	return predicate.Group(sql.FieldIn(FieldCacheHitRateLimit, vs...))
+}
+
+// CacheHitRateLimitNotIn applies the NotIn predicate on the "cache_hit_rate_limit" field.
+func CacheHitRateLimitNotIn(vs ...float64) predicate.Group {
+	return predicate.Group(sql.FieldNotIn(FieldCacheHitRateLimit, vs...))
+}
+
+// CacheHitRateLimitGT applies the GT predicate on the "cache_hit_rate_limit" field.
+func CacheHitRateLimitGT(v float64) predicate.Group {
+	return predicate.Group(sql.FieldGT(FieldCacheHitRateLimit, v))
+}
+
+// CacheHitRateLimitGTE applies the GTE predicate on the "cache_hit_rate_limit" field.
+func CacheHitRateLimitGTE(v float64) predicate.Group {
+	return predicate.Group(sql.FieldGTE(FieldCacheHitRateLimit, v))
+}
+
+// CacheHitRateLimitLT applies the LT predicate on the "cache_hit_rate_limit" field.
+func CacheHitRateLimitLT(v float64) predicate.Group {
+	return predicate.Group(sql.FieldLT(FieldCacheHitRateLimit, v))
+}
+
+// CacheHitRateLimitLTE applies the LTE predicate on the "cache_hit_rate_limit" field.
+func CacheHitRateLimitLTE(v float64) predicate.Group {
+	return predicate.Group(sql.FieldLTE(FieldCacheHitRateLimit, v))
 }
 
 // HasAPIKeys applies the HasEdge predicate on the "api_keys" edge.

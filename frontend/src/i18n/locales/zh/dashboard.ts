@@ -513,6 +513,8 @@ export default {
     serviceTierUltrafast: 'Ultrafast',
     freeFast: '免费 Fast',
     freeUltrafast: '免费 Ultra Fast',
+    freeMixedTiers: '免费加速',
+    estimatedTierCosts: '历史记录，原始费用及分项按实际扣费和倍率估算。',
     freeFastBillingHint: '本次请求按 Standard 价格计费',
     serviceTierFlex: 'Flex',
     serviceTierStandard: 'Standard',

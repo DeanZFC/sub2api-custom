@@ -907,6 +907,9 @@ export default {
       channelTags: {
         title: '渠道标签分布',
         label: '渠道标签',
+        accountLabel: '账号标签（当前）',
+        requestLabel: '渠道标签（请求时）',
+        allAccounts: '全部账号标签',
         all: '全部渠道标签',
         untagged: '未标记',
         archived: '{name}（已归档）',
@@ -919,8 +922,8 @@ export default {
         back: '返回渠道标签分布',
         hint: '按请求时的标签统计，展开可查看账号。账号成本按本地定价和倍率计算。',
         tokenParts: '输入 {input} · 输出 {output} · 缓存 {cache}',
-        errorsHint: '错误请求不按渠道标签筛选。返回用量明细后，原筛选继续生效。',
-        cleanupHint: '清理暂不支持按渠道标签筛选，请先切换到全部渠道标签。',
+        errorsHint: '错误请求不按账号标签或渠道标签筛选。返回用量明细后，原筛选继续生效。',
+        cleanupHint: '清理暂不支持按标签筛选，请先清除账号标签和渠道标签筛选条件。',
         failedToLoad: '加载渠道标签分布失败',
         labelsUnavailable: '加载渠道标签名称失败，暂以 ID 显示。'
       },

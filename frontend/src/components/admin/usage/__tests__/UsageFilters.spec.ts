@@ -318,14 +318,43 @@ describe('UsageFilters — native compaction filter', () => {
   })
 })
 
-describe('UsageFilters channel tag scope', () => {
+describe('UsageFilters tag scope', () => {
+  it('searches current account tags and clears only that filter when selecting all', async () => {
+    const wrapper = mount(UsageFilters, {
+      props: {
+        modelValue: { ...defaultFilters(), channel_tag_id: 3 },
+        exporting: false, startDate: '2026-05-01', endDate: '2026-05-28',
+        accountTagOptions: [
+          { value: null, label: 'All account tags' },
+          { value: 0, label: 'Untagged' },
+          { value: 7, label: 'Supplier A' },
+        ],
+      },
+      global: { stubs: { Teleport: true } },
+    })
+    const select = () => wrapper.get('#usage-account-tag').trigger('click')
+    await select()
+    await wrapper.get('.select-search-input').setValue('supplier')
+    expect(wrapper.findAll('[role="option"]')).toHaveLength(1)
+    await wrapper.get('[role="option"]').trigger('click')
+    expect(wrapper.props('modelValue')).toMatchObject({ account_tag_id: 7, channel_tag_id: 3 })
+    await select()
+    await wrapper.get('[role="option"]').trigger('click')
+    expect(wrapper.props('modelValue').account_tag_id).toBeUndefined()
+    expect(wrapper.props('modelValue').channel_tag_id).toBe(3)
+    expect(wrapper.emitted('change')).toHaveLength(2)
+    wrapper.unmount()
+  })
+
   it('distinguishes untagged from all, protects cleanup, and hides the filter outside usage and ranking', async () => {
     const wrapper = mountFilters()
     await wrapper.setProps({
       showActions: true,
+      accountTagOptions: [{ value: null, label: 'All' }, { value: 0, label: 'Untagged' }],
       channelTagOptions: [{ value: null, label: 'All' }, { value: 0, label: 'Untagged' }],
     })
     const filter = () => wrapper.findComponent('#usage-channel-tag')
+    const accountFilter = () => wrapper.findComponent('#usage-account-tag')
     const cleanup = () => wrapper.get('button.btn-danger')
     expect(filter().exists()).toBe(true)
     expect(cleanup().attributes('disabled')).toBeUndefined()
@@ -337,15 +366,22 @@ describe('UsageFilters channel tag scope', () => {
     expect(wrapper.emitted('cleanup')).toBeUndefined()
     await wrapper.setProps({ mode: 'ranking' })
     expect(filter().exists()).toBe(true)
+    expect(accountFilter().exists()).toBe(true)
     await wrapper.setProps({ mode: 'errors' })
     expect(filter().exists()).toBe(false)
+    expect(accountFilter().exists()).toBe(false)
     await wrapper.setProps({ mode: 'cleanup' })
     expect(filter().exists()).toBe(false)
+    expect(accountFilter().exists()).toBe(false)
     await wrapper.setProps({ mode: 'usage' })
     filter().vm.$emit('change', null)
     await wrapper.vm.$nextTick()
     expect(wrapper.props('modelValue').channel_tag_id).toBeUndefined()
     expect(cleanup().attributes('disabled')).toBeUndefined()
+    accountFilter().vm.$emit('change', 0)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.props('modelValue').account_tag_id).toBe(0)
+    expect(cleanup().attributes('disabled')).toBeDefined()
     wrapper.unmount()
   })
 })

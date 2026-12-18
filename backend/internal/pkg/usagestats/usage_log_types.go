@@ -185,6 +185,7 @@ type UserBreakdownItem struct {
 type UserBreakdownDimension struct {
 	RequestedModel        string
 	ChannelTagID          *int64
+	AccountTagID          *int64
 	BillingMode           string
 	UpstreamModelMismatch *bool
 	GroupID               int64  // filter by group_id (>0 to enable)
@@ -276,8 +277,9 @@ type PlatformDashboardStats struct {
 
 // UsageLogFilters represents filters for usage log queries
 type UsageLogFilters struct {
-	// Only set by administrator usage handlers. Zero selects untagged usage.
-	ChannelTagID      *int64 `json:",omitempty"`
+	// Admin only. Zero selects untagged records or accounts, respectively.
+	ChannelTagID      *int64 `json:",omitempty"` // Request-time attribution, including backfills.
+	AccountTagID      *int64 `json:",omitempty"` // Current binding of the account or its parent.
 	IncludeChannelTag bool   `json:",omitempty"`
 	UserID            int64
 	APIKeyID          int64
@@ -297,6 +299,10 @@ type UsageLogFilters struct {
 	EndTime               *time.Time
 	// ExactTotal requests exact COUNT(*) for pagination. Default false for fast large-table paging.
 	ExactTotal bool
+}
+
+func (f UsageLogFilters) HasTagFilter() bool {
+	return f.ChannelTagID != nil || f.AccountTagID != nil
 }
 
 // UsageStats represents usage statistics

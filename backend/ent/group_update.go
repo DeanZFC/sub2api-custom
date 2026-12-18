@@ -1342,6 +1342,41 @@ func (_u *GroupUpdate) AddProfitSafetyBuffer(v float64) *GroupUpdate {
 	return _u
 }
 
+// SetCacheControlEnabled sets the "cache_control_enabled" field.
+func (_u *GroupUpdate) SetCacheControlEnabled(v bool) *GroupUpdate {
+	_u.mutation.SetCacheControlEnabled(v)
+	return _u
+}
+
+// SetNillableCacheControlEnabled sets the "cache_control_enabled" field if the given value is not nil.
+func (_u *GroupUpdate) SetNillableCacheControlEnabled(v *bool) *GroupUpdate {
+	if v != nil {
+		_u.SetCacheControlEnabled(*v)
+	}
+	return _u
+}
+
+// SetCacheHitRateLimit sets the "cache_hit_rate_limit" field.
+func (_u *GroupUpdate) SetCacheHitRateLimit(v float64) *GroupUpdate {
+	_u.mutation.ResetCacheHitRateLimit()
+	_u.mutation.SetCacheHitRateLimit(v)
+	return _u
+}
+
+// SetNillableCacheHitRateLimit sets the "cache_hit_rate_limit" field if the given value is not nil.
+func (_u *GroupUpdate) SetNillableCacheHitRateLimit(v *float64) *GroupUpdate {
+	if v != nil {
+		_u.SetCacheHitRateLimit(*v)
+	}
+	return _u
+}
+
+// AddCacheHitRateLimit adds value to the "cache_hit_rate_limit" field.
+func (_u *GroupUpdate) AddCacheHitRateLimit(v float64) *GroupUpdate {
+	_u.mutation.AddCacheHitRateLimit(v)
+	return _u
+}
+
 // AddAPIKeyIDs adds the "api_keys" edge to the APIKey entity by IDs.
 func (_u *GroupUpdate) AddAPIKeyIDs(ids ...int64) *GroupUpdate {
 	_u.mutation.AddAPIKeyIDs(ids...)
@@ -2114,6 +2149,15 @@ func (_u *GroupUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.AddedProfitSafetyBuffer(); ok {
 		_spec.AddField(group.FieldProfitSafetyBuffer, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.CacheControlEnabled(); ok {
+		_spec.SetField(group.FieldCacheControlEnabled, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.CacheHitRateLimit(); ok {
+		_spec.SetField(group.FieldCacheHitRateLimit, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedCacheHitRateLimit(); ok {
+		_spec.AddField(group.FieldCacheHitRateLimit, field.TypeFloat64, value)
 	}
 	if _u.mutation.APIKeysCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -3779,6 +3823,41 @@ func (_u *GroupUpdateOne) AddProfitSafetyBuffer(v float64) *GroupUpdateOne {
 	return _u
 }
 
+// SetCacheControlEnabled sets the "cache_control_enabled" field.
+func (_u *GroupUpdateOne) SetCacheControlEnabled(v bool) *GroupUpdateOne {
+	_u.mutation.SetCacheControlEnabled(v)
+	return _u
+}
+
+// SetNillableCacheControlEnabled sets the "cache_control_enabled" field if the given value is not nil.
+func (_u *GroupUpdateOne) SetNillableCacheControlEnabled(v *bool) *GroupUpdateOne {
+	if v != nil {
+		_u.SetCacheControlEnabled(*v)
+	}
+	return _u
+}
+
+// SetCacheHitRateLimit sets the "cache_hit_rate_limit" field.
+func (_u *GroupUpdateOne) SetCacheHitRateLimit(v float64) *GroupUpdateOne {
+	_u.mutation.ResetCacheHitRateLimit()
+	_u.mutation.SetCacheHitRateLimit(v)
+	return _u
+}
+
+// SetNillableCacheHitRateLimit sets the "cache_hit_rate_limit" field if the given value is not nil.
+func (_u *GroupUpdateOne) SetNillableCacheHitRateLimit(v *float64) *GroupUpdateOne {
+	if v != nil {
+		_u.SetCacheHitRateLimit(*v)
+	}
+	return _u
+}
+
+// AddCacheHitRateLimit adds value to the "cache_hit_rate_limit" field.
+func (_u *GroupUpdateOne) AddCacheHitRateLimit(v float64) *GroupUpdateOne {
+	_u.mutation.AddCacheHitRateLimit(v)
+	return _u
+}
+
 // AddAPIKeyIDs adds the "api_keys" edge to the APIKey entity by IDs.
 func (_u *GroupUpdateOne) AddAPIKeyIDs(ids ...int64) *GroupUpdateOne {
 	_u.mutation.AddAPIKeyIDs(ids...)
@@ -4581,6 +4660,15 @@ func (_u *GroupUpdateOne) sqlSave(ctx context.Context) (_node *Group, err error)
 	}
 	if value, ok := _u.mutation.AddedProfitSafetyBuffer(); ok {
 		_spec.AddField(group.FieldProfitSafetyBuffer, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.CacheControlEnabled(); ok {
+		_spec.SetField(group.FieldCacheControlEnabled, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.CacheHitRateLimit(); ok {
+		_spec.SetField(group.FieldCacheHitRateLimit, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedCacheHitRateLimit(); ok {
+		_spec.AddField(group.FieldCacheHitRateLimit, field.TypeFloat64, value)
 	}
 	if _u.mutation.APIKeysCleared() {
 		edge := &sqlgraph.EdgeSpec{

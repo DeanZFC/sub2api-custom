@@ -211,6 +211,8 @@ func TestGrokCatalogCASRefreshesSingleAccountOutsideTransaction(t *testing.T) {
 	mock.ExpectQuery(`(?s)SELECT .* FROM "accounts" WHERE .*`).
 		WithArgs(int64(25)).
 		WillReturnRows(updatedAccountRows(25, `{"unrelated":"keep","grok_observed_models":{"models":["grok-4.7"],"fetched_at":"2026-10-25T02:00:01Z"}}`))
+	mock.ExpectQuery("SELECT a.id,owner.channel_tag_id FROM accounts").WithArgs("{25}").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "channel_tag_id"}).AddRow(25, 9))
 	mock.ExpectQuery(`(?s)account_proxies`).WithArgs(int64(25)).
 		WillReturnRows(sqlmock.NewRows([]string{"account_id", "proxy_id", "position", "created_at"}))
 	mock.ExpectQuery(`(?s)account_groups`).
@@ -223,6 +225,7 @@ func TestGrokCatalogCASRefreshesSingleAccountOutsideTransaction(t *testing.T) {
 	require.Equal(t, 1, cache.setAccounts)
 	require.Zero(t, cache.bucketOps)
 	require.NotNil(t, cache.lastAccount)
+	require.EqualValues(t, 9, *cache.lastAccount.ChannelTagID)
 	require.Equal(t, "keep", cache.lastAccount.Extra["unrelated"])
 	require.NoError(t, mock.ExpectationsWereMet())
 }

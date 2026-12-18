@@ -108,7 +108,7 @@ func TestUsageLogRepositoryCreateSyncRequestTypeAndLegacyFields(t *testing.T) {
 			log.NativeCompactionV2,
 			log.CacheCreation30mTokens,
 			log.CacheCreation12hTokens,
-			createdAt, nil, nil, tagID, nil,
+			createdAt, nil, nil, tagID, nil, nil,
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "created_at"}).AddRow(int64(99), createdAt))
 
@@ -206,7 +206,7 @@ func TestUsageLogRepositoryCreate_PersistsServiceTier(t *testing.T) {
 			log.NativeCompactionV2,
 			log.CacheCreation30mTokens,
 			log.CacheCreation12hTokens,
-			createdAt, nil, nil, nil, nil,
+			createdAt, nil, nil, nil, nil, nil,
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "created_at"}).AddRow(int64(100), createdAt))
 
@@ -271,7 +271,7 @@ func TestPrepareUsageLogInsert_ArgCountMatchesTypes(t *testing.T) {
 	require.Len(t, prepared.args, len(usageLogInsertArgTypes))
 }
 
-// Common insert arguments follow the shared SELECT columns through channel_tag_id, excluding the generated ID.
+// Common insert arguments follow the shared SELECT columns through service_tier_waiver, excluding the generated ID.
 func usageColumnArgIndex(t *testing.T, column string) int {
 	t.Helper()
 	for index, name := range strings.Split(usageLogSelectColumns, ", ") {
@@ -593,6 +593,7 @@ func TestShouldUsePreaggregatedTrendRejectsNativeCompactionV2Filter(t *testing.T
 	require.True(t, shouldUsePreaggregatedTrend("day", UsageLogFilters{}))
 	require.False(t, shouldUsePreaggregatedTrend("day", UsageLogFilters{NativeCompactionV2: &nativeCompactionV2}))
 	require.False(t, shouldUsePreaggregatedTrend("day", UsageLogFilters{ChannelTagID: new(int64)}))
+	require.False(t, shouldUsePreaggregatedTrend("day", UsageLogFilters{AccountTagID: new(int64)}))
 }
 
 func TestUsageLogRepositoryGetModelStatsWithFiltersRequestTypePriority(t *testing.T) {
@@ -985,7 +986,7 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			false, // native_compaction_v2
 			0,     // cache_creation_30m_tokens
 			0,     // cache_creation_12h_tokens
-			now, sql.NullInt64{}, sql.NullString{}, sql.NullInt64{}, sql.NullString{},
+			now, sql.NullInt64{}, sql.NullString{}, sql.NullInt64{}, sql.NullString{}, sql.NullString{},
 		}})
 		require.NoError(t, err)
 		require.Equal(t, 2, log.ImageCount)
@@ -1068,7 +1069,7 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			false,             // native_compaction_v2
 			0,                 // cache_creation_30m_tokens
 			0,                 // cache_creation_12h_tokens
-			now, sql.NullInt64{}, sql.NullString{}, sql.NullInt64{}, sql.NullString{},
+			now, sql.NullInt64{}, sql.NullString{}, sql.NullInt64{}, sql.NullString{}, sql.NullString{},
 		}})
 		require.NoError(t, err)
 		require.NotNil(t, log.ServiceTier)
@@ -1134,11 +1135,12 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			true,              // native_compaction_v2
 			0,                 // cache_creation_30m_tokens
 			0,                 // cache_creation_12h_tokens
-			now, sql.NullInt64{}, sql.NullString{}, sql.NullInt64{}, sql.NullString{},
+			now, sql.NullInt64{}, sql.NullString{}, sql.NullInt64{}, sql.NullString{}, sql.NullString{},
 		}})
 		require.NoError(t, err)
 		require.NotNil(t, log.ServiceTier)
 		require.Equal(t, "flex", *log.ServiceTier)
+		require.Nil(t, log.ServiceTierWaiver)
 		require.Equal(t, service.RequestTypeStream, log.RequestType)
 		require.True(t, log.Stream)
 		require.False(t, log.OpenAIWSMode)
@@ -1163,7 +1165,7 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			1, 2, 3, 4, 5, 6,
 			0, 0.0, // image_output_tokens, image_output_cost
 			0, 0.0, // image_input_tokens, image_input_cost
-			0.1, 0.2, 0.3, 0.4, 1.0, 0.9,
+			0.1, 0.2, 0.3, 0.4, 1.0, 0.5,
 			1.0,
 			sql.NullFloat64{},
 			int16(service.BillingTypeBalance),
@@ -1201,12 +1203,18 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			false,             // native_compaction_v2
 			0,                 // cache_creation_30m_tokens
 			0,                 // cache_creation_12h_tokens
-			now, sql.NullInt64{}, sql.NullString{}, sql.NullInt64{}, sql.NullString{},
+			now, sql.NullInt64{}, sql.NullString{}, sql.NullInt64{},
+			sql.NullString{Valid: true, String: `{"tier":"priority","input_cost":0.05,"output_cost":0.1,"cache_creation_cost":0.15,"cache_read_cost":0.2,"total_cost":0.5}`},
+			sql.NullString{}, // quality_usage
 		}})
 		require.NoError(t, err)
 		require.NotNil(t, log.ServiceTier)
 		require.Equal(t, "priority", *log.ServiceTier)
 		require.True(t, log.ServiceTierSurchargeWaived)
+		require.Equal(t, &service.ServiceTierWaiver{
+			Tier: "priority", InputCost: 0.05, OutputCost: 0.1, CacheCreationCost: 0.15, CacheReadCost: 0.2, TotalCost: 0.5,
+		}, log.ServiceTierWaiver)
+		require.Nil(t, log.QualityUsage)
 	})
 
 }

@@ -179,6 +179,9 @@ func (p *GroupProbeMeter) ObserveOpenAI(ctx context.Context, r *OpenAIForwardRes
 		p.settle(nil, "unknown")
 		return
 	}
+	if key, ok := APIKeyForUsageContext(ctx); ok && groupCacheControlEnabled(key.Group) && p.account.IsOpenAI() && cacheControlModelAllowed(p.model) {
+		r.controlCacheReads(key, resolveUsageBillingRequestID(ctx, r.RequestID))
+	}
 	tier := ""
 	if r.ServiceTier != nil {
 		tier = *r.ServiceTier

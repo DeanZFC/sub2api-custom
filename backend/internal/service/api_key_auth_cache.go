@@ -160,6 +160,9 @@ type APIKeyAuthGroupSnapshot struct {
 	ProfitControlEnabled bool    `json:"profit_control_enabled"`
 	ProfitMinMargin      float64 `json:"profit_min_margin"`
 	ProfitSafetyBuffer   float64 `json:"profit_safety_buffer"`
+
+	CacheControlEnabled bool    `json:"cache_control_enabled"`
+	CacheHitRateLimit   float64 `json:"cache_hit_rate_limit"`
 }
 
 // APIKeyAuthCacheEntry 缓存条目，支持负缓存

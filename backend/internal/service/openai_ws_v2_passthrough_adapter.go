@@ -139,6 +139,7 @@ func openAIWSPassthroughPolicyModelFromSessionFrame(account *Account, payload []
 
 type openAIWSPassthroughUsageMeta struct {
 	cacheDiagnostics         atomic.Pointer[CacheDiagnostics]
+	cacheControl             atomic.Pointer[openAIWSCacheControl]
 	serviceTier              atomic.Pointer[string]
 	reasoningEffort          atomic.Pointer[string]
 	requestedReasoningEffort atomic.Pointer[string]
@@ -1058,6 +1059,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	// through the diagnostic path.
 	diagnosticKeyID := getAPIKeyIDFromContext(c)
 	usageMeta.cacheDiagnostics.Store(s.cacheDiagnosticsForKey(diagnosticKeyID, firstClientMessage))
+	usageMeta.cacheControl.Store(newOpenAIWSCacheControl(hooks.billingAPIKey(ctx, c, 1), account, initialRequestModel, initialUpstreamModel, firstClientMessage))
 	completedTurns := atomic.Int32{}
 	turnLifecycle := newOpenAIWSPassthroughTurnLifecycle(true)
 	var acceptedTurnStartedAt atomic.Pointer[time.Time]
@@ -1266,6 +1268,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				usageMeta.cacheDiagnostics.Store(s.cacheDiagnosticsForKey(diagnosticKeyID, out))
 				usageMeta.updateFromResponseCreate(out, model, requestModelForThisFrame)
 				_, actualModel := usageMeta.turnModels(requestModelForThisFrame)
+				usageMeta.cacheControl.Store(newOpenAIWSCacheControl(hooks.billingAPIKey(ctx, c, turnNo), account, requestModelForThisFrame, actualModel, out))
 				SetOpsUpstreamModel(c, actualModel)
 				responseCreateAtCopy := responseCreateAt
 				acceptedTurnStartedAt.Store(&responseCreateAtCopy)
@@ -1331,6 +1334,9 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	// These callbacks run serially on the upstream relay goroutine. Validate
 	// the client event before the write and keep accounting on the original.
 	var clientWriteUpstreamPayload, siwcClientPayload []byte
+	// A terminal frame is observed and billed before TransformClientPayload.
+	// Use the relay's resolved ID (including response_id) for that exact frame.
+	var settledEventType, settledRequestID string
 	relayResult, relayExit := openaiwsv2.RunEntry(openaiwsv2.EntryInput{
 		Ctx:                ctx,
 		ClientConn:         policyClientConn,
@@ -1355,6 +1361,25 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			FirstMessageSent:                upstreamFirstMessageSent,
 			StartClientAfterFirstDownstream: true,
 			ReadClientFrame:                 readNextClientFrame,
+			CacheReadFallback: func(usage gjson.Result, frame []byte) int {
+				// The original relay ignores legacy aliases. Only supply the
+				// upstream count when the client will receive a capped value.
+				policy := usageMeta.cacheControl.Load()
+				if policy == nil || policy.skipped() || openAICacheReadTokensFromUsage(usage) == 0 {
+					return 0
+				}
+				u, _ := openAIUsageFromGJSON(usage)
+				original := u.CacheReadInputTokens
+				id := firstValidTrimmedGJSONString(frame, "response.id", "response_id", "id")
+				if id == "" {
+					id = resolveUsageBillingRequestID(ctx, "")
+				}
+				u.controlCacheReads(policy.key, id)
+				if original == u.CacheReadInputTokens {
+					return 0
+				}
+				return original
+			},
 			OnUsageParseFailure: func(eventType string, usageRaw string) {
 				logOpenAIWSV2Passthrough(
 					"usage_parse_failed event_type=%s usage_raw=%s",
@@ -1364,12 +1389,14 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			},
 			OnTurnComplete: func(turn openaiwsv2.RelayTurnResult) {
 				turnNo := int(completedTurns.Add(1))
+				settledEventType, settledRequestID = turn.TerminalEventType, turn.RequestID
 				if hooks != nil && hooks.TurnStarted != nil && !turn.StartedAt.IsZero() {
 					hooks.TurnStarted(turnNo, turn.StartedAt)
 				}
 				turnRequestModel, turnUpstreamModel := usageMeta.turnModels(turn.RequestModel)
 				turnResult := &OpenAIForwardResult{
 					RequestID:        turn.RequestID,
+					skipCacheControl: usageMeta.cacheControl.Load().skipped(),
 					CacheDiagnostics: usageMeta.cacheDiagnostics.Swap(nil),
 					Usage: OpenAIUsage{
 						InputTokens:              turn.Usage.InputTokens,
@@ -1478,6 +1505,11 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				_ = clientConn.CloseNow()
 			},
 			BeforeWriteClient: func(msgType coderws.MessageType, payload []byte, wroteDownstream bool) error {
+				settledEventType, settledRequestID = "", ""
+				// Observe the raw frame before either the alias fallback or OnTurnComplete.
+				if msgType == coderws.MessageText {
+					usageMeta.cacheControl.Load().observe(payload)
+				}
 				if account.IsOpenAISIWC() && (msgType == coderws.MessageText || msgType == coderws.MessageBinary) {
 					var restoreErr error
 					siwcClientPayload, restoreErr = siwcHistory.restoreSearch(payload)
@@ -1568,9 +1600,17 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					}
 				}
 				clientWriteUpstreamPayload = original
-				eventType, _, _ := parseOpenAIWSEventEnvelope(payload)
+				eventType, responseID, _ := parseOpenAIWSEventEnvelope(payload)
 				if eventType == "error" || eventType == "response.failed" {
 					payload, _ = sanitizeOpenAIResponseFailedEventForClient(payload, eventType, wroteDownstream, ctx)
+				}
+				if msgType == coderws.MessageText && openAIWSMessageShouldParseUsage(eventType, payload) {
+					if eventType == settledEventType {
+						responseID = settledRequestID
+					} else if responseID == "" {
+						responseID = strings.TrimSpace(gjson.GetBytes(original, "response_id").String())
+					}
+					payload = usageMeta.cacheControl.Load().rewrite(ctx, payload, responseID)
 				}
 				if account.IsOpenAISIWC() {
 					return siwcPublicPayload(payload)
@@ -1610,6 +1650,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	resultRequestModel, resultUpstreamModel := usageMeta.turnModels(relayResult.RequestModel)
 	result := &OpenAIForwardResult{
 		RequestID:        relayResult.RequestID,
+		skipCacheControl: usageMeta.cacheControl.Load().skipped(),
 		CacheDiagnostics: usageMeta.cacheDiagnostics.Swap(nil),
 		Usage: OpenAIUsage{
 			InputTokens:              relayResult.Usage.InputTokens,

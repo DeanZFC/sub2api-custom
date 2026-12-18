@@ -169,6 +169,8 @@ func TestDuplicateGroupCopiesConfigurationDeeplyAndResetsRuntimeState(t *testing
 		ForceOpenAIFast:                 true,
 		FreeOpenAIFast:                  true,
 		FreeOpenAIUltrafast:             true,
+		CacheControlEnabled:             true,
+		CacheHitRateLimit:               79.95,
 		RequireOAuthOnly:                true,
 		RequirePrivacySet:               true,
 		DefaultMappedModel:              "gpt-5.4",
@@ -221,6 +223,8 @@ func TestDuplicateGroupCopiesConfigurationDeeplyAndResetsRuntimeState(t *testing
 	require.Equal(t, source.ForceOpenAIUltrafast, duplicate.ForceOpenAIUltrafast)
 	require.Equal(t, source.FreeOpenAIFast, duplicate.FreeOpenAIFast)
 	require.Equal(t, source.FreeOpenAIUltrafast, duplicate.FreeOpenAIUltrafast)
+	require.Equal(t, source.CacheControlEnabled, duplicate.CacheControlEnabled)
+	require.Equal(t, source.CacheHitRateLimit, duplicate.CacheHitRateLimit)
 	require.Equal(t, source.ModelAllowlist, duplicate.ModelAllowlist)
 	require.Equal(t, source.RPMLimit, duplicate.RPMLimit)
 	require.Equal(t, source.UserConcurrencyLimit, duplicate.UserConcurrencyLimit)

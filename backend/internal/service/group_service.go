@@ -148,6 +148,7 @@ func (s *GroupService) Create(ctx context.Context, req CreateGroupRequest) (*Gro
 		IsExclusive:          req.IsExclusive,
 		Status:               StatusActive,
 		SubscriptionType:     SubscriptionTypeStandard,
+		CacheHitRateLimit:    defaultCacheHitRateLimit,
 		AllowImageGeneration: req.AllowImageGeneration,
 		ImageCountBilling:    req.ImageCountBilling,
 		ImageRateIndependent: req.ImageRateIndependent,

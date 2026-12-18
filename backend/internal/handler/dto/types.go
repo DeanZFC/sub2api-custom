@@ -185,6 +185,9 @@ type AdminGroup struct {
 	FreeOpenAIFast      bool `json:"free_openai_fast"`
 	FreeOpenAIUltrafast bool `json:"free_openai_ultrafast"`
 
+	CacheControlEnabled bool    `json:"cache_control_enabled"`
+	CacheHitRateLimit   float64 `json:"cache_hit_rate_limit"`
+
 	// 分组利润控制（margin/buffer 为小数存储）。
 	// 仅管理员可见：这三个字段与同响应中的 rate_multiplier 相乘即可反推出
 	// 运营方的上游成本上限，属于内部经营信息，不得下放到 dto.Group。
@@ -628,8 +631,9 @@ type UsageLog struct {
 	// intermediate mapping chain is never exposed.
 	ResponseModel *string `json:"response_model,omitempty"`
 	// ServiceTier records the OpenAI service tier used for billing, e.g. "priority" / "flex".
-	ServiceTier                *string `json:"service_tier,omitempty"`
-	ServiceTierSurchargeWaived bool    `json:"service_tier_surcharge_waived,omitempty"`
+	ServiceTier                *string                    `json:"service_tier,omitempty"`
+	ServiceTierSurchargeWaived bool                       `json:"service_tier_surcharge_waived,omitempty"`
+	ServiceTierWaiver          *service.ServiceTierWaiver `json:"service_tier_waiver,omitempty"`
 	// ReasoningEffort is the client-requested effort (mapping-hidden, like Model).
 	// OpenAI: "low"/"medium"/"high"/"xhigh"; Claude: "low"/"medium"/"high"/"max".
 	// Historical rows without requested_reasoning_effort fall back to the stored effective value.

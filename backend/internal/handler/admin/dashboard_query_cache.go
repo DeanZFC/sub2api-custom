@@ -23,10 +23,9 @@ type dashboardUsageCacheKey struct {
 	Filters    usagestats.UsageLogFilters
 }
 
-// A backfill can change a tag-filtered result on any replica. Keep that
-// selection live instead of serving a stale snapshot after assignment/revoke.
+// Backfills and account tag changes can affect historical results on any replica.
 func adminUsageCacheKey(filters usagestats.UsageLogFilters, key any) string {
-	if filters.ChannelTagID != nil {
+	if filters.HasTagFilter() {
 		return ""
 	}
 	return mustMarshalDashboardCacheKey(key)

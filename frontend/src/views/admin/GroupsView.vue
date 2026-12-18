@@ -1243,6 +1243,12 @@
           </div>
         </div>
 
+        <GroupCacheControlFields
+          v-if="createForm.platform === 'openai'"
+          v-model:enabled="createCacheControl.enabled"
+          v-model:limit="createCacheControl.limit"
+        />
+
         <!-- 分组利润控制（token 请求） -->
         <div v-if="isProfitControlPlatform(createForm.platform)" class="border-t pt-4">
           <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
@@ -2868,6 +2874,12 @@
           </div>
         </div>
 
+        <GroupCacheControlFields
+          v-if="editForm.platform === 'openai'"
+          v-model:enabled="editCacheControl.enabled"
+          v-model:limit="editCacheControl.limit"
+        />
+
         <!-- 分组利润控制（token 请求） -->
         <div v-if="isProfitControlPlatform(editForm.platform)" class="border-t pt-4">
           <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
@@ -4299,6 +4311,8 @@ import { usePlatformCounts } from "@/composables/usePlatformCounts";
 import DataTable from "@/components/common/DataTable.vue";
 import Pagination from "@/components/common/Pagination.vue";
 import Toggle from "@/components/common/Toggle.vue";
+import GroupCacheControlFields from "@/components/admin/group/GroupCacheControlFields.vue";
+import { parseCacheHitRateLimit } from "@/utils/cacheHitRate";
 import GroupUnavailableFallbackField from "@/components/admin/group/GroupUnavailableFallbackField.vue";
 import StrictFailoverFields from "@/components/admin/group/StrictFailoverFields.vue";
 import HelpTooltip from "@/components/common/HelpTooltip.vue";
@@ -4966,6 +4980,23 @@ const submitEditAllowlistCustomEntry = () => {
   } else {
     editAllowlistCustomErrorKey.value = `admin.groups.modelAllowlist.errors.${error}`;
   }
+};
+
+const defaultCacheControl = () => ({ enabled: false, limit: "" as number | "" });
+const createCacheControl = ref(defaultCacheControl());
+const editCacheControl = ref(defaultCacheControl());
+
+const cacheControlPayload = (
+  platform: GroupPlatform,
+  form: ReturnType<typeof defaultCacheControl>,
+) => {
+  if (authStore.isSimpleMode || platform !== "openai") return {};
+  const limit = parseCacheHitRateLimit(form.limit);
+  if (form.enabled && limit === undefined) {
+    appStore.showError(t("admin.groups.cacheControl.invalidLimit"));
+    return null;
+  }
+  return { cache_control_enabled: form.enabled, cache_hit_rate_limit: limit };
 };
 
 const createForm = reactive({
@@ -5883,6 +5914,7 @@ const closeCreateModal = () => {
   createForm.peak_start = "";
   createForm.peak_end = "";
   createForm.peak_rate_multiplier = 1.0;
+  createCacheControl.value = defaultCacheControl();
   createForm.profit_control_enabled = false;
   createForm.profit_min_margin_percent = 0;
   createForm.profit_safety_buffer_percent = 0;
@@ -5972,6 +6004,8 @@ const handleCreateGroup = async () => {
   ) {
     return;
   }
+  const cacheControl = cacheControlPayload(createForm.platform, createCacheControl.value);
+  if (!cacheControl) return;
   if (!validateProfitControlForm(createForm)) {
     return;
   }
@@ -5997,6 +6031,7 @@ const handleCreateGroup = async () => {
     // 构建请求数据，包含模型路由配置
     const requestData = {
       ...createGroupForm,
+      ...cacheControl,
       ...groupOpenAIServiceTierToAPI(
         createForm.platform,
         createForm.force_openai_service_tier,
@@ -6186,6 +6221,10 @@ const handleEdit = async (group: AdminGroup) => {
   editForm.peak_start = group.peak_start ?? "";
   editForm.peak_end = group.peak_end ?? "";
   editForm.peak_rate_multiplier = group.peak_rate_multiplier ?? 1.0;
+  editCacheControl.value = {
+    enabled: group.cache_control_enabled ?? false,
+    limit: group.cache_hit_rate_limit ?? "",
+  };
   editForm.profit_control_enabled = group.profit_control_enabled ?? false;
   editForm.profit_min_margin_percent = decimalToPercent(
     group.profit_min_margin ?? 0,
@@ -6284,6 +6323,7 @@ const closeEditModal = () => {
   editForm.peak_start = "";
   editForm.peak_end = "";
   editForm.peak_rate_multiplier = 1.0;
+  editCacheControl.value = defaultCacheControl();
   editForm.profit_control_enabled = false;
   editForm.profit_min_margin_percent = 0;
   editForm.profit_safety_buffer_percent = 0;
@@ -6327,6 +6367,8 @@ const handleUpdateGroup = async () => {
   ) {
     return;
   }
+  const cacheControl = cacheControlPayload(editForm.platform, editCacheControl.value);
+  if (!cacheControl) return;
   if (!validateProfitControlForm(editForm)) {
     return;
   }
@@ -6357,6 +6399,7 @@ const handleUpdateGroup = async () => {
     // 转换 fallback_group_id: null -> 0 (后端使用 0 表示清除)
     const payload = {
       ...editGroupForm,
+      ...cacheControl,
       ...groupOpenAIServiceTierToAPI(
         editForm.platform,
         editForm.force_openai_service_tier,
@@ -6824,6 +6867,9 @@ watch(
     }
     if (!supportsLivePlatform(newVal)) {
       createForm.allow_live = false;
+    }
+    if (newVal !== "openai") {
+      createCacheControl.value = defaultCacheControl();
     }
     createForm.force_openai_service_tier = normalizeGroupOpenAIServiceTier(
       newVal,

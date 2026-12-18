@@ -372,6 +372,22 @@ func TestParseUsageAndAccumulateAcceptsChatUsageAliases(t *testing.T) {
 	require.Equal(t, Usage{InputTokens: 12, OutputTokens: 6, CacheReadInputTokens: 4, ImageOutputTokens: 2}, state.usage)
 }
 
+func TestRelayCacheReadFallbackPreservesCanonicalZeroAndEvidence(t *testing.T) {
+	t.Parallel()
+	legacy := []byte(`{"usage":{"input_tokens":100,"output_tokens":5,"prompt_cache_hit_tokens":95}}`)
+	require.Zero(t, parseUsageAndAccumulate(&relayState{}, legacy, "response.completed", nil).CacheReadInputTokens)
+	state := &relayState{cacheReadFallback: func(node gjson.Result, _ []byte) int {
+		return int(node.Get("prompt_cache_hit_tokens").Int())
+	}}
+	got := parseUsageAndAccumulate(state, legacy, "response.completed", nil)
+	require.Equal(t, 95, got.CacheReadInputTokens)
+	require.False(t, got.CacheReadKnown)
+	explicitZero := []byte(`{"usage":{"input_tokens":100,"output_tokens":5,"input_tokens_details":{"cached_tokens":0},"prompt_cache_hit_tokens":95}}`)
+	got = parseUsageAndAccumulate(state, explicitZero, "response.completed", nil)
+	require.Zero(t, got.CacheReadInputTokens)
+	require.True(t, got.CacheReadKnown)
+}
+
 func TestRelayUsageTerminalWithoutUsageKeepsFallback(t *testing.T) {
 	t.Parallel()
 

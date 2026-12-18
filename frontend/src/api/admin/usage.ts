@@ -82,6 +82,7 @@ export interface CreateUsageCleanupTaskRequest {
 }
 
 export interface AdminUsageQueryParams extends UsageQueryParams {
+  account_tag_id?: number
   channel_tag_id?: number
   user_id?: number
   exact_total?: boolean
@@ -159,6 +160,7 @@ export interface AdminUsageStatsParams {
   user_id?: number
   api_key_id?: number
   account_id?: number
+  account_tag_id?: number
   channel_tag_id?: number
   group_id?: number
   model?: string

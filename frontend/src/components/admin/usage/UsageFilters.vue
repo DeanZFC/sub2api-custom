@@ -121,16 +121,30 @@
           </div>
         </div>
 
-        <div v-if="channelTagOptions && (mode === 'usage' || mode === 'ranking')" class="w-full sm:w-auto sm:min-w-[200px]">
-          <label class="input-label" for="usage-channel-tag">{{ t('admin.usage.channelTags.label') }}</label>
-          <Select
-            id="usage-channel-tag"
-            :model-value="filters.channel_tag_id ?? null"
-            :options="channelTagOptions"
-            searchable
-            @change="selectChannelTag"
-          />
-        </div>
+        <template v-if="mode === 'usage' || mode === 'ranking'">
+          <div v-if="accountTagOptions" class="w-full sm:w-auto sm:min-w-[200px]">
+            <label class="input-label" for="usage-account-tag">{{ t('admin.usage.channelTags.accountLabel') }}</label>
+            <Select
+              id="usage-account-tag"
+              :aria-label="t('admin.usage.channelTags.accountLabel')"
+              :model-value="filters.account_tag_id ?? null"
+              :options="accountTagOptions"
+              searchable
+              @change="selectTag('account_tag_id', $event)"
+            />
+          </div>
+          <div v-if="channelTagOptions" class="w-full sm:w-auto sm:min-w-[200px]">
+            <label class="input-label" for="usage-channel-tag">{{ t('admin.usage.channelTags.requestLabel') }}</label>
+            <Select
+              id="usage-channel-tag"
+              :aria-label="t('admin.usage.channelTags.requestLabel')"
+              :model-value="filters.channel_tag_id ?? null"
+              :options="channelTagOptions"
+              searchable
+              @change="selectTag('channel_tag_id', $event)"
+            />
+          </div>
+        </template>
 
         <!-- Request Type Filter (usage only) -->
         <div v-if="mode !== 'errors'" class="w-full sm:w-auto sm:min-w-[180px]">
@@ -200,8 +214,8 @@
           <button
             type="button"
             class="btn btn-danger disabled:cursor-not-allowed disabled:opacity-50"
-            :disabled="filters.channel_tag_id != null"
-            :title="filters.channel_tag_id != null ? t('admin.usage.channelTags.cleanupHint') : undefined"
+            :disabled="hasTagFilter"
+            :title="hasTagFilter ? t('admin.usage.channelTags.cleanupHint') : undefined"
             @click="$emit('cleanup')"
           >
             {{ t('admin.usage.cleanup.button') }}
@@ -233,6 +247,7 @@ interface Props {
   showActions?: boolean
   showModelFilter?: boolean
   modelOptions?: string[]
+  accountTagOptions?: SelectOption[]
   channelTagOptions?: SelectOption[]
   /**
    * errors 模式:隐藏用量专属字段/按钮,显示错误类型+状态码(错误请求 tab 用)
@@ -352,8 +367,9 @@ const upstreamModelMismatchOptions = ref<SelectOption[]>([
 
 const emitChange = () => emit('change')
 
-const selectChannelTag = (value: SelectOption['value']) => {
-  filters.value.channel_tag_id = typeof value === 'number' ? value : undefined
+const hasTagFilter = computed(() => filters.value.account_tag_id != null || filters.value.channel_tag_id != null)
+const selectTag = (key: 'account_tag_id' | 'channel_tag_id', value: SelectOption['value']) => {
+  filters.value[key] = typeof value === 'number' ? value : undefined
   emitChange()
 }
 
