@@ -138,6 +138,7 @@ func openAIWSPassthroughPolicyModelFromSessionFrame(account *Account, payload []
 }
 
 type openAIWSPassthroughUsageMeta struct {
+	cacheDiagnostics         atomic.Pointer[CacheDiagnostics]
 	serviceTier              atomic.Pointer[string]
 	reasoningEffort          atomic.Pointer[string]
 	requestedReasoningEffort atomic.Pointer[string]
@@ -1052,6 +1053,11 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		},
 	}
 
+	// Each accepted response.create replaces this turn's fingerprints. The
+	// upload and completion goroutines share no request bytes or Gin context
+	// through the diagnostic path.
+	diagnosticKeyID := getAPIKeyIDFromContext(c)
+	usageMeta.cacheDiagnostics.Store(s.cacheDiagnosticsForKey(diagnosticKeyID, firstClientMessage))
 	completedTurns := atomic.Int32{}
 	turnLifecycle := newOpenAIWSPassthroughTurnLifecycle(true)
 	var acceptedTurnStartedAt atomic.Pointer[time.Time]
@@ -1257,6 +1263,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 						return nil, nil, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, pinErr.Error(), pinErr)
 					}
 				}
+				usageMeta.cacheDiagnostics.Store(s.cacheDiagnosticsForKey(diagnosticKeyID, out))
 				usageMeta.updateFromResponseCreate(out, model, requestModelForThisFrame)
 				_, actualModel := usageMeta.turnModels(requestModelForThisFrame)
 				SetOpsUpstreamModel(c, actualModel)
@@ -1362,7 +1369,8 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				}
 				turnRequestModel, turnUpstreamModel := usageMeta.turnModels(turn.RequestModel)
 				turnResult := &OpenAIForwardResult{
-					RequestID: turn.RequestID,
+					RequestID:        turn.RequestID,
+					CacheDiagnostics: usageMeta.cacheDiagnostics.Swap(nil),
 					Usage: OpenAIUsage{
 						InputTokens:              turn.Usage.InputTokens,
 						ImageInputTokens:         turn.Usage.ImageInputTokens,
@@ -1601,7 +1609,8 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 
 	resultRequestModel, resultUpstreamModel := usageMeta.turnModels(relayResult.RequestModel)
 	result := &OpenAIForwardResult{
-		RequestID: relayResult.RequestID,
+		RequestID:        relayResult.RequestID,
+		CacheDiagnostics: usageMeta.cacheDiagnostics.Swap(nil),
 		Usage: OpenAIUsage{
 			InputTokens:              relayResult.Usage.InputTokens,
 			ImageInputTokens:         relayResult.Usage.ImageInputTokens,

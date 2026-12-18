@@ -113,6 +113,48 @@ export async function list(
   return data
 }
 
+export interface CacheDiagnostics {
+  version: number
+  scope_hash: string
+  prompt_cache_key_hash?: string
+  prefix_hash?: string
+  prefix_bytes: number
+  system_hash?: string
+  tools_hash?: string
+  compaction_trigger: boolean
+  cache_usage_reported: boolean
+  cache_read_known: boolean
+}
+
+export interface CacheDiagnosticRow {
+  id: number
+  created_at: string
+  account_id: number
+  model: string
+  upstream_model: string
+  inbound_endpoint: string
+  upstream_endpoint: string
+  input_tokens: number
+  cache_creation_tokens: number
+  cache_read_tokens: number
+  output_tokens: number
+  duration_ms: number | null
+  native_compaction_v2: boolean
+  upstream_request_id: string | null
+  diagnostics: CacheDiagnostics | null
+}
+
+export interface CacheDiagnosticPair {
+  current: CacheDiagnosticRow
+  previous: CacheDiagnosticRow | null
+  comparison_scope: 'session' | 'api_key'
+}
+
+export async function getCacheDiagnostics(id: number, signal?: AbortSignal): Promise<CacheDiagnosticPair> {
+  const { data } = await apiClient.get<CacheDiagnosticPair>(`/admin/usage/${id}/cache-diagnostics`, { signal })
+  return data
+}
+
 export interface AdminUsageStatsParams {
   user_id?: number
   api_key_id?: number
@@ -236,6 +278,7 @@ export async function cancelCleanupTask(taskId: number): Promise<{ id: number; s
 
 export const adminUsageAPI = {
   list,
+  getCacheDiagnostics,
   getStats,
   getChannelTagUsage,
   searchUsers,

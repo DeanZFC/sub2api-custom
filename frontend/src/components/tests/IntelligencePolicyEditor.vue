@@ -134,7 +134,9 @@
           {{ tr('overlap', { plans: overlap.map((p) => p.name || '#' + p.id).join(' / ') }) }}
         </p>
         <p v-if="coverage && flowLoaded" class="border-t pt-2 text-xs dark:border-dark-700">{{ tr('estimate', { count: dailyEstimate }) }}</p>
-        <p v-if="budget" class="text-xs">
+        <p v-if="budget === undefined" class="input-hint">{{ t('common.loading') }}</p>
+        <p v-else-if="budget?.budget_enabled === false" class="input-hint">{{ t('admin.tests.experience.budgetOff') }}</p>
+        <p v-else-if="budget?.budget_enabled" class="text-xs">
           {{
             tr('budget', {
               site: limit(budget.daily_requests),
@@ -154,7 +156,7 @@ import { computed, ref, watch, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
 import { getIntelligenceWorkflow, intelligenceScope, type IntelligenceScope } from '@/api/admin/intelligence'
-import { qualityOperationsAPI } from '@/api/admin/qualityOperations'
+import { qualityOperationsAPI, type QualityOperationsConfig } from '@/api/admin/qualityOperations'
 import Toggle from '@/components/common/Toggle.vue'
 import { isKnownPlatform, platformDisplayName } from '@/constants/platformCatalog'
 import type { AdminGroup, AccountListItem, IntelligenceQuestion, IntelligencePolicy, TestPlan, CreateTestPlanRequest } from '@/types'
@@ -248,8 +250,8 @@ const requestsPerRound = computed(() => flowQuestions.value?.length ?? 2)
 const dailyEstimate = computed(() =>
   settings.value.interval_minutes > 0 ? Math.ceil(1440 / settings.value.interval_minutes) * targets.value * requestsPerRound.value : '—',
 )
-type Budget = { daily_requests: number; account_daily_requests: number; daily_tokens: number; account_daily_tokens: number }
-const budget = ref<Budget>()
+const budget = ref<QualityOperationsConfig | null>()
+let budgetRequest = 0
 const limit = (n: number) => (n > 0 ? n.toLocaleString(locale.value) : tr('unlimited'))
 const validInt = (n: number, max: number) => Number.isInteger(n) && n > 0 && n <= max
 const canPreview = computed(
@@ -356,13 +358,13 @@ async function save() {
   }
 }
 async function loadBudget() {
+  const request = ++budgetRequest
+  budget.value = undefined
   try {
-    const c = (await qualityOperationsAPI.get()).config
-    budget.value = c.budget_enabled
-      ? c
-      : { daily_requests: 10000, account_daily_requests: 200, daily_tokens: 10000000, account_daily_tokens: 1000000 }
+    const { config } = await qualityOperationsAPI.get()
+    if (request === budgetRequest) budget.value = config ?? null
   } catch {
-    budget.value = undefined
+    if (request === budgetRequest) budget.value = null
   }
 }
 function refresh() {

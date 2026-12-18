@@ -12,7 +12,16 @@ func (s *OpenAIGatewayService) SetPluginManager(manager *PluginManager) {
 
 // doOpenAIUpstream 只在 OpenAI OAuth 能力绑定已启用时把真实请求交给插件。
 // 插件返回标准 http.Response，响应解析、错误映射、SSE 和计费仍由现有核心链处理。
-func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL string, account *Account) (result *http.Response, resultErr error) {
+func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL string, account *Account) (*http.Response, error) {
+	return s.doOpenAIUpstreamObserved(request, proxyURL, account, nil)
+}
+
+func (s *OpenAIGatewayService) doOpenAIUpstreamObserved(request *http.Request, proxyURL string, account *Account, wire *openAITextWireBody) (result *http.Response, resultErr error) {
+	if wire != nil {
+		// Failed attempts and opaque plugin transports must never inherit the
+		// previous attempt's body, even if this call returns before dispatch.
+		*wire = openAITextWireBody{}
+	}
 	if request == nil || account == nil {
 		return nil, errors.New("OpenAI request or account is missing")
 	}
@@ -31,6 +40,7 @@ func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL 
 		if err := validateManagedAccountProxy(account, account.Proxy); err != nil {
 			return nil, err
 		}
+		wire.observe(request)
 		if resp, handled, err := s.trySIWCHTTPWebSocket(request, proxyURL, account); handled {
 			return resp, err
 		}
@@ -121,7 +131,11 @@ func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL 
 		}
 	}
 
+	wire.observe(request)
 	if response, handled, err := s.tryGroupSmartWS(request, proxyURL, account); handled {
+		if wire != nil && response != nil && response.Header.Get("X-Sub2-Upstream-Transport") == "websocket" {
+			wire.smartWS = true
+		}
 		return response, err
 	}
 	// Compress only what goes over the wire, after every step that reads or

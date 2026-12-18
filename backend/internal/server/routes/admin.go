@@ -835,6 +835,7 @@ func registerUsageRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	usage := admin.Group("/usage")
 	{
 		usage.GET("", h.Admin.Usage.List)
+		usage.GET("/:id/cache-diagnostics", h.Admin.Usage.CacheDiagnostics)
 		usage.GET("/stats", h.Admin.Usage.Stats)
 		usage.GET("/channel-tags", h.Admin.Usage.ChannelTagDistribution)
 		usage.GET("/channel-tag-backfills", h.Admin.Usage.ListChannelTagBackfills)

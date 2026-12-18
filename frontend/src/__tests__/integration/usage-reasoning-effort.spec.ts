@@ -5,7 +5,7 @@ import { defineComponent, reactive } from 'vue'
 import UserUsageView from '@/views/user/UsageView.vue'
 import AdminUsageView from '@/views/admin/UsageRoute.vue'
 import { listChannelTags } from '@/api/admin/channelTags'
-import { getChannelTagUsage } from '@/api/admin/usage'
+import { getCacheDiagnostics, getChannelTagUsage } from '@/api/admin/usage'
 
 const {
   userQuery,
@@ -111,6 +111,7 @@ vi.mock('@/api/admin', () => ({
 }))
 
 vi.mock('@/api/admin/usage', () => ({
+  getCacheDiagnostics: vi.fn(),
   getChannelTagUsage: vi.fn().mockResolvedValue({ items: [] }),
   adminUsageAPI: {
     list: adminList,
@@ -270,6 +271,41 @@ describe('usage reasoning effort page display', () => {
     expect(cell).not.toContain('XHigh')
     expect(cell).not.toContain('↳')
     expect(wrapper.text()).not.toContain('XHigh')
+  })
+
+  it('opens cache diagnostics on demand for admin text rows and drops them on access loss', async () => {
+    const row = { ...adminMappedLog, api_key_id: 8, upstream_endpoint: '/v1/responses' }
+    adminList.mockResolvedValueOnce({
+      items: [row, { ...row, id: 12, upstream_endpoint: '/v1/embeddings' }, { ...row, id: 13, user_id: null }],
+      total: 3, pages: 1,
+    })
+    vi.mocked(getCacheDiagnostics).mockImplementationOnce(() => new Promise(() => {}))
+    const admin = mount(AdminUsageView, {
+      global: { stubs: {
+        ...sharedPageStubs, UsageFilters: adminFiltersStub, UsageExportProgress: true,
+        UsageCleanupDialog: true, UserBalanceHistoryModal: true, UserTokenRanking: true,
+        OpsErrorLogTable: true, OpsErrorDetailModal: true, teleport: true,
+      } },
+    })
+    const action = '[data-testid="open-cache-diagnostics"]'
+    await flushPromises()
+    expect(admin.findAll(action)).toHaveLength(1)
+    expect(getCacheDiagnostics).not.toHaveBeenCalled()
+    await admin.get(action).trigger('click')
+    expect(getCacheDiagnostics).toHaveBeenCalledWith(row.id, expect.any(AbortSignal))
+    const signal = vi.mocked(getCacheDiagnostics).mock.calls[0][1]
+    auth.isAdmin = false
+    await flushPromises()
+    expect(signal?.aborted).toBe(true)
+    expect(admin.text()).toBe('')
+    admin.unmount()
+
+    userQuery.mockResolvedValueOnce({ items: [row], total: 1, pages: 1 })
+    const user = mount(UserUsageView, { global: { stubs: sharedPageStubs } })
+    await flushPromises()
+    expect(user.find(action).exists()).toBe(false)
+    expect(getCacheDiagnostics).toHaveBeenCalledTimes(1)
+    user.unmount()
   })
 
   it('keeps tag requests and the shared usage table column on the admin page only', async () => {

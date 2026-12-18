@@ -5,6 +5,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"regexp"
 	"strconv"
 	"strings"
@@ -142,4 +143,24 @@ func TestPrepareUsageLogInsert_UpstreamRequestIDArgWiring(t *testing.T) {
 	require.False(t, nullArg.Valid, "absent upstream request id must be NULL")
 
 	require.Contains(t, usageLogSelectColumns, "upstream_request_id")
+}
+
+func TestCacheDiagnosticsInsertIsOptionalAndPrivate(t *testing.T) {
+	log := &service.UsageLog{UserID: 1, APIKeyID: 2, Model: "gpt-6.3-astra"}
+	last := len(usageLogInsertArgTypes) - 1
+	require.Equal(t, "jsonb", usageLogInsertArgTypes[last])
+	require.Nil(t, prepareUsageLogInsert(log).args[last])
+
+	log.CacheDiagnostics = &service.CacheDiagnostics{
+		Version: 1, ScopeHash: "scope-test", PrefixHash: "prefix-test", CacheReadKnown: true,
+	}
+	payload, err := json.Marshal(log)
+	require.NoError(t, err)
+	require.NotContains(t, string(payload), "prefix-test")
+	require.NotContains(t, usageLogSelectColumns, "cache_diagnostics")
+
+	prepared := prepareUsageLogInsert(log)
+	var d service.CacheDiagnostics
+	require.NoError(t, json.Unmarshal([]byte(prepared.args[last].(string)), &d))
+	require.Equal(t, *log.CacheDiagnostics, d)
 }

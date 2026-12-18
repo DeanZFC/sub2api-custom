@@ -1218,7 +1218,8 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		// retry below can prove this attempt wrote nothing (keepalive comments are
 		// excluded, matching the first-output failover accounting).
 		attemptOutputSizeBefore := OpenAICompactKeepaliveAdjustedWrittenSize(c)
-		resp, err := s.doOpenAIUpstream(upstreamReq, proxyURL, account)
+		var wire openAITextWireBody
+		resp, err := s.doOpenAIUpstreamObserved(upstreamReq, proxyURL, account, &wire)
 		if siwcClient != nil && siwcClient.lease != nil {
 			defer siwcClient.lease.Close()
 		}
@@ -1554,6 +1555,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		if searchCount > 0 && account != nil && account.IsGrok() {
 			forwardResult.SearchCount = searchCount
 		}
+		forwardResult.CacheDiagnostics = wire.diagnostics(s, c)
 		stampOpenAIResponsesUpstreamEndpoint(c, forwardResult)
 		return forwardResult, nil
 	}

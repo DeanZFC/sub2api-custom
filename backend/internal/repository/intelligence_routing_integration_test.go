@@ -213,27 +213,57 @@ func testIntelligenceRouting(t *testing.T, ctx context.Context, db *sql.DB, plan
 	require.Equal(t, 2, bindings)
 }
 
-func TestIntelligenceDefaultBudgetAndRecoveryReserve(t *testing.T) {
-	ctx := context.Background()
-	db := integrationDB
-	var account int64
-	require.NoError(t, db.QueryRowContext(ctx, `INSERT INTO accounts(name,platform,type) VALUES($1,'openai','oauth') RETURNING id`, uuid.NewString()).Scan(&account))
-	t.Cleanup(func() {
-		_, err := db.Exec(`DELETE FROM quality_probe_attempts WHERE account_id=$1`, account)
-		require.NoError(t, err)
-		_, err = db.Exec(`DELETE FROM quality_budget_days WHERE account_id=$1`, account)
-		require.NoError(t, err)
-		_, err = db.Exec(`DELETE FROM accounts WHERE id=$1`, account)
-		require.NoError(t, err)
-	})
-	_, err := db.ExecContext(ctx, `INSERT INTO quality_probe_attempts(account_id,day,reserved_tokens,intelligence_probe) SELECT $1,(now() AT TIME ZONE 'UTC')::date,1,true FROM generate_series(1,180)`, account)
+func TestIntelligenceBudgetToggleAndRecoveryReserve(t *testing.T) {
+	ctx, db, repo, _ := qualityOperationsDB(t)
+	// The isolated quality operations fixture predates migration 368.
+	_, err := db.ExecContext(ctx, `ALTER TABLE quality_probe_attempts ADD COLUMN intelligence_probe boolean NOT NULL DEFAULT false`)
 	require.NoError(t, err)
-	repo := qualityOperationsRepository{db: db}
+	const round, retest = "intelligence:round", "intelligence-retest:recover"
+	c := service.DefaultQualityOperationsConfig()
+	c.BudgetEnabled = true
+	c.AccountDailyRequests = 10
+	require.NoError(t, repo.SaveOperationsConfig(ctx, &c))
+	for range 9 {
+		_, err = repo.ReserveQualityProbe(ctx, 62, 1, true, round)
+		require.NoError(t, err)
+	}
 	var deferred *service.QualityDeferredError
-	_, err = repo.ReserveQualityProbe(ctx, account, 1, true, "intelligence:round")
+	_, err = repo.ReserveQualityProbe(ctx, 62, 1, true, round)
+	require.ErrorAs(t, err, &deferred, "the last request is reserved for recovery")
+	recovery, err := repo.ReserveQualityProbe(ctx, 62, 1, true, retest)
+	require.NoError(t, err)
+	_, err = repo.ReserveQualityProbe(ctx, 62, 1, true, retest)
+	require.ErrorAs(t, err, &deferred, "recovery must respect the full cap")
+
+	// With the request cap reached, settle above the former built-in token cap.
+	actual := c.DailyTokens + 1
+	require.NoError(t, repo.SettleQualityProbe(ctx, recovery, service.QualityProbeOutcome{Tokens: &actual}))
+	c.BudgetEnabled = false
+	require.NoError(t, repo.SaveOperationsConfig(ctx, &c))
+	for _, session := range []string{round, retest} {
+		_, err = repo.ReserveQualityProbe(ctx, 62, 1, true, session)
+		require.NoError(t, err, session)
+	}
+	snapshot, err := repo.OperationsSnapshot(ctx)
+	require.NoError(t, err)
+	require.Len(t, snapshot.Usage, 2)
+	for _, usage := range snapshot.Usage {
+		require.EqualValues(t, 12, usage.Requests)
+		require.Equal(t, actual+11*c.TokenReservation, usage.Tokens)
+	}
+	var probes int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM quality_probe_attempts WHERE intelligence_probe`).Scan(&probes))
+	require.Equal(t, 12, probes)
+
+	// Re-enable only the site token limit with room for one recovery request.
+	c.BudgetEnabled = true
+	c.DailyRequests, c.AccountDailyRequests, c.AccountDailyTokens = 0, 0, 0
+	c.DailyTokens = snapshot.Usage[0].Tokens + c.TokenReservation
+	require.NoError(t, repo.SaveOperationsConfig(ctx, &c))
+	_, err = repo.ReserveQualityProbe(ctx, 63, 1, true, round)
 	require.ErrorAs(t, err, &deferred)
-	_, err = repo.ReserveQualityProbe(ctx, account, 1, true, "intelligence-retest:recover")
+	_, err = repo.ReserveQualityProbe(ctx, 63, 1, true, retest)
 	require.NoError(t, err)
-	_, err = repo.ReserveQualityProbe(ctx, account, 1, true, "other")
-	require.NoError(t, err)
+	_, err = repo.ReserveQualityProbe(ctx, 63, 1, true, retest)
+	require.ErrorAs(t, err, &deferred, "usage while disabled still counts on re-enable")
 }

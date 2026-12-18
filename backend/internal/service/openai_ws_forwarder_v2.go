@@ -969,6 +969,7 @@ readLoop:
 	)
 
 	result := resultWithUsage()
+	result.CacheDiagnostics = s.cacheDiagnosticsForWSJSON(c, payload, true)
 	result.ImageCount = imageCounter.Count()
 	result.ImageOutputSizes = imageCounter.Sizes()
 	return result, nil

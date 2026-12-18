@@ -98,7 +98,8 @@ func (r *qualityOperationsRepository) ReserveQualityProbe(ctx context.Context, a
 	if err != nil {
 		return nil, err
 	}
-	standard := strings.HasPrefix(session, "intelligence:") || strings.HasPrefix(session, "intelligence-retest:")
+	intelligenceRound := strings.HasPrefix(session, "intelligence:")
+	intelligenceProbe := intelligenceRound || strings.HasPrefix(session, "intelligence-retest:")
 	now := time.Now().UTC()
 	day := now.Format("2006-01-02")
 	if tokens < c.TokenReservation {
@@ -108,40 +109,23 @@ func (r *qualityOperationsRepository) ReserveQualityProbe(ctx context.Context, a
 		if _, err = tx.ExecContext(ctx, `INSERT INTO quality_budget_days(day,account_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, day, id); err != nil {
 			return nil, err
 		}
-		var requests, spent int64
-		if err = tx.QueryRowContext(ctx, `SELECT requests,tokens FROM quality_budget_days WHERE day=$1 AND account_id=$2 FOR UPDATE`, day, id).Scan(&requests, &spent); err != nil {
-			return nil, err
-		}
-		maxRequests, maxTokens := c.DailyRequests, c.DailyTokens
-		if id != 0 {
-			maxRequests, maxTokens = c.AccountDailyRequests, c.AccountDailyTokens
-		}
-		enforce := c.BudgetEnabled
-		if standard && !enforce {
-			// The same global/day row lock serializes admission. With site limits
-			// disabled only this preset shares a finite allowance across its plans.
-			defaults := service.DefaultQualityOperationsConfig()
-			maxRequests, maxTokens = defaults.DailyRequests, defaults.DailyTokens
-			if id != 0 {
-				maxRequests, maxTokens = defaults.AccountDailyRequests, defaults.AccountDailyTokens
-			}
-			err = tx.QueryRowContext(ctx, `SELECT count(*),coalesce(sum(coalesce(actual_tokens,reserved_tokens)),0) FROM quality_probe_attempts WHERE day=$1 AND intelligence_probe AND ($2::bigint=0 OR account_id=$2)`, day, id).Scan(&requests, &spent)
-			if err != nil {
+		if c.BudgetEnabled {
+			var requests, spent int64
+			if err = tx.QueryRowContext(ctx, `SELECT requests,tokens FROM quality_budget_days WHERE day=$1 AND account_id=$2 FOR UPDATE`, day, id).Scan(&requests, &spent); err != nil {
 				return nil, err
 			}
-			enforce = true
-		}
-		if standard && !strings.HasPrefix(session, "intelligence-retest:") {
-			// Leave headroom for due recovery checks inside the effective limit.
-			if maxRequests > 1 {
-				maxRequests -= maxRequests / 10
+			maxRequests, maxTokens := c.DailyRequests, c.DailyTokens
+			if id != 0 {
+				maxRequests, maxTokens = c.AccountDailyRequests, c.AccountDailyTokens
 			}
-			if maxTokens > 1 {
+			if intelligenceRound {
+				// Leave headroom for recovery checks within the configured caps.
+				maxRequests -= maxRequests / 10
 				maxTokens -= maxTokens / 10
 			}
-		}
-		if enforce && ((maxRequests > 0 && requests >= maxRequests) || (maxTokens > 0 && (tokens > maxTokens || spent > maxTokens-tokens))) {
-			return nil, &service.QualityDeferredError{Reason: "今日检测预算不足", Until: now.Truncate(24 * time.Hour).Add(24 * time.Hour)}
+			if (maxRequests > 0 && requests >= maxRequests) || (maxTokens > 0 && (tokens > maxTokens || spent > maxTokens-tokens)) {
+				return nil, &service.QualityDeferredError{Reason: "今日检测预算不足", Until: now.Truncate(24 * time.Hour).Add(24 * time.Hour)}
+			}
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE quality_budget_days SET requests=requests+1,tokens=tokens+$3,unknown_requests=unknown_requests+1 WHERE day=$1 AND account_id=$2`, day, id, tokens); err != nil {
 			return nil, err
@@ -150,7 +134,7 @@ func (r *qualityOperationsRepository) ReserveQualityProbe(ctx context.Context, a
 	res := &service.QualityProbeReservation{AccountID: account}
 	// Persist each reservation before an upstream request starts.
 	insert := `INSERT INTO quality_probe_attempts(account_id,day,reserved_tokens,started_at) VALUES($1,$2,$3,clock_timestamp()) RETURNING id`
-	if standard {
+	if intelligenceProbe {
 		insert = `INSERT INTO quality_probe_attempts(account_id,day,reserved_tokens,started_at,intelligence_probe) VALUES($1,$2,$3,clock_timestamp(),true) RETURNING id`
 	}
 	if err = tx.QueryRowContext(ctx, insert, account, day, tokens).Scan(&res.ID); err != nil {

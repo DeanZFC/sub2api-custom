@@ -149,6 +149,17 @@
             @userClick="handleUserClick"
             @ipGeoBatchFailed="handleIpGeoBatchFailed"
           >
+            <template #cache-action="{ row }">
+              <button
+                v-if="canDiagnoseCache(row)"
+                type="button"
+                data-testid="open-cache-diagnostics"
+                class="whitespace-nowrap rounded px-1 py-0.5 text-xs font-medium text-primary-600 hover:bg-primary-50 hover:underline dark:text-primary-400 dark:hover:bg-primary-900/30"
+                @click.stop="cacheDiagnosticId = row.id"
+              >
+                {{ t('admin.usage.cacheDiagnostics.title') }}
+              </button>
+            </template>
             <template #cell-channel_tag="{ row }">
               <span class="inline-flex items-center gap-1.5 text-sm text-gray-900 dark:text-white">
                 <span
@@ -194,6 +205,11 @@
       <OpsErrorDetailModal v-model:show="showErrorModal" :error-id="selectedErrorId" :error-type="'request'" />
     </div>
   </AppLayout>
+  <CacheDiagnosticsDialog
+    v-if="cacheDiagnosticId != null"
+    :usage-id="cacheDiagnosticId"
+    @close="cacheDiagnosticId = null"
+  />
   <UsageExportProgress :show="exportProgress.show" :progress="exportProgress.progress" :current="exportProgress.current" :total="exportProgress.total" :estimated-time="exportProgress.estimatedTime" @cancel="cancelExport" />
   <UsageCleanupDialog
     :show="cleanupDialogVisible"
@@ -230,6 +246,7 @@ import ChannelTagDistribution, { type ChannelTagViewState } from '@/components/a
 import { listChannelTags, type ChannelTag } from '@/api/admin/channelTags'
 import type { AdminUsageStatsParams, ChannelTagUsage } from '@/api/admin/usage'
 import UsageCleanupDialog from '@/components/admin/usage/UsageCleanupDialog.vue'
+import CacheDiagnosticsDialog from '@/components/admin/usage/CacheDiagnosticsDialog.vue'
 import UserBalanceHistoryModal from '@/components/admin/user/UserBalanceHistoryModal.vue'
 import OpsErrorLogTable from '@/views/admin/ops/components/OpsErrorLogTable.vue'
 import OpsErrorDetailModal from '@/views/admin/ops/components/OpsErrorDetailModal.vue'
@@ -268,6 +285,11 @@ let statsReqSeq = 0
 let modelStatsReqSeq = 0
 const exportProgress = reactive({ show: false, progress: 0, current: 0, total: 0, estimatedTime: '' })
 const cleanupDialogVisible = ref(false)
+const cacheDiagnosticId = ref<number | null>(null)
+const cacheEndpoints = new Set(['/v1/responses', '/v1/responses/compact', '/v1/chat/completions'])
+const canDiagnoseCache = (row: AdminUsageLog) =>
+  row.user_id > 0 && row.api_key_id > 0 && !row.quality_usage &&
+  cacheEndpoints.has(row.upstream_endpoint || row.inbound_endpoint || '')
 // Balance history modal state
 const showBalanceHistoryModal = ref(false)
 const balanceHistoryUser = ref<AdminUser | null>(null)

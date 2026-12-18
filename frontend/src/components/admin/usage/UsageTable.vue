@@ -186,7 +186,7 @@
                   <span class="font-medium text-gray-900 dark:text-white">{{ formatQualityToken(row, 'output_tokens') }}</span>
                 </div>
               </div>
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center gap-x-2 gap-y-1 md:flex-nowrap">
                 <div
                   data-testid="cache-hit-rate-cell"
                   class="inline-flex cursor-help items-center gap-1"
@@ -195,6 +195,7 @@
                   <svg class="h-3.5 w-3.5 text-sky-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4" /></svg>
                   <span class="font-medium text-sky-600 dark:text-sky-400">{{ formatRowCacheHitRate(row) }}</span>
                 </div>
+                <slot name="cache-action" :row="row" />
                 <div v-if="row.cache_read_tokens > 0" data-testid="cache-read-tokens-cell" class="inline-flex items-center gap-1">
                   <svg class="h-3.5 w-3.5 text-sky-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4" /></svg>
                   <span class="font-medium text-sky-600 dark:text-sky-400">{{ formatCacheTokens(row.cache_read_tokens) }}</span>

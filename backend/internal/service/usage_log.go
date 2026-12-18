@@ -152,6 +152,8 @@ type UsageLog struct {
 	GroupID        *int64
 	SubscriptionID *int64
 
+	// Opaque cache fingerprints and upstream telemetry, read only by admin diagnostics.
+	CacheDiagnostics    *CacheDiagnostics `json:"-"`
 	QualityUsage        *ScheduledTestTokenUsage
 	InputTokens         int
 	OutputTokens        int

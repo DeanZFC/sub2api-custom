@@ -108,7 +108,7 @@ func TestUsageLogRepositoryCreateSyncRequestTypeAndLegacyFields(t *testing.T) {
 			log.NativeCompactionV2,
 			log.CacheCreation30mTokens,
 			log.CacheCreation12hTokens,
-			createdAt, nil, nil, tagID,
+			createdAt, nil, nil, tagID, nil,
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "created_at"}).AddRow(int64(99), createdAt))
 
@@ -206,7 +206,7 @@ func TestUsageLogRepositoryCreate_PersistsServiceTier(t *testing.T) {
 			log.NativeCompactionV2,
 			log.CacheCreation30mTokens,
 			log.CacheCreation12hTokens,
-			createdAt, nil, nil, nil,
+			createdAt, nil, nil, nil, nil,
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "created_at"}).AddRow(int64(100), createdAt))
 
@@ -271,7 +271,7 @@ func TestPrepareUsageLogInsert_ArgCountMatchesTypes(t *testing.T) {
 	require.Len(t, prepared.args, len(usageLogInsertArgTypes))
 }
 
-// Insert arguments follow the shared SELECT columns, excluding its generated ID.
+// Common insert arguments follow the shared SELECT columns through channel_tag_id, excluding the generated ID.
 func usageColumnArgIndex(t *testing.T, column string) int {
 	t.Helper()
 	for index, name := range strings.Split(usageLogSelectColumns, ", ") {

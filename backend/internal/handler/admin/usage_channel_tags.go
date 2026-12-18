@@ -13,6 +13,10 @@ import (
 // Tag distribution, including supplier/account relationships, is intentionally
 // absent from the shared usage stats and the scoped admin key allowlist.
 func usageTagActor(c *gin.Context) (int64, bool) {
+	return fullUsageAdmin(c, service.ErrChannelTagDenied)
+}
+
+func fullUsageAdmin(c *gin.Context, denied error) (int64, bool) {
 	c.Header("Cache-Control", "private, no-store")
 	subject, ok := middleware.GetAuthSubjectFromContext(c)
 	if !ok || subject.UserID <= 0 {
@@ -21,7 +25,7 @@ func usageTagActor(c *gin.Context) (int64, bool) {
 	}
 	role, _ := middleware.GetUserRoleFromContext(c)
 	if role != service.RoleAdmin || adminaccess.RestrictedFromContext(c.Request.Context()) != nil {
-		response.ErrorFrom(c, service.ErrChannelTagDenied)
+		response.ErrorFrom(c, denied)
 		return 0, false
 	}
 	return subject.UserID, true

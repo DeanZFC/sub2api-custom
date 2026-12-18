@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import zh from '@/i18n/locales/zh/channelMonitorV2'
+import common from '@/i18n/locales/zh/common'
+import resources from '@/i18n/locales/zh/admin/resources'
 import type { AdminGroup, AccountListItem, TestPlan } from '@/types'
 import IntelligencePolicyPanel from '../IntelligencePolicyPanel.vue'
 import IntelligencePolicyResults from '../IntelligencePolicyResults.vue'
@@ -34,7 +36,10 @@ vi.mock('@/api/admin/intelligence', () => ({
   reviewPolicyArtwork: api.review,
 }))
 vi.mock('@/api/admin/qualityOperations', () => ({ qualityOperationsAPI: { get: api.budget } }))
-const i18n = () => createI18n({ legacy: false, locale: 'zh', missingWarn: false, fallbackWarn: false, messages: { zh } })
+const i18n = () => createI18n({
+  legacy: false, locale: 'zh', missingWarn: false, fallbackWarn: false,
+  messages: { zh: { ...zh, ...common, admin: resources } },
+})
 const groups = [
   { id: 1, name: 'Pro', platform: 'openai', status: 'active', model_allowlist: { enabled: true, models: ['gpt-*'] } },
   { id: 2, name: 'Plus', platform: 'openai', status: 'active' },
@@ -121,6 +126,37 @@ beforeEach(() => {
   api.art.mockResolvedValue('<svg/>')
 })
 describe('intelligence monitoring policy', () => {
+  it('ignores saved limits when the budget is disabled and shows configured limits when enabled', async () => {
+    const limits = { daily_requests: 500, daily_tokens: 20000000, account_daily_requests: 50, account_daily_tokens: 0 }
+    api.budget.mockResolvedValueOnce({ config: { ...limits, budget_enabled: false } })
+    const w = mountPanel()
+    await w.get('[data-new-policy]').trigger('click')
+    await flushPromises()
+    const summary = w.get('aside')
+    expect(summary.text()).toContain('当前未限制质量检测预算')
+    expect(summary.text()).not.toContain('每日预算')
+
+    api.budget.mockResolvedValueOnce({ config: { ...limits, budget_enabled: true } })
+    w.vm.refresh()
+    await flushPromises()
+    expect(summary.text()).toContain('全站 500 次 / 20,000,000 tokens，每账号 50 次 / 不限 tokens')
+    expect(summary.text()).not.toContain('当前未限制质量检测预算')
+    w.unmount()
+  })
+  it('distinguishes a pending or failed budget lookup from an unlimited budget', async () => {
+    let fail!: () => void
+    api.budget.mockImplementationOnce(() => new Promise((_, reject) => { fail = () => reject(new Error('offline')) }))
+    const w = mountPanel()
+    await w.get('[data-new-policy]').trigger('click')
+    const summary = w.get('aside')
+    expect(summary.text()).toContain('加载中')
+    expect(summary.text()).not.toContain('当前未限制质量检测预算')
+    fail()
+    await flushPromises()
+    expect(summary.text()).toContain('检测预算暂时无法读取')
+    expect(summary.text()).not.toContain('当前未限制质量检测预算')
+    w.unmount()
+  })
   it('offers active text platforms, restricts selection to one platform and saves only shared models', async () => {
     const w = mountPanel()
     await w.get('[data-new-policy]').trigger('click')

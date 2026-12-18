@@ -422,7 +422,8 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	if account.ProxyID != nil && account.Proxy != nil {
 		proxyURL = account.Proxy.URL()
 	}
-	resp, err := s.doOpenAIUpstream(upstreamReq, proxyURL, account)
+	var wire openAITextWireBody
+	resp, err := s.doOpenAIUpstreamObserved(upstreamReq, proxyURL, account, &wire)
 	if err != nil {
 		return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, err, false)
 	}
@@ -497,6 +498,7 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 	// Bill the final outbound request tier, including billable partial streams.
 	// A response tier is diagnostic only; a policy-filtered request stays standard.
 	if result != nil {
+		result.CacheDiagnostics = wire.diagnostics(s, c)
 		result.ServiceTier = resolvedOpenAIUpstreamServiceTier(c, extractOpenAIServiceTierFromBody(responsesBody))
 		if responsesReq.Reasoning != nil && responsesReq.Reasoning.Effort != "" {
 			re := responsesReq.Reasoning.Effort

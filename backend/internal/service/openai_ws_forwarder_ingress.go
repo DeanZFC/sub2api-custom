@@ -1508,6 +1508,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				imageCount := imageCounter.Count()
 				result := &OpenAIForwardResult{
 					RequestID:                     responseID,
+					CacheDiagnostics:              s.cacheDiagnosticsForWSJSON(c, json.RawMessage(upstreamPayload), true),
 					Usage:                         usage,
 					Model:                         originalModel,
 					UpstreamModel:                 mappedModel,
