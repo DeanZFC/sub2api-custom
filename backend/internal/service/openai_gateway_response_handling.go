@@ -2183,7 +2183,7 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 		if compactErr := newOpenAICompactFallbackSignal(c, terminalPayload, msg); compactErr != nil {
 			return nil, compactErr
 		}
-		if failoverErr := s.nonStreamingTerminalFailureFailover(c, resp, account, false, terminalType, terminalPayload, msg, s.parseSSEUsageFromBody(bodyText), mappedModel); failoverErr != nil {
+		if failoverErr := s.nonStreamingTerminalFailureFailover(c, resp, account, false, terminalType, terminalPayload, msg, s.parseSSEUsageFromBody(c, bodyText), mappedModel); failoverErr != nil {
 			return nil, failoverErr
 		}
 		if s.writeOpenAIContextLimitError(resp, c, account, terminalPayload, false) {
@@ -2196,7 +2196,7 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 		finalResponse, ok = extractOpenAINonCompletedTerminalResponse(terminalType, terminalPayload)
 	}
 
-	usage := s.parseSSEUsageFromBody(bodyText)
+	usage := s.parseSSEUsageFromBody(c, bodyText)
 	if ok {
 		if parsedUsage, parsed := extractOpenAIUsageFromJSONBytes(finalResponse); parsed {
 			mergeOpenAICacheUsageEvidence(*usage, &parsedUsage)
@@ -3099,9 +3099,11 @@ func extractImageGenerationOutputFromSSEData(data []byte, seen map[string]struct
 	return json.RawMessage(item.Raw), true
 }
 
-func (s *OpenAIGatewayService) parseSSEUsageFromBody(body string) *OpenAIUsage {
+func (s *OpenAIGatewayService) parseSSEUsageFromBody(c *gin.Context, body string) *OpenAIUsage {
 	usage := &OpenAIUsage{}
+	cacheState := cacheResponseState(c)
 	forEachOpenAISSEFrame(body, func(eventType string, data []byte) {
+		cacheState.observeImageUsage(data)
 		s.parseSSEUsageBytesWithType(data, eventType, usage)
 	})
 	return usage

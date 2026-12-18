@@ -27,8 +27,9 @@ func TestOpenAIWSCacheControlExclusions(t *testing.T) {
 		{"mapped Claude", PlatformOpenAI, "gpt-5.1", "claude-sonnet-4", "", ""},
 		{"reported Claude", PlatformOpenAI, "gpt-5.1", "gpt-5.1", "", `{"type":"response.created","response":{"model":"claude-sonnet-4"}}`},
 		{"image model", PlatformOpenAI, "gpt-image-2", "", "", ""},
-		{"image input", PlatformOpenAI, "gpt-5.1", "", `{"type":"response.create","input":[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,AA=="}]}]}`, ""},
+		{"forced image tool", PlatformOpenAI, "gpt-5.1", "", `{"type":"response.create","tool_choice":{"type":"image_generation"}}`, ""},
 		{"image tool", PlatformOpenAI, "gpt-5.1", "", "", `{"type":"response.output_item.added","item":{"type":"image_generation_call","id":"ig_1"}}`},
+		{"image tool usage", PlatformOpenAI, "gpt-5.1", "", "", `{"type":"response.in_progress","response":{"tool_usage":{"image_gen":{"output_tokens":12}}}}`},
 		{"image tokens", PlatformOpenAI, "gpt-5.1", "", "", `{"type":"response.in_progress","response":{"usage":{"input_tokens_details":{"image_tokens":1}}}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -39,10 +40,22 @@ func TestOpenAIWSCacheControlExclusions(t *testing.T) {
 			require.Equal(t, terminal, string(policy.rewrite(context.Background(), []byte(terminal), "resp_test")))
 		})
 	}
-	declaration := []byte(`{"type":"response.create","tools":[{"type":"image_generation"}]}`)
-	policy := newOpenAIWSCacheControl(enabled, &Account{Platform: PlatformOpenAI}, "gpt-5.1", "", declaration)
-	require.False(t, policy.skipped(), "a tool declaration by itself does not generate an image")
-	require.NotEqual(t, terminal, string(policy.rewrite(context.Background(), []byte(terminal), "resp_test")))
+	for _, tc := range []struct{ name, request, frame string }{
+		{"current image", `{"type":"response.create","input":[{"role":"user","content":[{"type":"input_image","file_id":"file_1"}]}]}`, ""},
+		{"image history", `{"type":"response.create","input":[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,AA=="}]},{"role":"assistant","content":"OK"},{"role":"user","content":"continue"}]}`, ""},
+		{"tool declaration", `{"type":"response.create","tools":[{"type":"image_generation"}]}`, ""},
+		{"empty tool usage", "", `{"type":"response.created","response":{"tool_usage":{"image_gen":{}}}}`},
+		{"zero tool usage", "", `{"type":"response.in_progress","response":{"tool_usage":{"image_gen":{"input_tokens":0,"output_tokens":0,"output_tokens_details":{"image_tokens":0}}}}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			policy := newOpenAIWSCacheControl(enabled, &Account{Platform: PlatformOpenAI}, "gpt-5.1", "", []byte(tc.request))
+			policy.observe([]byte(tc.frame))
+			policy.observe([]byte(terminal))
+			require.False(t, policy.skipped())
+			out := policy.rewrite(context.Background(), []byte(terminal), "resp_test")
+			require.Equal(t, controlledCacheReads(enabled, "resp_test", 10000, 9500), openAICacheReadTokensFromUsage(gjson.GetBytes(out, "response.usage")))
+		})
+	}
 }
 
 func TestOpenAIWSCacheControlUsesTurnBillingKeyAndResponseID(t *testing.T) {
@@ -69,11 +82,15 @@ func TestOpenAIWSCacheControlUsesTurnBillingKeyAndResponseID(t *testing.T) {
 				alias, skip bool
 				model       string
 				image, low  bool
+				early       string
 			}{
 				{key: off, model: "gpt-5.1"},
 				{key: on, model: "gpt-5.1"},
 				{key: on, model: "claude-sonnet-4", alias: true, skip: true},
 				{key: on, model: "gpt-5.1", alias: true, skip: true, image: true},
+				{key: on, model: "gpt-5.1", skip: true, early: `{"type":"response.image_generation_call.in_progress","item_id":"ig_1"}`},
+				{key: on, model: "gpt-5.1", early: `{"type":"response.created","response":{"tool_usage":{"image_gen":{"images":0}}}}`},
+				{key: on, model: "gpt-5.1", skip: true, early: `{"type":"response.in_progress","response":{"usage":{"input_tokens_details":{"image_tokens":1}}}}`},
 				{key: on, model: "gpt-5.1", alias: true},
 				{key: on, model: "gpt-5.1", alias: true, low: true},
 				{key: off, model: "gpt-5.1", alias: true},
@@ -111,6 +128,9 @@ func TestOpenAIWSCacheControlUsesTurnBillingKeyAndResponseID(t *testing.T) {
 				}
 				frame := fmt.Sprintf(`{"type":"response.completed",%s"model":%q,"usage":{"input_tokens":10000,"output_tokens":12,%s}}}`, idField, turn.model, counter)
 				frames = append(frames, frame)
+				if turn.early != "" {
+					frame = turn.early + "\n\ndata: " + frame
+				}
 				bridge.responses = append(bridge.responses, &http.Response{
 					StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}},
 					Body: io.NopCloser(strings.NewReader("data: " + frame + "\n\n")),
@@ -129,7 +149,15 @@ func TestOpenAIWSCacheControlUsesTurnBillingKeyAndResponseID(t *testing.T) {
 					requirePassthroughUpstreamWrite(t, upstream, 2*time.Second)
 				}
 				if mode != OpenAIWSIngressModeHTTPBridge {
+					if turn.early != "" {
+						upstream.Send(turn.early)
+					}
 					upstream.Send(frames[i])
+				}
+				if turn.early != "" {
+					early, err := readPassthroughLifecycleFrame(t, client, 3*time.Second)
+					require.NoError(t, err)
+					require.Equal(t, gjson.Get(turn.early, "type").String(), gjson.GetBytes(early, "type").String())
 				}
 				got, err := readPassthroughLifecycleFrame(t, client, 3*time.Second)
 				require.NoError(t, err)

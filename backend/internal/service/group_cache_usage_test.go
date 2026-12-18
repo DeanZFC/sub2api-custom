@@ -226,9 +226,11 @@ func TestGroupCacheControlOnlyOpenAIText(t *testing.T) {
 		{name: "Anthropic group", platform: PlatformAnthropic},
 		{name: "Composite group", platform: PlatformComposite},
 		{name: "image model", model: "openai/gpt-image-2"},
-		{name: "vision input", request: `{"input":[{"content":[{"type":"input_image","file_id":"file_1"}]}]}`},
-		{name: "chat vision", request: `{"messages":[{"content":[{"type":"image_url","image_url":{"url":"some-image"}}]}]}`},
+		{name: "forced image tool", request: `{"tool_choice":{"type":"image_generation"}}`},
 		{name: "image tool", response: `{"response":{"usage":` + usage + `,"tool_usage":{"image_gen":{"input_tokens":50}}}}`},
+		{name: "image tool count", response: `{"data":{"response":{"usage":` + usage + `,"tool_usage":{"image_gen":{"images":1}}}}}`},
+		{name: "image tool detail", response: `{"usage":` + usage + `,"tool_usage":{"image_gen":{"output_tokens_details":{"image_tokens":10}}}}`},
+		{name: "cached image only", response: `{"usage":{"prompt_tokens":10000,"prompt_tokens_details":{"cached_tokens":9500,"cached_tokens_details":{"image_tokens":7000}}}}`},
 		{name: "image output", response: `{"output":[{"type":"image_generation_call"}],"usage":` + usage + `}`},
 		{name: "mixed tokens", response: `{"usage":{"input_tokens":10000,"input_tokens_details":{"image_tokens":7000,"cached_tokens":9500,"cached_tokens_details":{"image_tokens":7000,"text_tokens":2500}},"output_tokens":50}}`},
 	} {
@@ -264,7 +266,7 @@ func TestGroupCacheControlOnlyOpenAIText(t *testing.T) {
 			require.Equal(t, 9500, bills.lastCmd.CacheReadTokens)
 		})
 	}
-	require.False(t, cacheControlHasImage([]byte(`{"model":"gpt-5.1","tools":[{"type":"image_generation"}]}`)))
+	require.False(t, cacheControlForcesImage([]byte(`{"model":"gpt-5.1","tools":[{"type":"image_generation"}]}`)))
 	for _, r := range []OpenAIForwardResult{
 		{ImageEndpoint: true}, {ImageCount: 1}, {UpstreamModel: "claude-4"}, {UpstreamResponseModel: "gemini-3-pro"},
 		{Usage: OpenAIUsage{cacheReadMediaObserved: true}}, {Usage: OpenAIUsage{ImageInputTokens: 3}}, {Usage: OpenAIUsage{ImageOutputTokens: 3}},
@@ -301,19 +303,66 @@ func TestGroupCacheControlProbeUsesGroup(t *testing.T) {
 }
 
 func TestGroupCacheControlRealForward(t *testing.T) {
-	for _, path := range []string{"/v1/responses", "/v1/chat/completions", "/v1/messages"} {
+	const (
+		responses  = "/v1/responses"
+		chat       = "/v1/chat/completions"
+		messages   = "/v1/messages"
+		emptyTool  = `"tool_usage":{"image_gen":{}},`
+		zeroTool   = `"tool_usage":{"image_gen":{"images":0,"input_tokens":0,"output_tokens":0}},`
+		imageEvent = "data: " + `{"type":"response.output_item.added","item":{"type":"image_generation_call","id":"ig_1"}}` + "\n\n"
+	)
+	for _, tc := range []struct {
+		name, path, tool, early                  string
+		history, chatUpstream, imageTokens, keep bool
+	}{
+		{name: "text", path: responses},
+		{name: "chat", path: chat},
+		{name: "messages", path: messages, keep: true},
+		{name: "history", path: responses, history: true},
+		{name: "chat history", path: chat, history: true},
+		{name: "empty tool", path: responses, tool: emptyTool},
+		{name: "zero tool", path: responses, tool: zeroTool},
+		{name: "image usage", path: responses, history: true, imageTokens: true, keep: true},
+		{name: "early generation", path: responses, early: imageEvent, keep: true},
+		{name: "responses to chat image usage", path: chat, imageTokens: true, keep: true},
+		{name: "responses to chat generation", path: chat, early: imageEvent, keep: true},
+		{name: "responses to chat zero tool", path: chat, tool: zeroTool},
+		{name: "chat to responses image usage", path: responses, chatUpstream: true, imageTokens: true, keep: true},
+		{name: "chat to responses empty tool", path: responses, chatUpstream: true, tool: emptyTool},
+	} {
 		for _, stream := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/stream=%t", path, stream), func(t *testing.T) {
-				key := cacheControlTestKey(80)
+			t.Run(fmt.Sprintf("%s/stream=%t", tc.name, stream), func(t *testing.T) {
+				path := tc.path
+				key := cacheControlTestKey(98)
 				ctx := WithAPIKeyForUsageContext(context.WithValue(context.Background(), ctxkey.ClientRequestID, "cache-test"), key)
-				const response = `{"id":"resp_1","model":"gpt-5.1","status":"completed","object":"response","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":10000,"input_tokens_details":{"cached_tokens":9500},"output_tokens":12,"total_tokens":10012}}`
-				contentType, payload := "text/event-stream", codexCompletedSSE(response)
-				body := []byte(fmt.Sprintf(`{"model":"gpt-5.1","max_tokens":1000,"messages":[{"role":"user","content":"hi"}],"stream":%t,"stream_options":{"include_usage":true}}`, stream))
-				if path == "/v1/responses" {
-					body = []byte(fmt.Sprintf(`{"model":"gpt-5.1","input":"hello","stream":%t}`, stream))
-					if !stream {
-						contentType, payload = "application/json", response
+				details := `{"cached_tokens":9990}`
+				if tc.imageTokens {
+					details = `{"cached_tokens":9990,"image_tokens":5}`
+				}
+				response := `{"id":"resp_1","model":"gpt-5.1","status":"completed","object":"response","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],` + tc.tool +
+					`"usage":{"input_tokens":10000,"input_tokens_details":` + details + `,"output_tokens":12,"total_tokens":10012}}`
+				contentType, payload := "text/event-stream", tc.early+codexCompletedSSE(response)
+				if path == responses && !stream && tc.early == "" {
+					contentType, payload = "application/json", response
+				}
+				if tc.chatUpstream {
+					usage := tc.tool + `"usage":{"prompt_tokens":10000,"prompt_tokens_details":` + details + `,"completion_tokens":12,"total_tokens":10012}`
+					payload = `{"id":"chatcmpl_1","model":"gpt-5.1","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],` + usage + `}`
+					if stream {
+						payload = "data: " + `{"id":"chatcmpl_1","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}` +
+							"\n\ndata: " + `{"choices":[],` + usage + "}\n\ndata: [DONE]\n\n"
 					}
+				}
+				history := ""
+				if tc.history {
+					history = `{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://example.com/image.png"}}]},{"role":"assistant","content":"ok"},`
+					if path == responses {
+						history = `{"role":"user","content":[{"type":"input_image","file_id":"file_1"}]},{"role":"assistant","content":"ok"},`
+					}
+				}
+				body := []byte(fmt.Sprintf(`{"model":"gpt-5.1","max_tokens":1000,"messages":[%s{"role":"user","content":"hi"}],"stream":%t,"stream_options":{"include_usage":true}}`, history, stream))
+				if path == responses {
+					body = []byte(fmt.Sprintf(`{"model":"gpt-5.1","input":[%s{"role":"user","content":"hello"}],"stream":%t}`, history, stream))
 				}
 				logs, bills := &openAIRecordUsageLogRepoStub{}, &openAIRecordUsageBillingRepoStub{}
 				svc := newOpenAIRecordUsageServiceWithBillingRepoForTest(logs, bills, nil, nil, nil)
@@ -322,6 +371,9 @@ func TestGroupCacheControlRealForward(t *testing.T) {
 					StatusCode: 200, Header: http.Header{"Content-Type": []string{contentType}}, Body: io.NopCloser(strings.NewReader(payload)),
 				}}
 				account := &Account{ID: 3, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Concurrency: 1, Credentials: map[string]any{"api_key": "fixture", "base_url": "https://api.openai.com"}, Extra: map[string]any{"use_responses_api": true}}
+				if tc.chatUpstream {
+					account = forceChatResponsesFallbackAccount()
+				}
 				rec := httptest.NewRecorder()
 				c, _ := gin.CreateTestContext(rec)
 				c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, path, nil)
@@ -342,10 +394,13 @@ func TestGroupCacheControlRealForward(t *testing.T) {
 				require.Same(t, writer, c.Writer)
 				require.NotNil(t, result)
 				require.NoError(t, svc.RecordUsage(ctx, &OpenAIRecordUsageInput{Result: result, Account: account, APIKey: key, User: &User{ID: 5}, InboundEndpoint: path}))
-				reads := controlledCacheReads(key, "client:cache-test", 10000, 9500)
+				reads := controlledCacheReads(key, "client:cache-test", 10000, 9990)
+				if tc.keep {
+					reads = 9990
+				}
 				field := "cached_tokens"
 				if path == "/v1/messages" {
-					reads, field = 9500, "cache_read_input_tokens"
+					field = "cache_read_input_tokens"
 				}
 				require.Contains(t, rec.Body.String(), fmt.Sprintf(`"%s":%d`, field, reads))
 				require.Equal(t, reads, logs.lastLog.CacheReadTokens)

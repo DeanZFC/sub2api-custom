@@ -1160,7 +1160,7 @@ export default {
       },
       cacheControl: {
         enable: 'Enable cache control',
-        hint: 'Applies only to OpenAI text requests. Image, Claude and other requests are unchanged. Excess cache reads count as regular input tokens in client responses, usage logs, user charges and account costs.',
+        hint: 'Applies to OpenAI text requests even when the conversation includes images or declares an image tool. Requests that explicitly select or invoke image generation, report image usage, or use Claude are unchanged. Excess cache reads count as regular input tokens in client responses, usage logs, user charges and account costs.',
         limit: 'Cache hit rate limit (%)',
         limitHint: 'Each request randomly increases the limit by up to 1 percentage point, capped at 100%.',
         range: 'Each request uses a random limit between {min}% and {max}%.',

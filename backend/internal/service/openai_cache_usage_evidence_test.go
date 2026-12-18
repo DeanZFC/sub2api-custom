@@ -161,7 +161,7 @@ func TestOpenAICacheUsageNativeSSERetainsProgressiveMediaEvidence(t *testing.T) 
 	require.Zero(t, result.usage.ImageInputTokens, "cache evidence must not alter terminal billing token counters")
 	// Buffered conversion may read repeated terminal frames. They must not erase
 	// media evidence retained from an earlier progressive frame either.
-	buffered := svc.parseSSEUsageFromBody(body + "data: " + terminal + "\n\n")
+	buffered := svc.parseSSEUsageFromBody(nil, body+"data: "+terminal+"\n\n")
 	require.True(t, buffered.cacheReadMediaObserved)
 	require.False(t, buffered.CacheReadKnown)
 	var typed apicompat.ResponsesStreamEvent

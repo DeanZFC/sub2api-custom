@@ -325,6 +325,7 @@ func (s *OpenAIGatewayService) scanCCStream(
 	var protectionFinished, protectionIncomplete bool
 	var explicitIncomplete bool
 	var eventType string
+	cacheState := cacheResponseState(c)
 
 	scanner := s.newUpstreamSSEScanner(resp.Body)
 	// handleLine 处理一行上游 SSE；返回 true 表示读到 [DONE] 哨兵或发生错误，停止读取。
@@ -358,6 +359,7 @@ func (s *OpenAIGatewayService) scanCCStream(
 			observer.ObserveOpenAI([]byte(payload), "")
 		}
 
+		cacheState.observeImageUsage([]byte(payload))
 		finished, incomplete := openAICCFinishState([]byte(payload))
 		protectionFinished = protectionFinished || finished
 		protectionIncomplete = protectionIncomplete || incomplete
@@ -548,6 +550,7 @@ func (s *OpenAIGatewayService) readCCUpstreamJSONResponse(
 		observer.ObserveOpenAI(respBody, "")
 	}
 
+	cacheResponseState(c).observeImageUsage(respBody)
 	usage := OpenAIUsage{}
 	if parsed, ok := extractOpenAIUsageFromJSONBytes(respBody); ok {
 		usage = parsed

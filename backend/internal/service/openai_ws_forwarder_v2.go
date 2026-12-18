@@ -653,6 +653,7 @@ readLoop:
 			continue
 		}
 		responseModelObserver.ObserveOpenAI(message, eventType)
+		cacheState.observeImageUsage(message)
 		eventCount++
 		if firstEventType == "" {
 			firstEventType = eventType

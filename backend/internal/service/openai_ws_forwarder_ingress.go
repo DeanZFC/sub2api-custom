@@ -76,7 +76,7 @@ func newOpenAIWSCacheControl(key *APIKey, account *Account, requestedModel, upst
 	return &openAIWSCacheControl{
 		key: key,
 		skip: account == nil || !account.IsOpenAI() || !cacheControlModelAllowed(requestedModel) ||
-			!cacheControlModelAllowed(upstreamModel) || cacheControlHasImage(request),
+			!cacheControlModelAllowed(upstreamModel) || cacheControlForcesImage(request),
 	}
 }
 

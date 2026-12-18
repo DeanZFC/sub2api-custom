@@ -37,7 +37,7 @@ func (s *OpenAIGatewayService) beginCacheUsage(c *gin.Context, account *Account,
 	requested, _ := RequestedPublicModelFromContext(ctx)
 	state := &cacheUsageResponse{embeddings: strings.HasSuffix(path, "/embeddings")}
 	state.skip = !cacheControlEndpointAllowed(path) || !cacheControlModelAllowed(requested) ||
-		!cacheControlModelAllowed(gjson.GetBytes(body, "model").String()) || cacheControlHasImage(body)
+		!cacheControlModelAllowed(gjson.GetBytes(body, "model").String()) || cacheControlForcesImage(body)
 	if state.skip {
 		return func(result **OpenAIForwardResult) {
 			if *result != nil {
@@ -54,11 +54,8 @@ func (s *OpenAIGatewayService) beginCacheUsage(c *gin.Context, account *Account,
 	c.Set(cacheUsageResponseKey, state)
 	w := &cacheUsageWriter{ResponseWriter: c.Writer, maxLineSize: maxLineSize}
 	w.rewrite = func(payload []byte) []byte {
+		state.observeImageUsage(payload)
 		if state.skip {
-			return payload
-		}
-		if cacheControlHasImage(payload) {
-			state.skip = true
 			return payload
 		}
 		if !bytes.Contains(payload, []byte(`"usage"`)) {
@@ -95,8 +92,25 @@ func cacheResponseState(c *gin.Context) *cacheUsageResponse {
 	return state
 }
 
-// A tool declaration alone is common in Codex text requests. Only actual
-// image inputs, generated images and image usage bypass the policy.
+// Input history and tool declarations do not establish billable image usage.
+// Only an explicit generation choice can exclude a request before forwarding.
+func cacheControlForcesImage(request []byte) bool {
+	if !bytes.Contains(request, []byte("tool_choice")) && !bytes.Contains(request, []byte(`\u`)) {
+		return false
+	}
+	root := parseRawJSONView(request)
+	return root.Get("tool_choice.type").String() == "image_generation" ||
+		root.Get("response.tool_choice.type").String() == "image_generation"
+}
+
+// Protocol conversion may drop image counters. Remember the original evidence
+// for both the client-facing usage and the subsequent billing decision.
+func (s *cacheUsageResponse) observeImageUsage(payload []byte) {
+	if s != nil && !s.skip && cacheControlHasImage(payload) {
+		s.skip = true
+	}
+}
+
 func cacheControlHasImage(payload []byte) bool {
 	if !bytes.Contains(payload, []byte("image")) && !bytes.Contains(payload, []byte(`\u`)) {
 		return false
@@ -110,17 +124,31 @@ func cacheControlHasImage(payload []byte) bool {
 		if !obj.IsObject() {
 			continue
 		}
-		if openAIJSONValueMayContainImageInput(obj.Get("input")) || openAIJSONValueMayContainImageInput(obj.Get("messages")) ||
-			obj.Get("tool_choice.type").String() == "image_generation" || obj.Get("tool_usage.image_gen").IsObject() ||
-			obj.Get(`output.#(type=="image_generation_call")`).Exists() {
+		if obj.Get(`output.#(type=="image_generation_call")`).Exists() || cacheControlHasImageTokens(obj.Get("usage")) {
 			return true
 		}
-		u := obj.Get("usage")
-		for _, field := range []string{"input_tokens_details.image_tokens", "prompt_tokens_details.image_tokens", "input_tokens_details.cached_tokens_details.image_tokens",
-			"output_tokens_details.image_tokens", "completion_tokens_details.image_tokens", "image_input_tokens", "image_output_tokens", "image_cache_read_tokens"} {
-			if u.Get(field).Int() > 0 {
-				return true
-			}
+		// Responses can include an empty or all-zero tool summary on text turns.
+		tool := obj.Get("tool_usage.image_gen")
+		if tool.IsObject() && (tool.Get("images").Int() > 0 || tool.Get("input_tokens").Int() > 0 ||
+			tool.Get("output_tokens").Int() > 0 || tool.Get("total_tokens").Int() > 0 || cacheControlHasImageTokens(tool)) {
+			return true
+		}
+	}
+	return false
+}
+
+func cacheControlHasImageTokens(usage gjson.Result) bool {
+	if !usage.IsObject() {
+		return false
+	}
+	for _, field := range []string{
+		"input_tokens_details.image_tokens", "prompt_tokens_details.image_tokens",
+		"input_tokens_details.cached_tokens_details.image_tokens", "prompt_tokens_details.cached_tokens_details.image_tokens",
+		"output_tokens_details.image_tokens", "completion_tokens_details.image_tokens",
+		"image_input_tokens", "image_output_tokens", "image_cache_read_tokens",
+	} {
+		if usage.Get(field).Int() > 0 {
+			return true
 		}
 	}
 	return false
