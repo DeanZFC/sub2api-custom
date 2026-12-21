@@ -1428,7 +1428,7 @@ type GatewayOpenAIWSConfig struct {
 	PrewarmGenerateEnabled bool `mapstructure:"prewarm_generate_enabled"`
 	// ClientReadLimitBytes: 入站客户端 WS 单帧读取上限。
 	ClientReadLimitBytes int64 `mapstructure:"client_read_limit_bytes"`
-	// HTTPBridgeEnabled: 首包过大时，保持客户端 WS，改用 HTTP Responses 上游。
+	// HTTPBridgeEnabled: 上游关闭 WS、强制使用 HTTP 或首包过大时，自动桥接到 HTTP Responses。
 	HTTPBridgeEnabled bool `mapstructure:"http_bridge_enabled"`
 	// HTTPBridgeThresholdBytes caps the first-message size from which a WebSocket session is
 	// bridged to HTTP. Zero (the default) follows the limit announced by the upstream handshake

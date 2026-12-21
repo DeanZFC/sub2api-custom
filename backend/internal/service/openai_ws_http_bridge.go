@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"io"
 	"net/http"
 	"slices"
@@ -16,7 +15,9 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
 )
 
@@ -239,6 +240,30 @@ func skipOpenAIWSJSONValue(payload []byte, i int) int {
 		}
 	}
 	return len(payload)
+}
+
+// HTTP Responses has no non-generating warmup. Acknowledge it locally and
+// let the connection's replay history supply its input to the next turn.
+func completeOpenAIWSBridgePrewarm(model string, write func([]byte) error) (*OpenAIForwardResult, error) {
+	id := "resp_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	response := gin.H{
+		"id": id, "object": "response", "created_at": time.Now().Unix(),
+		"model": model, "status": "in_progress", "output": []any{},
+	}
+	for seq, event := range []string{"response.created", "response.completed"} {
+		if event == "response.completed" {
+			response["status"] = "completed"
+			response["usage"] = gin.H{"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+		}
+		frame, err := json.Marshal(gin.H{"type": event, "sequence_number": seq, "response": response})
+		if err != nil {
+			return nil, err
+		}
+		if err := write(frame); err != nil {
+			return nil, fmt.Errorf("write websocket prewarm event: %w", err)
+		}
+	}
+	return &OpenAIForwardResult{RequestID: id, UpstreamTerminalEvent: "response.completed"}, nil
 }
 
 func prepareOpenAIWSHTTPBridgeBody(account *Account, payload []byte) ([]byte, error) {

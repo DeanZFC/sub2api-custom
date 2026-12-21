@@ -822,7 +822,7 @@ export default {
           'Disabled by default. Enable to allow responses_websockets_v2 capability (still gated by global and account-type switches).',
         wsMode: 'WS mode',
         wsModeDesc:
-          'Applies only to the current OpenAI account type. Select Off to disable WS. Other modes use the selected connection method only when gateway.openai_ws.mode_router_v2_enabled=true; otherwise, they use the context pool.',
+          'Off disables upstream WebSockets. By default, the gateway keeps client WebSockets open and uses HTTP/SSE for upstreams that support Responses. Other modes require gateway.openai_ws.mode_router_v2_enabled=true to use the selected connection method.',
         wsModeOff: 'Off (off)',
         wsModeCtxPool: 'Context Pool (ctx_pool)',
         wsModePassthrough: 'Passthrough (passthrough)',

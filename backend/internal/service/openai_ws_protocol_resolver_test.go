@@ -7,6 +7,61 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestOpenAIWSIngressAutoBridgePolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(*config.GatewayOpenAIWSConfig, *Account)
+		want  string
+	}{
+		{"legacy HTTP only", nil, OpenAIWSIngressModeHTTPBridge},
+		{"global force HTTP", func(ws *config.GatewayOpenAIWSConfig, a *Account) {
+			ws.ForceHTTP = true
+			a.Extra["openai_ws_enabled"] = true
+		}, OpenAIWSIngressModeHTTPBridge},
+		{"account force HTTP", func(_ *config.GatewayOpenAIWSConfig, a *Account) {
+			a.Extra["openai_ws_enabled"] = true
+			a.Extra["openai_ws_force_http"] = true
+		}, OpenAIWSIngressModeHTTPBridge},
+		{"native WS", func(_ *config.GatewayOpenAIWSConfig, a *Account) {
+			a.Extra["openai_ws_enabled"] = true
+		}, OpenAIWSIngressModeCtxPool},
+		{"native passthrough", func(ws *config.GatewayOpenAIWSConfig, a *Account) {
+			ws.ModeRouterV2Enabled = true
+			a.Extra["openai_apikey_responses_websockets_v2_mode"] = OpenAIWSIngressModePassthrough
+		}, OpenAIWSIngressModePassthrough},
+		{"global disabled", func(ws *config.GatewayOpenAIWSConfig, _ *Account) { ws.Enabled = false }, ""},
+		{"API key disabled", func(ws *config.GatewayOpenAIWSConfig, _ *Account) { ws.APIKeyEnabled = false }, ""},
+		{"v2 disabled", func(ws *config.GatewayOpenAIWSConfig, _ *Account) { ws.ResponsesWebsocketsV2 = false }, ""},
+		{"SIWC", func(_ *config.GatewayOpenAIWSConfig, a *Account) {
+			a.Type = AccountTypeOAuth
+			a.Credentials = map[string]any{"oauth_client": "siwc"}
+		}, ""},
+		{"invalid concurrency", func(ws *config.GatewayOpenAIWSConfig, a *Account) {
+			ws.ModeRouterV2Enabled = true
+			a.Concurrency = 0
+		}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := newSchedulerTestOpenAIWSV2Config()
+			cfg.Gateway.OpenAIWS.HTTPBridgeEnabled = true
+			account := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Concurrency: 1, Extra: map[string]any{}}
+			if tc.setup != nil {
+				tc.setup(&cfg.Gateway.OpenAIWS, account)
+			}
+			svc := &OpenAIGatewayService{cfg: cfg}
+			decision := svc.getOpenAIWSProtocolResolver().Resolve(account)
+			mode, available := svc.openAIWSIngressMode(account, decision)
+			require.Equal(t, tc.want != "", available)
+			if available {
+				require.Equal(t, tc.want, mode)
+			}
+			if tc.want == OpenAIWSIngressModeHTTPBridge {
+				require.Equal(t, OpenAIUpstreamTransportHTTPSSE, decision.Transport)
+			}
+		})
+	}
+}
+
 func TestOpenAIWSProtocolResolver_Resolve(t *testing.T) {
 	baseCfg := &config.Config{}
 	baseCfg.Gateway.OpenAIWS.Enabled = true

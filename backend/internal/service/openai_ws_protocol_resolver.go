@@ -10,8 +10,7 @@ const (
 	OpenAIUpstreamTransportHTTPSSE              OpenAIUpstreamTransport = "http_sse"
 	OpenAIUpstreamTransportResponsesWebsocket   OpenAIUpstreamTransport = "responses_websockets"
 	OpenAIUpstreamTransportResponsesWebsocketV2 OpenAIUpstreamTransport = "responses_websockets_v2"
-	// OpenAIUpstreamTransportResponsesWebsocketV2Ingress 用于 WS ingress 入口选账号：
-	// mode_router_v2 开启时允许 ctx_pool/passthrough/http_bridge，拒绝 off。
+	// WS 客户端可以走原生 WSv2 或 HTTP Responses 桥接。要求原生 WSv2 的调用方仍使用上面的独立枚举。
 	OpenAIUpstreamTransportResponsesWebsocketV2Ingress OpenAIUpstreamTransport = "responses_websockets_v2_ingress"
 )
 
@@ -122,4 +121,44 @@ func openAIWSHTTPDecision(reason string) OpenAIWSProtocolDecision {
 		Transport: OpenAIUpstreamTransportHTTPSSE,
 		Reason:    reason,
 	}
+}
+
+// openAIWSIngressMode returns the session mode and whether it can be served.
+// Keep the mode even when unavailable so preemption respects session isolation.
+// Only ingress can bridge. Callers requiring a native socket still use Resolve.
+func (s *OpenAIGatewayService) openAIWSIngressMode(account *Account, decision OpenAIWSProtocolDecision) (string, bool) {
+	if account.Platform == PlatformGrok {
+		return OpenAIWSIngressModeHTTPBridge, true
+	}
+	mode := OpenAIWSIngressModeCtxPool
+	if s.cfg != nil && s.cfg.Gateway.OpenAIWS.ModeRouterV2Enabled {
+		mode = account.ResolveOpenAIResponsesWebSocketV2Mode(s.cfg.Gateway.OpenAIWS.IngressModeDefault)
+	}
+	if decision.Transport == OpenAIUpstreamTransportResponsesWebsocketV2 {
+		return mode, mode != OpenAIWSIngressModeOff
+	}
+	// SIWC continuation IDs are bound to the authenticated upstream socket.
+	if account.IsOpenAISIWC() {
+		return mode, false
+	}
+	if mode == OpenAIWSIngressModeHTTPBridge {
+		return mode, true
+	}
+	if !s.openAIWSHTTPBridgeEnabled() || decision.Transport != OpenAIUpstreamTransportHTTPSSE {
+		return mode, false
+	}
+	ws := s.cfg.Gateway.OpenAIWS
+	if !ws.Enabled || !ws.ResponsesWebsocketsV2 ||
+		!(account.IsOpenAIApiKey() && ws.APIKeyEnabled || account.IsOpenAIOAuthLike() && ws.OAuthEnabled) {
+		return mode, false
+	}
+	// The bridge posts to /responses. Chat-only accounts cannot serve this
+	// request, even when the text scheduler only requires chat capabilities.
+	switch decision.Reason {
+	case "account_disabled", "account_mode_off", "account_force_http", "global_force_http":
+		if account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityResponses) {
+			return OpenAIWSIngressModeHTTPBridge, true
+		}
+	}
+	return mode, false
 }

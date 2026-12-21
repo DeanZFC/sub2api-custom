@@ -1493,6 +1493,27 @@ func TestOpenAIResponsesWebSocket_ContentModerationBlocksFirstFrame(t *testing.T
 	require.Equal(t, "bad prompt", logs[0].InputExcerpt)
 }
 
+func TestOpenAIResponsesWebSocket_AutoBridgeHTTPOnlyUpstream(t *testing.T) {
+	got := runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
+		ingressMode:   service.OpenAIWSIngressModeOff,
+		firstPayload:  `{"type":"response.create","model":"gpt-5.4","store":false,"input":[{"role":"user","content":"first"}]}`,
+		secondPayload: `{"type":"response.create","model":"gpt-5.4","store":false,"previous_response_id":"resp_http_1","input":[{"role":"user","content":"continue"}]}`,
+	})
+	require.Len(t, got.logs, 2)
+	for i, payload := range got.upstreamPayloads {
+		require.True(t, gjson.GetBytes(payload, "stream").Bool())
+		require.False(t, gjson.GetBytes(payload, "previous_response_id").Exists())
+		require.True(t, got.logs[i].OpenAIWSMode)
+		require.EqualValues(t, 2, got.logs[i].InputTokens)
+		require.EqualValues(t, 1, got.logs[i].OutputTokens)
+	}
+	history := gjson.GetBytes(got.upstreamPayloads[1], "input").Array()
+	require.Len(t, history, 3)
+	require.Equal(t, "first", history[0].Get("content").String())
+	require.Equal(t, "reply", history[1].Get("content.0.text").String())
+	require.Equal(t, "continue", history[2].Get("content").String())
+}
+
 func TestOpenAIResponsesWebSocket_PassthroughUsageLogPersistsUserAgentAndReasoningEffort(t *testing.T) {
 	got := runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
 		firstPayload: `{"type":"response.create","model":"gpt-5.4","stream":false,"reasoning":{"effort":"HIGH"}}`,
@@ -3307,8 +3328,10 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 	upstreamPayloadCh := make(chan []byte, turnCount)
 	upstreamErrCh := make(chan error, 1)
 	var channelSvc *service.ChannelService
+	autoBridge := tc.ingressMode == service.OpenAIWSIngressModeOff
+	var httpTurns atomic.Int32
 	upstreamServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if tc.accountPlatform == service.PlatformGrok {
+		if tc.accountPlatform == service.PlatformGrok || autoBridge {
 			payload, err := io.ReadAll(r.Body)
 			if err != nil {
 				upstreamErrCh <- err
@@ -3316,6 +3339,12 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 			}
 			upstreamPayloadCh <- payload
 			w.Header().Set("Content-Type", "text/event-stream")
+			if autoBridge {
+				assert.Equal(t, http.MethodPost, r.Method)
+				assert.Equal(t, "/v1/responses", r.URL.Path)
+				_, _ = fmt.Fprintf(w, `data: {"type":"response.completed","response":{"id":"resp_http_%d","model":"gpt-5.4","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"reply"}]}],"usage":{"input_tokens":2,"output_tokens":1}}}`+"\n\n", httpTurns.Add(1))
+				return
+			}
 			_, _ = fmt.Fprintf(w, "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_grok_test\",\"model\":%q,\"usage\":{\"input_tokens\":2,\"output_tokens\":1}}}\n\n", gjson.GetBytes(payload, "model").String())
 			return
 		}
@@ -3396,6 +3425,9 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 	if strings.TrimSpace(tc.ingressMode) != "" {
 		account.Extra["openai_apikey_responses_websockets_v2_mode"] = tc.ingressMode
 	}
+	if autoBridge {
+		account.Extra["openai_apikey_responses_websockets_v2_enabled"] = false
+	}
 
 	cfg := &config.Config{}
 	cfg.RunMode = config.RunModeSimple
@@ -3405,7 +3437,8 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 	cfg.Gateway.OpenAIWS.Enabled = true
 	cfg.Gateway.OpenAIWS.APIKeyEnabled = true
 	cfg.Gateway.OpenAIWS.ResponsesWebsocketsV2 = true
-	cfg.Gateway.OpenAIWS.ModeRouterV2Enabled = true
+	cfg.Gateway.OpenAIWS.ModeRouterV2Enabled = !autoBridge
+	cfg.Gateway.OpenAIWS.HTTPBridgeEnabled = autoBridge
 	cfg.Gateway.OpenAIWS.DialTimeoutSeconds = 3
 	cfg.Gateway.OpenAIWS.ReadTimeoutSeconds = 3
 	cfg.Gateway.OpenAIWS.WriteTimeoutSeconds = 3
@@ -3668,7 +3701,7 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 		}
 	}
 
-	if tc.accountPlatform == service.PlatformGrok {
+	if tc.accountPlatform == service.PlatformGrok || autoBridge {
 		upstreamErrCh <- nil
 	}
 	select {

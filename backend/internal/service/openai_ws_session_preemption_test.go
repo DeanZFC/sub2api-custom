@@ -326,8 +326,11 @@ func TestOpenAIWSHTTPBridgeSessionPreemptionEligibility(t *testing.T) {
 		routerEnabled bool
 		defaultMode   string
 		accountMode   string
+		autoBridge    bool
 		wantArmed     bool
 	}{
+		{name: "legacy auto HTTP bridge", autoBridge: true},
+		{name: "router auto HTTP bridge", routerEnabled: true, autoBridge: true, accountMode: OpenAIWSIngressModeOff},
 		{name: "explicit HTTP bridge", routerEnabled: true, defaultMode: OpenAIWSIngressModeCtxPool, accountMode: OpenAIWSIngressModeHTTPBridge},
 		{name: "default HTTP bridge", routerEnabled: true, defaultMode: OpenAIWSIngressModeHTTPBridge},
 		{name: "ctx pool overrides bridge default", routerEnabled: true, defaultMode: OpenAIWSIngressModeHTTPBridge, accountMode: OpenAIWSIngressModeCtxPool, wantArmed: true},
@@ -335,7 +338,8 @@ func TestOpenAIWSHTTPBridgeSessionPreemptionEligibility(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := &config.Config{}
+			cfg := newSchedulerTestOpenAIWSV2Config()
+			cfg.Gateway.OpenAIWS.HTTPBridgeEnabled = tt.autoBridge
 			cfg.Gateway.OpenAIWS.ModeRouterV2Enabled = tt.routerEnabled
 			cfg.Gateway.OpenAIWS.IngressModeDefault = tt.defaultMode
 			cache := &openAIWSSessionPreemptCacheStub{}
@@ -348,7 +352,7 @@ func TestOpenAIWSHTTPBridgeSessionPreemptionEligibility(t *testing.T) {
 				c.Set("api_key", &APIKey{ID: 11, GroupID: &groupID})
 				return c
 			}
-			account := &Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth,
+			account := &Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Concurrency: 1,
 				Extra: map[string]any{"openai_oauth_responses_websockets_v2_mode": tt.accountMode}}
 			firstMessage := []byte(`{"type":"response.create","prompt_cache_key":"cache-a","input":"first request"}`)
 			secondMessage := []byte(`{"type":"response.create","prompt_cache_key":"cache-b","input":"second request"}`)

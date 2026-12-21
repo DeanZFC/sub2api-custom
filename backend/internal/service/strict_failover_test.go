@@ -535,6 +535,58 @@ func TestStrictFailoverTransportCapabilities(t *testing.T) {
 	require.Equal(t, 1, strictFailoverStateFrom(selected).tier)
 }
 
+func TestStrictFailoverWSIngressAutoBridge(t *testing.T) {
+	for _, advanced := range []string{"false", "true"} {
+		t.Run("advanced="+advanced, func(t *testing.T) {
+			g, repo := strictFixture()
+			g.StrictFailover.Tiers = [][]int64{{1}}
+			repo.accounts = repo.accounts[:2]
+			for i := range repo.accounts {
+				repo.accounts[i].Extra = map[string]any{
+					"openai_apikey_responses_websockets_v2_enabled": false,
+					"openai_apikey_responses_websockets_v2_mode":    OpenAIWSIngressModeOff,
+				}
+			}
+			cfg := newSchedulerTestOpenAIWSV2Config()
+			cfg.Gateway.OpenAIWS.HTTPBridgeEnabled = true
+			svc := &OpenAIGatewayService{
+				accountRepo: repo, cfg: cfg, cache: &schedulerTestGatewayCache{},
+				concurrencyService: NewConcurrencyService(schedulerTestConcurrencyCache{}),
+				rateLimitService:   newOpenAIAdvancedSchedulerRateLimitService(advanced),
+			}
+			ctx := strictContext(g)
+			const ingress = OpenAIUpstreamTransportResponsesWebsocketV2Ingress
+			const capability = OpenAIEndpointCapabilityChatCompletions
+			selectAccount := func() *Account {
+				t.Helper()
+				selection, _, err := svc.SelectAccountWithSchedulerForCapability(
+					ctx, &g.ID, "", "", "gpt-5.1", nil, ingress, capability, false, false, true,
+				)
+				require.NoError(t, err)
+				require.NotNil(t, selection)
+				if selection.ReleaseFunc != nil {
+					selection.ReleaseFunc()
+				}
+				return selection.Account
+			}
+			account := selectAccount()
+			require.Equal(t, int64(1), account.ID)
+			require.NoError(t, svc.ValidateStrictFailoverBoundAccount(ctx, &g.ID, account, "gpt-5.1", capability, ingress))
+
+			// A native-only request still cannot use either of these accounts.
+			_, err := svc.prepareOpenAIStrictFailover(ctx, &g.ID, nil, "gpt-5.1", PlatformOpenAI, capability, "", false, OpenAIUpstreamTransportResponsesWebsocketV2)
+			require.ErrorIs(t, err, errStrictFailoverAllUnavailable)
+
+			// The HTTP bridge requires /responses even on a text-only request.
+			repo.accounts[0].Extra["openai_responses_supported"] = false
+			require.Equal(t, int64(2), selectAccount().ID)
+			cfg.Gateway.OpenAIWS.HTTPBridgeEnabled = false
+			_, err = svc.prepareOpenAIStrictFailover(ctx, &g.ID, nil, "gpt-5.1", PlatformOpenAI, capability, "", false, ingress)
+			require.ErrorIs(t, err, errStrictFailoverAllUnavailable)
+		})
+	}
+}
+
 func TestStrictFailoverContinuationNeverSwitchesSameTier(t *testing.T) {
 	for _, advanced := range []string{"true", "false"} {
 		t.Run(advanced, func(t *testing.T) {

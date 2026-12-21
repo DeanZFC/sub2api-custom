@@ -399,7 +399,7 @@ gateway:
     max_session_duration_seconds: 3600
   # OpenAI Responses WebSocket 配置（默认开启，可按需回滚到 HTTP）
   openai_ws:
-    # 新版 WS mode 路由（默认关闭）。关闭时忽略账号级 WS mode（包括 http_bridge），保持 legacy ctx_pool 行为。
+    # 关闭新版路由时按账号原有 WS 开关选择原生连接池或自动 HTTP 桥接。
     # 环境变量：GATEWAY_OPENAI_WS_MODE_ROUTER_V2_ENABLED=true
     mode_router_v2_enabled: false
     # ingress 默认模式：off|ctx_pool|passthrough|http_bridge（仅 mode_router_v2_enabled=true 生效；关闭时账号级 WS mode 被忽略）
@@ -419,6 +419,10 @@ gateway:
     # 全局强制 OpenAI Responses 上游使用 HTTP/SSE，不使用 WebSocket（紧急回滚开关）。
     # 此开关不强制 HTTP/1.1；HTTP/2 由 gateway.openai_http2 单独控制。
     force_http: false
+    # 客户端保持 WebSocket。上游关闭 WS、强制使用 HTTP 或首包过大时，自动转为 HTTP Responses / SSE。
+    # 两种路由均支持。自动桥接遵循全局、账号类型和 WSv2 开关，不适用于仅支持 Chat Completions 的上游。
+    # 设为 false 停用自动桥接，不影响新版路由中手动指定的 http_bridge。
+    http_bridge_enabled: true
     # 允许在 WSv2 下按策略恢复 store=true（默认 false）
     allow_store_recovery: false
     # ingress 模式收到 previous_response_not_found 时，自动去掉 previous_response_id 重试一次（默认 true）
