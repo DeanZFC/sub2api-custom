@@ -39,7 +39,8 @@ func (s *OpenAIGatewayService) writeOpenAIContextLimitError(resp *http.Response,
 	if openAICompactClientWantsStream(c) && StopOpenAICompactSSEKeepaliveCommitted(c) {
 		// HTTP headers have already been sent. Finish the existing SSE stream
 		// with its semantic error instead of appending a JSON 400 to it.
-		writeOpenAICompactSSEFailureMessage(c, http.StatusBadRequest, code, OpenAIClientText(message))
+		MarkOpsRequestScopedError(c, openAIUpstreamClientErrorFallbackType)
+		writeOpenAICompactSSERequestScopedFailureEvent(c, http.StatusBadRequest, openAIUpstreamClientErrorFallbackType, code, OpenAIClientText(message))
 		return true
 	}
 	status, errorType := http.StatusBadRequest, "invalid_request_error"

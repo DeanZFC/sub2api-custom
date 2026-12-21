@@ -1348,7 +1348,9 @@ func (s *GatewayService) calculateRecordUsageCost(
 		if !imageCountBillingApplies(apiKey, result.ImageEndpoint) {
 			if resolved := s.resolveChannelPricing(ctx, billingModel, apiKey); resolved != nil && resolved.Mode == BillingModeToken {
 				// resolved 来自分组价或渠道价，是管理员配置的最终价，不叠加上游端点价格倍数。
-				return s.calculateTokenCost(ctx, result, apiKey, billingModel, multiplier, pricingAt)
+				cost := s.calculateTokenCost(ctx, result, apiKey, billingModel, multiplier, pricingAt)
+				applyIndependentImageTokenRate(apiKey, cost, multiplier, imageMultiplier)
+				return cost
 			}
 		}
 		return s.calculateImageCost(ctx, result, apiKey, billingModel, imageMultiplier)
@@ -1720,6 +1722,16 @@ func (s *GatewayService) buildRecordUsageLog(
 	durationMs := int(result.Duration.Milliseconds())
 	requestID := resolveUsageBillingRequestID(ctx, result.RequestID)
 	sentModel := upstreamSentModel(result.Model, result.UpstreamModel)
+	if result.geminiImageOutputObserved && result.ImageCount > 0 && result.Usage.ImageOutputTokens <= 0 &&
+		cost != nil && cost.BillingMode == string(BillingModeToken) {
+		slog.Warn("gemini_image_output_tokens_missing",
+			"account_id", account.ID,
+			"request_id", requestID,
+			"sent_model", sentModel,
+			"image_count", result.ImageCount,
+			"output_tokens", result.Usage.OutputTokens,
+		)
+	}
 	if result.UpstreamResponseModelConflict {
 		slog.Warn("upstream_response_model_conflict",
 			"platform", account.Platform,
@@ -1777,11 +1789,8 @@ func (s *GatewayService) buildRecordUsageLog(
 		SubscriptionID:           optionalSubscriptionID(subscription),
 		CreatedAt:                time.Now(),
 	}
-	if result.ImageCount > 0 && (cost == nil || cost.BillingMode != string(BillingModeToken)) {
-		usageLog.RateMultiplier = imageMultiplier
-		if apiKey.Group != nil && apiKey.Group.ImageRateIndependent {
-			usageLog.GroupPrice = &GroupPrice{Rate: imageMultiplier, Source: "image"}
-		}
+	if result.ImageCount > 0 {
+		applyImageUsageLogRate(usageLog, apiKey, cost, multiplier, imageMultiplier)
 	}
 	if input.CyberBlocked {
 		usageLog.RequestType = RequestTypeCyberBlocked
@@ -1798,6 +1807,16 @@ func (s *GatewayService) buildRecordUsageLog(
 	}
 
 	return usageLog
+}
+
+// Keep the price source aligned with the rate shown on the usage row.
+// Text-only token bills retain the user's group or tag price.
+func applyImageUsageLogRate(usageLog *UsageLog, apiKey *APIKey, cost *CostBreakdown, tokenRate, imageRate float64) {
+	usageLog.RateMultiplier = imageUsageRateMultiplier(apiKey, cost, tokenRate, imageRate)
+	if apiKey != nil && apiKey.Group != nil && apiKey.Group.ImageRateIndependent &&
+		(cost == nil || cost.BillingMode != string(BillingModeToken) || independentImageTokenRateApplies(apiKey, cost)) {
+		usageLog.GroupPrice = &GroupPrice{Rate: imageRate, Source: "image"}
+	}
 }
 
 // resolveBillingMode 根据计费结果和请求类型确定计费模式。

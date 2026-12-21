@@ -128,6 +128,7 @@ func cloneUsageGroup(src *Group) *Group {
 	clone.ImagePrice1K = cloneUsagePointer(src.ImagePrice1K)
 	clone.ImagePrice2K = cloneUsagePointer(src.ImagePrice2K)
 	clone.ImagePrice4K = cloneUsagePointer(src.ImagePrice4K)
+	clone.ImagePrice8K = cloneUsagePointer(src.ImagePrice8K)
 	clone.VideoPrice480P = cloneUsagePointer(src.VideoPrice480P)
 	clone.VideoPrice720P = cloneUsagePointer(src.VideoPrice720P)
 	clone.VideoPrice1080P = cloneUsagePointer(src.VideoPrice1080P)

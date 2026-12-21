@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +33,12 @@ const scheduledTestPersistenceTimeout = 15 * time.Second
 var ErrScheduledTestAccountRunning = errors.New("this account and test type are already being tested for this plan")
 var ErrScheduledTestResultNotFailed = errors.New("test result is no longer failed; refresh the results before retrying")
 
+const (
+	scheduledTestRunnerLeaderLockKey = "scheduled_test:runner"
+	// Bounded above runDuePlans' 5-minute context so a crashed holder expires cleanly.
+	scheduledTestRunnerLeaderLockTTL = 6 * time.Minute
+)
+
 // ScheduledTestRunnerService periodically scans due test plans and executes them.
 type ScheduledTestRunnerService struct {
 	planRepo       ScheduledTestPlanRepository
@@ -40,6 +47,10 @@ type ScheduledTestRunnerService struct {
 	accountRepo    AccountRepository
 	rateLimitSvc   *RateLimitService
 	cfg            *config.Config
+
+	lockCache  LeaderLockCache
+	db         *sql.DB
+	instanceID string
 
 	cron                    *cron.Cron
 	startOnce               sync.Once
@@ -96,7 +107,18 @@ func NewScheduledTestRunnerService(
 		reviewRenderer: NewScheduledTestReviewRenderer(),
 		reviewJudge:    NewScheduledTestReviewJudge(accountTestSvc, accountRepo),
 		reviewSem:      make(chan struct{}, 1),
+		instanceID:     uuid.NewString(),
 	}
+}
+
+// SetLeaderLock injects cross-instance mutual exclusion so blue/green workers
+// or multi-replica deployments never execute the same due test plan twice.
+func (s *ScheduledTestRunnerService) SetLeaderLock(lockCache LeaderLockCache, db *sql.DB) {
+	if s == nil {
+		return
+	}
+	s.lockCache = lockCache
+	s.db = db
 }
 
 // Start begins the cron ticker (every minute).
@@ -210,7 +232,19 @@ func (s *ScheduledTestRunnerService) runScheduled() {
 }
 
 func (s *ScheduledTestRunnerService) runDuePlans(ctx context.Context) {
-	s.runDuePlansAt(ctx, time.Now())
+	lockCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	release, ok := tryAcquireSingletonLeaderLock(lockCtx, s.lockCache, s.db, scheduledTestRunnerLeaderLockKey, s.instanceID, scheduledTestRunnerLeaderLockTTL)
+	cancel()
+	if !ok {
+		return
+	}
+	defer release()
+
+	// Bound discovery by the leader lease. Admitted plans retain their own
+	// execution leases and cancellation is tied to the runner lifecycle.
+	scanCtx, cancelScan := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancelScan()
+	s.runDuePlansAt(scanCtx, time.Now())
 }
 
 func (s *ScheduledTestRunnerService) runDuePlansAt(ctx context.Context, now time.Time) {

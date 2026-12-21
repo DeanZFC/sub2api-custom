@@ -13,12 +13,14 @@ func TestAPIKeyAuthSnapshotGroupPricingRoundtrip(t *testing.T) {
 	inputPrice := 1e-6
 	outputPrice := 2e-6
 	ultrafastMultiplier := 1.25
+	imagePrice8K := 0.32
 	apiKey := &APIKey{
 		ID: 82, UserID: 40, GroupID: &groupID, Key: "sk-pricing-roundtrip", Status: StatusActive,
 		User: &User{ID: 40, Status: StatusActive},
 		Group: &Group{
 			ID: groupID, Name: "pricing-roundtrip", Platform: PlatformAnthropic, Status: StatusActive,
 			LongContextPricingEnabled: true,
+			ImagePrice8K:              &imagePrice8K,
 			ModelPricing: []ChannelModelPricing{{
 				Models: []string{"claude-sonnet-*"}, BillingMode: BillingModeToken,
 				InputPrice: &inputPrice, OutputPrice: &outputPrice,
@@ -38,6 +40,7 @@ func TestAPIKeyAuthSnapshotGroupPricingRoundtrip(t *testing.T) {
 	require.True(t, used)
 	require.NotNil(t, materialized.Group)
 	require.True(t, materialized.Group.LongContextPricingEnabled)
+	require.Equal(t, &imagePrice8K, materialized.Group.ImagePrice8K)
 	require.Equal(t, apiKey.Group.ModelPricing, materialized.Group.ModelPricing)
 
 	billing := &BillingService{fallbackPrices: map[string]*ModelPricing{
@@ -53,6 +56,8 @@ func TestAPIKeyAuthSnapshotGroupPricingRoundtrip(t *testing.T) {
 
 	// Delayed billing must retain the request's multiplier after a group edit.
 	snapshot := CloneAPIKeyForUsage(materialized)
+	*materialized.Group.ImagePrice8K = 0.65
+	require.Equal(t, &imagePrice8K, snapshot.Group.ImagePrice8K)
 	*materialized.Group.ModelPricing[0].UltrafastMultiplier = 3
 	snapshotPricing := resolver.Resolve(context.Background(), PricingInput{Model: "claude-sonnet-4", Group: snapshot.Group})
 	require.Equal(t, ultrafastMultiplier, configuredServiceTierMultiplier("ultrafast", snapshotPricing.BasePricing))

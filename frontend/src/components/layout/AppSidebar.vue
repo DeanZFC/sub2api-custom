@@ -625,7 +625,7 @@ function buildSelfNavItems(): NavItem[] {
     { path: '/keys', label: t('nav.apiKeys'), shortLabel: t('nav.keysShortcut'), icon: KeyIcon },
     { path: '/batch-image', label: t('nav.batchImage'), icon: BatchImageIcon, hideInSimpleMode: true, featureFlag: flagBatchImageAccess },
     { path: '/usage', label: t('nav.usage'), icon: ChartIcon, hideInSimpleMode: true },
-    { path: '/available-channels', label: t('nav.availableChannels'), icon: ChannelIcon, hideInSimpleMode: true, featureFlag: flagAvailableChannels },
+    { path: '/available-channels', label: t('nav.availableChannels'), icon: ChannelIcon, featureFlag: flagAvailableChannels },
     { path: '/monitor', label: t('nav.channelStatus'), shortLabel: t('nav.monitorShortcut'), icon: SignalIcon, featureFlag: flagUserChannelStatus },
     { path: '/activities', label: t('activities.title'), icon: CalendarIcon },
     { path: '/subscriptions', label: t('nav.mySubscriptions'), icon: CreditCardIcon, hideInSimpleMode: true, featureFlag: flagSubscription },
@@ -669,6 +669,9 @@ const customMenuItemsForAdmin = computed(() => {
 
 // Admin navigation items
 const adminNavItems = computed((): NavItem[] => {
+  const monitor: NavItem = {
+    path: '/admin/channels/monitor', label: t('nav.channelMonitor'), icon: SignalIcon, featureFlag: flagChannelMonitor
+  }
   const baseItems: NavItem[] = [
     { path: '/admin/dashboard', label: t('nav.dashboard'), shortLabel: t('nav.dashboardShortcut'), icon: DashboardIcon },
     { path: '/admin/ops', label: t('nav.ops'), icon: ActivityIcon, featureFlag: flagOpsMonitoring },
@@ -683,7 +686,7 @@ const adminNavItems = computed((): NavItem[] => {
       expandOnly: true,
       children: [
         { path: '/admin/channels/pricing', label: t('nav.channelPricing'), icon: PriceTagIcon },
-        { path: '/admin/channels/monitor', label: t('nav.channelMonitor'), icon: SignalIcon, featureFlag: flagChannelMonitor },
+        monitor,
         { path: '/admin/tests', label: t('nav.tests'), icon: TestIcon },
       ],
     },
@@ -761,6 +764,8 @@ const adminNavItems = computed((): NavItem[] => {
     { path: '/admin/audit-logs', label: t('nav.auditLogs'), icon: LogIcon, hideInSimpleMode: true }
   ]
 
+  // 简易模式隐藏渠道管理分组，单独保留监控配置。个人渠道入口仍在个人工作区。
+  if (authStore.isSimpleMode) baseItems.push(monitor)
   baseItems.push({ path: '/admin/settings', label: t('nav.settings'), icon: CogIcon })
   for (const cm of customMenuItemsForAdmin.value) {
     baseItems.push({ path: `/custom/${cm.id}`, label: cm.label, icon: null, iconSvg: cm.icon_svg })
@@ -800,7 +805,7 @@ const sections = computed(() => {
   const groups = isAdminWorkspace.value
     ? [
         { label: t('nav.workspaceSection'), paths: [...primaryPaths.value, '/admin/activities'] },
-        { label: t('nav.operationsSection'), paths: ['/admin/ops', '/admin/channels', '/admin/proxies', '/admin/usage', '/admin/call-errors', '/admin/security-audit', '/admin/audit-logs'] },
+        { label: t('nav.operationsSection'), paths: ['/admin/ops', '/admin/channels', '/admin/channels/monitor', '/admin/proxies', '/admin/usage', '/admin/call-errors', '/admin/security-audit', '/admin/audit-logs'] },
         { label: t('nav.businessSection'), paths: ['/admin/user-tags', '/admin/subscriptions', '/admin/orders', '/admin/redeem', '/admin/promo-codes', '/admin/affiliates'] }
       ]
     : [

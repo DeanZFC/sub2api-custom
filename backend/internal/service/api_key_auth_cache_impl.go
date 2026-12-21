@@ -12,7 +12,7 @@ import (
 	"github.com/dgraph-io/ristretto"
 )
 
-const apiKeyAuthSnapshotVersion = 35 // v35: include group cache hit rate policy.
+const apiKeyAuthSnapshotVersion = 36 // v36: include group image_price_8k.
 
 type apiKeyAuthCacheConfig struct {
 	l1Size        int
@@ -353,6 +353,7 @@ func apiKeyAuthGroupSnapshotFromGroup(group *Group) *APIKeyAuthGroupSnapshot {
 		ImagePrice1K:                    group.ImagePrice1K,
 		ImagePrice2K:                    group.ImagePrice2K,
 		ImagePrice4K:                    group.ImagePrice4K,
+		ImagePrice8K:                    group.ImagePrice8K,
 		BatchImageDiscountMultiplier:    group.BatchImageDiscountMultiplier,
 		BatchImageHoldMultiplier:        group.BatchImageHoldMultiplier,
 		VideoRateIndependent:            group.VideoRateIndependent,
@@ -433,6 +434,7 @@ func apiKeyAuthGroupFromSnapshot(snapshot *APIKeyAuthGroupSnapshot) *Group {
 		ImagePrice1K:                    snapshot.ImagePrice1K,
 		ImagePrice2K:                    snapshot.ImagePrice2K,
 		ImagePrice4K:                    snapshot.ImagePrice4K,
+		ImagePrice8K:                    snapshot.ImagePrice8K,
 		BatchImageDiscountMultiplier:    snapshot.BatchImageDiscountMultiplier,
 		BatchImageHoldMultiplier:        snapshot.BatchImageHoldMultiplier,
 		VideoRateIndependent:            snapshot.VideoRateIndependent,
@@ -557,6 +559,7 @@ func (s *APIKeyService) snapshotFromAPIKey(ctx context.Context, apiKey *APIKey) 
 			ImagePrice1K:                    apiKey.Group.ImagePrice1K,
 			ImagePrice2K:                    apiKey.Group.ImagePrice2K,
 			ImagePrice4K:                    apiKey.Group.ImagePrice4K,
+			ImagePrice8K:                    apiKey.Group.ImagePrice8K,
 			BatchImageDiscountMultiplier:    apiKey.Group.BatchImageDiscountMultiplier,
 			BatchImageHoldMultiplier:        apiKey.Group.BatchImageHoldMultiplier,
 			VideoRateIndependent:            apiKey.Group.VideoRateIndependent,
@@ -684,6 +687,7 @@ func (s *APIKeyService) snapshotToAPIKey(key string, snapshot *APIKeyAuthSnapsho
 			ImagePrice1K:                    snapshot.Group.ImagePrice1K,
 			ImagePrice2K:                    snapshot.Group.ImagePrice2K,
 			ImagePrice4K:                    snapshot.Group.ImagePrice4K,
+			ImagePrice8K:                    snapshot.Group.ImagePrice8K,
 			BatchImageDiscountMultiplier:    snapshot.Group.BatchImageDiscountMultiplier,
 			BatchImageHoldMultiplier:        snapshot.Group.BatchImageHoldMultiplier,
 			VideoRateIndependent:            snapshot.Group.VideoRateIndependent,
