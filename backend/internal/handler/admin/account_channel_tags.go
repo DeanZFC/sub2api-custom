@@ -60,7 +60,12 @@ func (h *AccountHandler) ListChannelTags(c *gin.Context) {
 	if api == nil {
 		return
 	}
-	tags, err := api.ListAccountChannelTags(c.Request.Context())
+	includeDeleted, err := strconv.ParseBool(c.DefaultQuery("include_deleted", "false"))
+	if err != nil {
+		response.BadRequest(c, "invalid include_deleted")
+		return
+	}
+	tags, err := api.ListAccountChannelTags(c.Request.Context(), includeDeleted)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -99,6 +104,29 @@ func (h *AccountHandler) SaveChannelTag(c *gin.Context) {
 		return
 	}
 	response.Success(c, saved)
+}
+
+func (h *AccountHandler) DeleteChannelTag(c *gin.Context) {
+	api := h.channelTagManager(c)
+	if api == nil {
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		response.BadRequest(c, "invalid channel tag ID")
+		return
+	}
+	// Without an explicit count, only an unbound tag can be deleted.
+	expectedCount, err := strconv.ParseInt(c.DefaultQuery("expected_count", "0"), 10, 64)
+	if err != nil || expectedCount < 0 {
+		response.BadRequest(c, "invalid expected_count")
+		return
+	}
+	if err := api.DeleteAccountChannelTag(c.Request.Context(), id, expectedCount); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, gin.H{"deleted": true})
 }
 
 func (h *AccountHandler) AssignChannelTag(c *gin.Context) {

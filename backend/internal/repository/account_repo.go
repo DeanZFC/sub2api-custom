@@ -532,6 +532,12 @@ func (r *accountRepository) updateAccount(
 		}
 	}
 
+	// Lock the tag before the account, as in bulk assignment and tag deletion.
+	if settings.ChannelTagID != nil {
+		if err := setAccountChannelTag(ctx, client, account.ID, *settings.ChannelTagID); err != nil {
+			return err
+		}
+	}
 	updated, err := r.updateLockedAccount(
 		ctx,
 		client,
@@ -543,9 +549,6 @@ func (r *accountRepository) updateAccount(
 	}
 	var tagShadows []int64
 	if settings.ChannelTagID != nil {
-		if err := setAccountChannelTag(ctx, client, account.ID, *settings.ChannelTagID); err != nil {
-			return err
-		}
 		tagShadows, err = channelTagShadowIDs(ctx, client, []int64{account.ID})
 		if err != nil {
 			return err

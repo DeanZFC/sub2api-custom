@@ -916,6 +916,7 @@ export default {
         all: 'All channel tags',
         untagged: 'Untagged',
         archived: '{name} (archived)',
+        deleted: '{name} (deleted #{id})',
         other: 'Other',
         activeAccounts: 'Active accounts',
         userCost: 'User spending',

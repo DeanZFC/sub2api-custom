@@ -124,6 +124,9 @@ const mountView = () => mount(AccountsView, {
       },
       Pagination: { emits: ['update:page'], template: '<button data-test="next-page" @click="$emit(\'update:page\', 2)">next page</button>' },
       ConfirmDialog: true,
+      Teleport: true,
+      ChannelTagManager: true,
+      ChannelTagHistoryDialog: true,
       AccountTableActions: { template: '<div><slot name="beforeCreate" /><slot name="after" /></div>' },
       AccountTableFilters: AccountTableFiltersStub,
       AccountBulkActionsBar: AccountBulkActionsBarStub,
@@ -481,6 +484,41 @@ describe('admin AccountsView select all filtered results', () => {
     expect(wrapper.get('[data-test="selected-count"]').text()).toBe('0')
     expect(wrapper.text()).not.toContain('Site A')
     expect(wrapper.getComponent(AccountBulkActionsBarStub).props('channelTagsEnabled')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('removes a deleted tag from the active filter and pickers while preserving backfill labels', async () => {
+    auth.isAdmin = true
+    const tag = { id: 2, name: 'Site A', color: '#123456', archived: false, account_count: 1 }
+    const previous = { ...tag, id: 1, archived: true, deleted: true, account_count: 0 }
+    vi.mocked(listChannelTags).mockResolvedValueOnce([tag]).mockResolvedValueOnce([previous, tag])
+    const items = makeAccounts(1).map(row => ({ ...row, channel_tag_id: tag.id }))
+    listAccounts.mockResolvedValue({ items, total: 1, page: 1, page_size: 20, pages: 1 })
+    const wrapper = mountView()
+    await flushPromises()
+    const filters = wrapper.getComponent(AccountTableFiltersStub)
+    filters.vm.$emit('update:filters', { channel_tag_id: tag.id, search: 'team' })
+    await wrapper.get('[data-test="select-page"]').trigger('click')
+    await wrapper.get('[title="admin.accounts.moreActions"]').trigger('click')
+    await wrapper.findAll('.account-tools-menu-item').find(button => button.text().includes('channelTag.manage'))!.trigger('click')
+    await flushPromises()
+    expect(listChannelTags).toHaveBeenLastCalledWith({ includeDeleted: true })
+    const manager = wrapper.getComponent({ name: 'ChannelTagManager' })
+    expect(manager.props('tags')).toEqual([tag])
+    listAccounts.mockClear()
+    manager.vm.$emit('deleted', tag.id)
+    await flushPromises()
+    expect(manager.props('tags')).toEqual([])
+    expect(filters.props('channelTags')).toEqual([])
+    expect(filters.props('filters')?.channel_tag_id).toBeUndefined()
+    expect(listAccounts.mock.calls[0][2]).toMatchObject({ search: 'team', channel_tag_id: undefined })
+    expect(wrapper.get('[data-test="selected-count"]').text()).toBe('0')
+    expect(wrapper.find('[title="Site A"]').exists()).toBe(false)
+    manager.vm.$emit('history')
+    await flushPromises()
+    expect(wrapper.getComponent({ name: 'ChannelTagHistoryDialog' }).props('tags')).toEqual([
+      previous, expect.objectContaining({ id: tag.id, name: tag.name, deleted: true })
+    ])
     wrapper.unmount()
   })
 

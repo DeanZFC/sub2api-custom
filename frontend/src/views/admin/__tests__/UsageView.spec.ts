@@ -993,16 +993,22 @@ describe('admin UsageView channel tag scope', () => {
     wrapper.unmount()
   })
 
-  it('filters by current account tag independently of historical tags and keeps archived tags historical', async () => {
+  it('offers archived and deleted labels only for historical tag filters', async () => {
     vi.mocked(listChannelTags).mockResolvedValueOnce([
       { id: 4, name: 'Tag A', color: '#456789', archived: false, account_count: 2 },
       { id: 5, name: 'Tag B', color: '#123456', archived: true, account_count: 0 },
+      { id: 6, name: 'Tag A', color: '#456789', archived: true, deleted: true, account_count: 0 },
     ])
     const wrapper = mountRouteFilteredUsageView()
     await flushPromises()
     const vm = wrapper.vm as any
+    expect(listChannelTags).toHaveBeenLastCalledWith({ includeDeleted: true })
     expect(vm.accountTagOptions.map((o: { value: number | null }) => o.value)).toEqual([null, 0, 4])
-    expect(vm.channelTagOptions.map((o: { value: number | null }) => o.value)).toEqual([null, 0, 4, 5])
+    expect(vm.channelTagOptions.slice(2)).toEqual([
+      { value: 4, label: 'Tag A' },
+      { value: 5, label: 'admin.usage.channelTags.archived' },
+      { value: 6, label: 'admin.usage.channelTags.deleted' },
+    ])
     vm.filters.account_tag_id = 0
     vm.applyFilters()
     await flushPromises()
@@ -1095,7 +1101,13 @@ describe('admin UsageView channel tag scope', () => {
     expect(saveAs).not.toHaveBeenCalled()
   })
 
-  it('exports the same tag selected by the tag-level drilldown and resets the scope', async () => {
+  it.each([
+    { deleted: false, label: 'Tag A' },
+    { deleted: true, label: 'admin.usage.channelTags.deleted' },
+  ])('exports the tag selected by the tag-level drilldown and resets the scope (deleted=$deleted)', async ({ deleted, label }) => {
+    vi.mocked(listChannelTags).mockResolvedValueOnce([
+      { id: 4, name: 'Tag A', color: '#456789', archived: deleted, deleted, account_count: 0 },
+    ])
     vi.mocked(getChannelTagUsage).mockResolvedValue({ items: [{ ...base, channel_tag_id: 4 }] })
     exportList.mockReset().mockResolvedValue({ items: [{ model: 'x', channel_tag_id: 4, total_cost: 1 }], total: 1 })
     aoaToSheet.mockClear()
@@ -1112,7 +1124,7 @@ describe('admin UsageView channel tag scope', () => {
     expect(exportList).toHaveBeenCalledWith(expect.objectContaining({ account_tag_id: 0, channel_tag_id: 4 }), expect.anything())
     const index = aoaToSheet.mock.calls[0][0][0].indexOf('admin.usage.channelTags.label')
     expect(index).toBeGreaterThan(0)
-    expect(sheetAddAoa.mock.calls[0][1][0][index]).toBe('Tag A')
+    expect(sheetAddAoa.mock.calls[0][1][0][index]).toBe(label)
     vm.resetFilters()
     await flushPromises()
     expect(vm.filters.channel_tag_id).toBeUndefined()

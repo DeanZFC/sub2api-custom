@@ -13,11 +13,12 @@ import (
 
 var _ service.AccountChannelTagManager = (*accountRepository)(nil)
 
-func (r *accountRepository) ListAccountChannelTags(ctx context.Context) ([]service.AccountChannelTag, error) {
-	rows, err := r.sql.QueryContext(ctx, `SELECT t.id,t.name,t.color,t.archived,COUNT(a.id)
+func (r *accountRepository) ListAccountChannelTags(ctx context.Context, includeDeleted bool) ([]service.AccountChannelTag, error) {
+	rows, err := r.sql.QueryContext(ctx, `SELECT t.id,t.name,t.color,t.archived,t.deleted_at IS NOT NULL,COUNT(a.id)
  FROM account_channel_tags t
  LEFT JOIN accounts a ON a.channel_tag_id=t.id AND a.deleted_at IS NULL
- GROUP BY t.id ORDER BY t.archived, lower(t.name), t.id`)
+ WHERE t.deleted_at IS NULL OR $1
+ GROUP BY t.id ORDER BY t.deleted_at IS NOT NULL, t.archived, lower(t.name), t.id`, includeDeleted)
 	if err != nil {
 		return nil, err
 	}
@@ -25,7 +26,7 @@ func (r *accountRepository) ListAccountChannelTags(ctx context.Context) ([]servi
 	tags := []service.AccountChannelTag{}
 	for rows.Next() {
 		var t service.AccountChannelTag
-		if err := rows.Scan(&t.ID, &t.Name, &t.Color, &t.Archived, &t.AccountCount); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.Color, &t.Archived, &t.Deleted, &t.AccountCount); err != nil {
 			return nil, err
 		}
 		tags = append(tags, t)
@@ -48,7 +49,7 @@ func (r *accountRepository) SaveAccountChannelTag(ctx context.Context, tag servi
 	defer func() { _ = tx.Rollback() }()
 	// Hold the tag lock before reading live bindings. Concurrent assignments hold
 	// FOR SHARE, so the next statement sees everything committed before this lock.
-	if err = scanSingleRow(ctx, tx.Client(), `SELECT id FROM account_channel_tags WHERE id=$1 FOR UPDATE`, []any{tag.ID}, &tag.ID); err != nil {
+	if err = scanSingleRow(ctx, tx.Client(), `SELECT id FROM account_channel_tags WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, []any{tag.ID}, &tag.ID); err != nil {
 		return nil, translatePersistenceError(err, service.ErrChannelTagNotFound, nil)
 	}
 	if err = scanSingleRow(ctx, tx.Client(), `SELECT COUNT(*) FROM accounts WHERE channel_tag_id=$1 AND deleted_at IS NULL`, []any{tag.ID}, &tag.AccountCount); err != nil {
@@ -66,12 +67,40 @@ func (r *accountRepository) SaveAccountChannelTag(ctx context.Context, tag servi
 	return &tag, nil
 }
 
+func (r *accountRepository) DeleteAccountChannelTag(ctx context.Context, id, expectedCount int64) error {
+	tx, err := r.client.Tx(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	// Serialize with assignments and backfills before taking a fresh snapshot
+	// of the live bindings. A stale confirmation rolls back the entire change.
+	exec := tx.Client()
+	err = scanSingleRow(ctx, exec, `UPDATE account_channel_tags
+ SET deleted_at=NOW(), archived=TRUE, updated_at=NOW()
+ WHERE id=$1 AND deleted_at IS NULL RETURNING id`, []any{id}, &id)
+	if err != nil {
+		return translatePersistenceError(err, service.ErrChannelTagNotFound, nil)
+	}
+	var ids []int64
+	err = scanSingleRow(ctx, exec, `SELECT ARRAY(
+ SELECT id FROM accounts WHERE channel_tag_id=$1 AND deleted_at IS NULL ORDER BY id FOR UPDATE
+)`, []any{id}, pq.Array(&ids))
+	if err != nil {
+		return err
+	}
+	if int64(len(ids)) != expectedCount {
+		return service.ErrChannelTagBindingsChanged
+	}
+	return r.commitChannelTagBindings(ctx, tx, ids, 0)
+}
+
 func lockActiveChannelTag(ctx context.Context, exec sqlExecutor, id int64) error {
 	if id == 0 {
 		return nil
 	}
 	var found int64
-	err := scanSingleRow(ctx, exec, `SELECT id FROM account_channel_tags WHERE id=$1 AND NOT archived FOR SHARE`, []any{id}, &found)
+	err := scanSingleRow(ctx, exec, `SELECT id FROM account_channel_tags WHERE id=$1 AND deleted_at IS NULL AND NOT archived FOR SHARE`, []any{id}, &found)
 	if errors.Is(err, sql.ErrNoRows) {
 		return service.ErrChannelTagInvalid
 	}
@@ -206,20 +235,32 @@ func (r *accountRepository) AssignAccountChannelTag(ctx context.Context, req ser
 	if preview || result.Changed == 0 {
 		return result, nil
 	}
-	if _, err := exec.ExecContext(ctx, `UPDATE accounts SET channel_tag_id=NULLIF($2::bigint,0),updated_at=NOW() WHERE id=ANY($1)`, pq.Array(ids), tagID); err != nil {
+	if err := r.commitChannelTagBindings(ctx, tx, ids, tagID); err != nil {
 		return nil, err
+	}
+	return result, nil
+}
+
+// The caller holds row locks on the affected accounts in id order.
+func (r *accountRepository) commitChannelTagBindings(ctx context.Context, tx *dbent.Tx, ids []int64, tagID int64) error {
+	if len(ids) == 0 {
+		return tx.Commit()
+	}
+	exec := tx.Client()
+	if _, err := exec.ExecContext(ctx, `UPDATE accounts SET channel_tag_id=NULLIF($2::bigint,0),updated_at=NOW() WHERE id=ANY($1)`, pq.Array(ids), tagID); err != nil {
+		return err
 	}
 	shadows, err := channelTagShadowIDs(ctx, exec, ids)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	ids = append(ids, shadows...)
 	if err := enqueueSchedulerOutbox(ctx, exec, service.SchedulerOutboxEventAccountBulkChanged, nil, nil, map[string]any{"account_ids": ids}); err != nil {
-		return nil, err
+		return err
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, err
+		return err
 	}
 	r.syncSchedulerAccountSnapshots(ctx, ids)
-	return result, nil
+	return nil
 }

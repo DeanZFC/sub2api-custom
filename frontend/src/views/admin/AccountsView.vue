@@ -566,9 +566,9 @@
       <template #pagination><Pagination v-if="pagination.total > 0" :page="pagination.page" :total="pagination.total" :page-size="pagination.page_size" @update:page="handlePageChange" @update:pageSize="handlePageSizeChange" /></template>
     </TablePageLayout>
     <template v-if="channelTags">
-      <ChannelTagManager v-if="tagDialog === 'manage'" :tags="channelTags" @saved="saveChannelTag"
+      <ChannelTagManager v-if="tagDialog === 'manage'" :tags="channelTags" @saved="saveChannelTag" @deleted="onChannelTagDeleted"
         @close="tagDialog = null" @history="tagDialog = 'history'" />
-      <ChannelTagHistoryDialog v-if="tagDialog === 'history'" :tags="channelTags" @close="tagDialog = 'manage'" />
+      <ChannelTagHistoryDialog v-if="tagDialog === 'history'" :tags="tagCatalog ?? []" @close="tagDialog = 'manage'" />
       <ChannelTagAssignDialog v-if="tagDialog === 'assign'" :account-ids="tagAccountIds" :tags="channelTags"
         @saved="saveChannelTag" @close="tagDialog = null" @assigned="onTagsAssigned" />
       <ChannelTagBackfillDialog v-if="tagDialog === 'backfill'" :account-ids="tagAccountIds" :tags="channelTags"
@@ -685,18 +685,19 @@ const appStore = useAppStore()
 const authStore = useAuthStore()
 
 const currentAdminID = computed(() => authStore.isAdmin ? authStore.user?.id : undefined)
-const channelTags = ref<ChannelTag[]>()
+const tagCatalog = ref<ChannelTag[]>()
+const channelTags = computed(() => tagCatalog.value?.filter(tag => !tag.deleted))
 const channelTagsByID = computed(() => new Map(channelTags.value?.map(tag => [tag.id, tag])))
 const tagDialog = ref<'manage' | 'history' | 'assign' | 'backfill' | null>(null)
 const tagAccountIds = ref<number[]>([])
 let tagRequest = 0
-async function loadChannelTags() {
+async function loadChannelTags(includeDeleted = false) {
   if (!authStore.isAdmin) return false
   const version = ++tagRequest
   try {
-    const tags = await listChannelTags()
+    const tags = await listChannelTags({ includeDeleted })
     if (version !== tagRequest) return false
-    channelTags.value = tags
+    tagCatalog.value = tags
     return true
   } catch (err) {
     if (version === tagRequest) appStore.showError(extractApiErrorMessage(err, t('admin.accounts.channelTag.failed')))
@@ -705,20 +706,37 @@ async function loadChannelTags() {
 }
 
 function saveChannelTag(tag: ChannelTag) {
-  if (!channelTags.value || !authStore.isAdmin) return
+  if (!tagCatalog.value || !authStore.isAdmin) return
   ++tagRequest
-  const index = channelTags.value.findIndex(item => item.id === tag.id)
-  if (index === -1) channelTags.value.push(tag)
-  else channelTags.value[index] = tag
+  const index = tagCatalog.value.findIndex(item => item.id === tag.id)
+  if (index === -1) tagCatalog.value.push(tag)
+  else tagCatalog.value[index] = tag
   if (tag.archived && params.channel_tag_id === tag.id) {
     params.channel_tag_id = undefined
     debouncedReload()
   }
 }
 
+function onChannelTagDeleted(id: number) {
+  const tag = channelTagsByID.value.get(id)
+  if (!tag || !authStore.isAdmin) return
+  ++tagRequest
+  tag.deleted = true
+  appStore.showSuccess(t('admin.accounts.channelTag.deleted'))
+  if (params.channel_tag_id === id) {
+    params.channel_tag_id = undefined
+    clearSelection()
+    void reload()
+  } else if (tag.account_count > 0) {
+    if (params.channel_tag_id === 0) clearSelection()
+    void load()
+  }
+}
+
 async function openTagManager() {
   closeAccountToolsDropdown()
-  if (await loadChannelTags()) tagDialog.value = 'manage'
+  // The manager also opens backfill history, which needs the original labels.
+  if (await loadChannelTags(true)) tagDialog.value = 'manage'
 }
 
 function openTagAction(action: 'assign' | 'backfill') {
@@ -3133,7 +3151,7 @@ const handleClickOutside = (event: MouseEvent) => {
 // Keep channel metadata scoped to this admin session, including in-flight list responses.
 watch(currentAdminID, (id, previousID) => {
   ++tagRequest
-  channelTags.value = undefined
+  tagCatalog.value = undefined
   tagDialog.value = null
   tagAccountIds.value = []
   params.channel_tag_id = undefined

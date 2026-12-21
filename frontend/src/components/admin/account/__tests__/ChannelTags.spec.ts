@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { apiClient } from '@/api/client'
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select from '@/components/common/Select.vue'
 import ChannelTagPicker from '../ChannelTagPicker.vue'
 import ChannelTagManager from '../ChannelTagManager.vue'
@@ -9,11 +10,11 @@ import ChannelTagBackfillDialog from '../ChannelTagBackfillDialog.vue'
 import ChannelTagHistoryDialog from '../ChannelTagHistoryDialog.vue'
 import AccountTableFilters from '../AccountTableFilters.vue'
 
-vi.mock('@/api/client', () => ({ apiClient: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }))
+vi.mock('@/api/client', () => ({ apiClient: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showSuccess: vi.fn() }) }))
 vi.mock('vue-i18n', async () => ({
   ...await vi.importActual<typeof import('vue-i18n')>('vue-i18n'),
-  useI18n: () => ({ t: (key: string) => key })
+  useI18n: () => ({ t: (key: string, params?: unknown) => params ? key + JSON.stringify(params) : key })
 }))
 
 const active = { id: 2, name: 'Site A', color: '#16a34a', archived: false, account_count: 2 }
@@ -67,6 +68,38 @@ describe('administrator account channel tags', () => {
     await flushPromises()
     expect(apiClient.put).toHaveBeenCalledWith('/admin/channel-tags/3', { name: 'Site B', color: archived.color, archived: false })
     expect(wrapper.emitted('saved')).toEqual([[restored]])
+  })
+
+  it.each(tags)('confirms the name and binding count before deleting $name once', async tag => {
+    vi.mocked(apiClient.delete).mockResolvedValue({ data: {} })
+    const wrapper = mount(ChannelTagManager, { props: { tags: [tag] }, global })
+    await wrapper.get('li button.btn-danger').trigger('click')
+    const dialog = wrapper.getComponent(ConfirmDialog)
+    expect(dialog.props('danger')).toBe(true)
+    expect(dialog.props('message')).toContain(JSON.stringify({ name: tag.name, count: tag.account_count }))
+    expect(apiClient.delete).not.toHaveBeenCalled()
+    dialog.vm.$emit('confirm')
+    dialog.vm.$emit('confirm')
+    await flushPromises()
+    expect(apiClient.delete).toHaveBeenCalledTimes(1)
+    expect(apiClient.delete).toHaveBeenCalledWith('/admin/channel-tags/' + tag.id, { params: { expected_count: tag.account_count } })
+    expect(wrapper.emitted('deleted')).toEqual([[tag.id]])
+  })
+
+  it('keeps a channel tag on cancellation or a failed delete', async () => {
+    const wrapper = mount(ChannelTagManager, { props: { tags }, global })
+    const remove = wrapper.get('li button.btn-danger')
+    await remove.trigger('click')
+    await wrapper.getComponent(ConfirmDialog).get('button.btn-secondary').trigger('click')
+    expect(wrapper.findComponent(ConfirmDialog).exists()).toBe(false)
+    expect(apiClient.delete).not.toHaveBeenCalled()
+    vi.mocked(apiClient.delete).mockRejectedValueOnce({ message: 'Binding count changed' })
+    await remove.trigger('click')
+    await wrapper.getComponent(ConfirmDialog).get('button.btn-danger').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role=alert]').text()).toBe('Binding count changed')
+    expect(wrapper.emitted('deleted')).toBeUndefined()
+    expect(remove.attributes('disabled')).toBeUndefined()
   })
 
   it('previews an assignment, discards stale previews and explicitly clears a tag with zero', async () => {
@@ -171,6 +204,15 @@ describe('administrator account channel tags', () => {
     await flushPromises()
     expect(apiClient.post).toHaveBeenCalledWith(backfillPath + '/7/revoke')
     expect(wrapper.find('li').exists()).toBe(false)
+  })
+
+  it('distinguishes deleted labels in backfill history from newly created namesakes', async () => {
+    vi.mocked(apiClient.get).mockResolvedValueOnce({ data: [batch(7)] })
+    const old = { ...archived, deleted: true }
+    const replacement = { ...active, name: old.name }
+    const wrapper = mount(ChannelTagHistoryDialog, { props: { tags: [replacement, old] }, global })
+    await flushPromises()
+    expect(wrapper.get('li').text()).toContain('admin.usage.channelTags.deleted' + JSON.stringify({ name: old.name, id: old.id }))
   })
 
   it('keeps the cursor across a revoke and a retry, then allows undoing an older batch', async () => {

@@ -13,6 +13,13 @@ import (
 type accountChannelTagRepositoryStub struct {
 	AccountRepository
 	AccountChannelTagManager
+	deleteID      int64
+	expectedCount int64
+}
+
+func (r *accountChannelTagRepositoryStub) DeleteAccountChannelTag(_ context.Context, id, expectedCount int64) error {
+	r.deleteID, r.expectedCount = id, expectedCount
+	return nil
 }
 
 func (r *accountChannelTagRepositoryStub) SaveAccountChannelTag(_ context.Context, tag AccountChannelTag) (*AccountChannelTag, error) {
@@ -38,7 +45,7 @@ func TestAccountChannelTagValidationAndScope(t *testing.T) {
 		require.Error(t, err)
 	}
 	restricted := adminaccess.WithPrincipal(ctx, &adminaccess.Principal{})
-	_, err = s.ListAccountChannelTags(restricted)
+	_, err = s.ListAccountChannelTags(restricted, true)
 	require.ErrorIs(t, err, ErrChannelTagDenied)
 	_, err = s.CreateAccount(restricted, &CreateAccountInput{ChannelTagID: new(int64)})
 	require.ErrorIs(t, err, ErrChannelTagDenied)
@@ -49,4 +56,19 @@ func TestAccountChannelTagValidationAndScope(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, []int64{id + 1}, ids)
 	}
+}
+
+func TestAccountChannelTagDeleteValidationAndScope(t *testing.T) {
+	repo := &accountChannelTagRepositoryStub{}
+	s := &adminServiceImpl{accountRepo: repo}
+	ctx := context.Background()
+	restricted := adminaccess.WithPrincipal(ctx, &adminaccess.Principal{})
+	require.ErrorIs(t, s.DeleteAccountChannelTag(restricted, 7, 2), ErrChannelTagDenied)
+	require.ErrorIs(t, s.DeleteAccountChannelTag(ctx, 0, 2), ErrChannelTagInvalid)
+	require.ErrorIs(t, s.DeleteAccountChannelTag(ctx, 7, -1), ErrChannelTagInvalid)
+	require.Zero(t, repo.deleteID)
+	require.Zero(t, repo.expectedCount)
+	require.NoError(t, s.DeleteAccountChannelTag(ctx, 7, 2))
+	require.Equal(t, int64(7), repo.deleteID)
+	require.Equal(t, int64(2), repo.expectedCount)
 }

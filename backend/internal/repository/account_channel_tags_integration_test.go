@@ -102,9 +102,49 @@ func TestAccountChannelTagLifecycle(t *testing.T) {
 	assertTag(parent.ID, nil)
 	assertTag(shadow.ID, nil)
 	require.Nil(t, cache.accounts[shadow.ID].ChannelTagID)
-	tags, err := repo.ListAccountChannelTags(ctx)
+	tags, err := repo.ListAccountChannelTags(ctx, false)
 	require.NoError(t, err)
 	require.Contains(t, tags, *archived)
 	tagB.AccountCount = 1
 	require.Contains(t, tags, *tagB)
+
+	// Rebind the parent after the manager has loaded the original count.
+	req.ChannelTagID = &tagB.ID
+	_, err = repo.AssignAccountChannelTag(ctx, req)
+	require.NoError(t, err)
+	require.ErrorIs(t, repo.DeleteAccountChannelTag(ctx, tagB.ID, 1), service.ErrChannelTagBindingsChanged)
+	assertTag(parent.ID, &tagB.ID)
+	assertTag(other.ID, &tagB.ID)
+	require.NoError(t, repo.DeleteAccountChannelTag(ctx, tagB.ID, 2))
+	for _, id := range []int64{parent.ID, shadow.ID, other.ID} {
+		assertTag(id, nil)
+		require.Nil(t, cache.accounts[id].ChannelTagID)
+	}
+	query(0, 3)
+	require.NoError(t, repo.DeleteAccountChannelTag(ctx, archived.ID, 0))
+	require.ErrorIs(t, repo.DeleteAccountChannelTag(ctx, tagB.ID, 0), service.ErrChannelTagNotFound)
+	_, err = repo.SaveAccountChannelTag(ctx, *tagB)
+	require.ErrorIs(t, err, service.ErrChannelTagNotFound)
+	_, err = repo.AssignAccountChannelTag(ctx, req)
+	require.ErrorIs(t, err, service.ErrChannelTagInvalid)
+
+	reused, err := repo.SaveAccountChannelTag(ctx, service.AccountChannelTag{Name: "testchanneltagb", Color: "#123456"})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM account_channel_tags WHERE id=$1", reused.ID)
+	})
+	require.NotEqual(t, tagB.ID, reused.ID)
+	tags, err = repo.ListAccountChannelTags(ctx, false)
+	require.NoError(t, err)
+	require.Contains(t, tags, *reused)
+	for _, current := range tags {
+		require.NotEqual(t, tag.ID, current.ID)
+		require.NotEqual(t, tagB.ID, current.ID)
+	}
+	history, err := repo.ListAccountChannelTags(ctx, true)
+	require.NoError(t, err)
+	for _, deleted := range []service.AccountChannelTag{*archived, *tagB} {
+		deleted.Archived, deleted.Deleted, deleted.AccountCount = true, true, 0
+		require.Contains(t, history, deleted)
+	}
 }

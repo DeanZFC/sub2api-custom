@@ -18,6 +18,7 @@ type AccountChannelTag struct {
 	Name         string `json:"name"`
 	Color        string `json:"color"`
 	Archived     bool   `json:"archived"`
+	Deleted      bool   `json:"deleted,omitempty"`
 	AccountCount int64  `json:"account_count"`
 }
 
@@ -35,18 +36,20 @@ type AccountChannelTagAssignmentResult struct {
 }
 
 type AccountChannelTagManager interface {
-	ListAccountChannelTags(context.Context) ([]AccountChannelTag, error)
+	ListAccountChannelTags(ctx context.Context, includeDeleted bool) ([]AccountChannelTag, error)
 	SaveAccountChannelTag(context.Context, AccountChannelTag) (*AccountChannelTag, error)
+	DeleteAccountChannelTag(ctx context.Context, id, expectedCount int64) error
 	AssignAccountChannelTag(context.Context, AccountChannelTagAssignment) (*AccountChannelTagAssignmentResult, error)
 }
 
 var (
-	ErrChannelTagDenied    = infraerrors.Forbidden("CHANNEL_TAG_DENIED", "无权管理渠道标签")
-	ErrChannelTagInvalid   = infraerrors.BadRequest("INVALID_CHANNEL_TAG", "渠道标签无效或已归档")
-	ErrChannelTagNotFound  = infraerrors.NotFound("CHANNEL_TAG_NOT_FOUND", "渠道标签不存在")
-	ErrChannelTagConflict  = infraerrors.Conflict("CHANNEL_TAG_CONFLICT", "渠道标签名称已存在")
-	ErrChannelTagInUse     = infraerrors.Conflict("CHANNEL_TAG_IN_USE", "请先移除仍绑定此标签的账号")
-	channelTagColorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+	ErrChannelTagDenied          = infraerrors.Forbidden("CHANNEL_TAG_DENIED", "无权管理渠道标签")
+	ErrChannelTagInvalid         = infraerrors.BadRequest("INVALID_CHANNEL_TAG", "渠道标签无效、已归档或已删除")
+	ErrChannelTagNotFound        = infraerrors.NotFound("CHANNEL_TAG_NOT_FOUND", "渠道标签不存在")
+	ErrChannelTagConflict        = infraerrors.Conflict("CHANNEL_TAG_CONFLICT", "渠道标签名称已存在")
+	ErrChannelTagInUse           = infraerrors.Conflict("CHANNEL_TAG_IN_USE", "请先移除仍绑定此标签的账号")
+	ErrChannelTagBindingsChanged = infraerrors.Conflict("CHANNEL_TAG_BINDINGS_CHANGED", "绑定账号数量有变化，请重新打开「管理渠道标签」后再试。")
+	channelTagColorPattern       = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 )
 
 type accountChannelTagFilterKey struct{}
@@ -83,12 +86,13 @@ func (s *adminServiceImpl) channelTagRepo(ctx context.Context) (AccountChannelTa
 	}
 	return repo, nil
 }
-func (s *adminServiceImpl) ListAccountChannelTags(ctx context.Context) ([]AccountChannelTag, error) {
+
+func (s *adminServiceImpl) ListAccountChannelTags(ctx context.Context, includeDeleted bool) ([]AccountChannelTag, error) {
 	repo, err := s.channelTagRepo(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return repo.ListAccountChannelTags(ctx)
+	return repo.ListAccountChannelTags(ctx, includeDeleted)
 }
 
 func (s *adminServiceImpl) SaveAccountChannelTag(ctx context.Context, tag AccountChannelTag) (*AccountChannelTag, error) {
@@ -111,6 +115,18 @@ func (s *adminServiceImpl) SaveAccountChannelTag(ctx context.Context, tag Accoun
 	}
 	return repo.SaveAccountChannelTag(ctx, tag)
 }
+
+func (s *adminServiceImpl) DeleteAccountChannelTag(ctx context.Context, id, expectedCount int64) error {
+	repo, err := s.channelTagRepo(ctx)
+	if err != nil {
+		return err
+	}
+	if id <= 0 || expectedCount < 0 {
+		return ErrChannelTagInvalid
+	}
+	return repo.DeleteAccountChannelTag(ctx, id, expectedCount)
+}
+
 func (s *adminServiceImpl) AssignAccountChannelTag(ctx context.Context, req AccountChannelTagAssignment) (*AccountChannelTagAssignmentResult, error) {
 	repo, err := s.channelTagRepo(ctx)
 	if err != nil {

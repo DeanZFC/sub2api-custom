@@ -7,7 +7,7 @@
     <ul class="divide-y divide-gray-100 dark:divide-dark-700">
       <li v-for="batch in batches" :key="batch.id" class="flex flex-wrap items-center gap-3 py-3 text-sm">
         <div class="min-w-48 flex-1 space-y-1">
-          <p class="break-words font-medium">#{{ batch.id }} · {{ tags.find(tag => tag.id === batch.channel_tag_id)?.name ?? '#' + batch.channel_tag_id }}</p>
+          <p class="break-words font-medium">#{{ batch.id }} · {{ tagName(batch.channel_tag_id) }}</p>
           <p>{{ batch.start_date }} – {{ batch.end_date }} · {{ batch.timezone }}</p>
           <p class="text-xs text-gray-500 dark:text-gray-400">
             {{ t('admin.accounts.channelTag.historyCount', { count: batch.requests, time: formatDateTime(batch.created_at) }) }}
@@ -44,7 +44,7 @@ import { extractApiErrorMessage } from '@/utils/apiError'
 import { formatDateTime } from '@/utils/format'
 import { useAppStore } from '@/stores/app'
 
-defineProps<{ tags: ChannelTag[] }>()
+const props = defineProps<{ tags: ChannelTag[] }>()
 const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 const app = useAppStore()
@@ -54,6 +54,12 @@ const beforeId = ref<number>()
 const pending = ref<ChannelTagBackfill>()
 const busy = ref(false)
 const error = ref('')
+
+function tagName(id: number) {
+  const tag = props.tags.find(item => item.id === id)
+  if (!tag) return '#' + id
+  return tag.deleted ? t('admin.usage.channelTags.deleted', { name: tag.name, id }) : tag.name
+}
 
 async function loadPage() {
   if (busy.value) return

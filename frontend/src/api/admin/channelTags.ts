@@ -5,6 +5,7 @@ export interface ChannelTag {
   name: string
   color: string
   archived: boolean
+  deleted?: boolean
   account_count: number
 }
 
@@ -45,8 +46,9 @@ export interface ChannelTagBackfillResult {
 const path = '/admin/channel-tags'
 const backfillPath = '/admin/usage/channel-tag-backfills'
 
-export async function listChannelTags(): Promise<ChannelTag[]> {
-  return (await apiClient.get<ChannelTag[]>(path)).data
+export async function listChannelTags({ includeDeleted = false } = {}): Promise<ChannelTag[]> {
+  const params = includeDeleted ? { include_deleted: true } : undefined
+  return (await apiClient.get<ChannelTag[]>(path, { params })).data
 }
 
 export async function createChannelTag(name: string, color: string): Promise<ChannelTag> {
@@ -55,6 +57,10 @@ export async function createChannelTag(name: string, color: string): Promise<Cha
 
 export async function updateChannelTag({ id, name, color, archived }: ChannelTag): Promise<ChannelTag> {
   return (await apiClient.put<ChannelTag>(`${path}/${id}`, { name: name.trim(), color, archived })).data
+}
+
+export async function deleteChannelTag(id: number, expectedCount: number): Promise<void> {
+  await apiClient.delete(`${path}/${id}`, { params: { expected_count: expectedCount } })
 }
 
 export async function assignChannelTag(payload: ChannelTagAssignment): Promise<ChannelTagAssignmentResult> {

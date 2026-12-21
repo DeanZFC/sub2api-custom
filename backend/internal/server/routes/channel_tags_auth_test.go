@@ -73,7 +73,7 @@ func TestChannelTagRoutesRequireAdminJWT(t *testing.T) {
 	}
 	user := tokenFor(2)
 	for _, route := range []string{
-		"GET /channel-tags", "POST /channel-tags", "PUT /channel-tags/1", "POST /channel-tags/assign",
+		"GET /channel-tags", "POST /channel-tags", "PUT /channel-tags/1", "DELETE /channel-tags/1", "POST /channel-tags/assign",
 		"GET /usage/channel-tags", "GET /usage/channel-tags?channel_tag_id=0&breakdown=accounts",
 		"GET /usage/channel-tag-backfills", "POST /usage/channel-tag-backfills", "POST /usage/channel-tag-backfills/1/revoke",
 		"GET /usage?channel_tag_id=173", "GET /usage/stats?channel_tag_id=173", "GET /dashboard/user-breakdown?channel_tag_id=173",

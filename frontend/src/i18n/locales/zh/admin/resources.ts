@@ -913,6 +913,7 @@ export default {
         all: '全部渠道标签',
         untagged: '未标记',
         archived: '{name}（已归档）',
+        deleted: '{name}（已删除 #{id}）',
         other: '其他',
         activeAccounts: '活跃账号',
         userCost: '用户消费',

@@ -447,6 +447,7 @@ func registerAccountRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAu
 	tags.GET("", h.Admin.Account.ListChannelTags)
 	tags.POST("", h.Admin.Account.SaveChannelTag)
 	tags.PUT("/:id", h.Admin.Account.SaveChannelTag)
+	tags.DELETE("/:id", h.Admin.Account.DeleteChannelTag)
 	tags.POST("/assign", h.Admin.Account.AssignChannelTag)
 
 	accounts := admin.Group("/accounts")

@@ -372,7 +372,7 @@ let tagListSeq = 0
 const loadChannelTags = async () => {
   const seq = ++tagListSeq
   try {
-    const tags = await listChannelTags()
+    const tags = await listChannelTags({ includeDeleted: true })
     if (seq === tagListSeq) channelTags.value = tags ?? []
   } catch {
     if (seq === tagListSeq) appStore.showWarning(t('admin.usage.channelTags.labelsUnavailable'))
@@ -380,17 +380,20 @@ const loadChannelTags = async () => {
 }
 const channelTagMap = computed(() => {
   const map = new Map([[0, { name: t('admin.usage.channelTags.untagged'), color: '#94a3b8' }]])
-  for (const { id, name, color, archived } of channelTags.value) {
-    map.set(id, { name: archived ? t('admin.usage.channelTags.archived', { name }) : name, color })
+  for (const { id, name, color, archived, deleted } of channelTags.value) {
+    const label = deleted
+      ? t('admin.usage.channelTags.deleted', { name, id })
+      : archived ? t('admin.usage.channelTags.archived', { name }) : name
+    map.set(id, { name: label, color })
   }
   return map
 })
 const channelTagName = (id?: number, tags = channelTagMap.value) =>
   id == null ? '—' : tags.get(id)?.name ?? '#' + id
 const hasTagFilter = computed(() => filters.value.account_tag_id != null || filters.value.channel_tag_id != null)
-const tagOptions = (all: string, selected: number | undefined, includeArchived: boolean) => {
+const tagOptions = (all: string, selected: number | undefined, historical: boolean) => {
   const options = channelTags.value
-    .filter(tag => includeArchived || !tag.archived || tag.id === selected)
+    .filter(tag => historical || (!tag.archived && !tag.deleted) || tag.id === selected)
     .map(tag => ({ value: tag.id, label: channelTagName(tag.id) }))
   if (selected != null && !channelTagMap.value.has(selected)) options.push({ value: selected, label: '#' + selected })
   return [{ value: null, label: all }, { value: 0, label: channelTagName(0) }, ...options]
