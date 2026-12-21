@@ -33,8 +33,16 @@ func TestImageTaskPollingOverridesOnlyProviderErrorCopy(t *testing.T) {
 
 	local := json.RawMessage(`{"type":"billing_error","message":"Insufficient balance"}`)
 	require.NoError(t, svc.FailWithSource(context.Background(), created.ID, http.StatusPaymentRequired, local, false))
+	// A late failure cannot replace the first terminal status or its source.
+	require.JSONEq(t, string(raw), string(store.task.Error))
+	require.Equal(t, "upstream", store.task.ErrorSource)
+
+	created, err = svc.Create(context.Background(), owner)
+	require.NoError(t, err)
+	require.NoError(t, svc.FailWithSource(context.Background(), created.ID, http.StatusPaymentRequired, local, false))
 	got, err = svc.Get(ctx, owner, created.ID)
 	require.NoError(t, err)
+	require.Equal(t, "local", store.task.ErrorSource)
 	require.JSONEq(t, string(local), string(got.Error))
 }
 

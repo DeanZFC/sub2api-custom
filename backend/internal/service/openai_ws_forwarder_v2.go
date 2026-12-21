@@ -709,8 +709,13 @@ readLoop:
 		}
 		imageCounter.AddSSEData(message)
 
-		if eventType == "error" || eventType == "response.failed" {
-			markOpenAICyberPolicyEvent(c, message, http.StatusOK, usage)
+		switch eventType {
+		case "error", "response.failed":
+			if !markOpenAICyberPolicyEvent(c, message, http.StatusOK, usage) {
+				MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, message, "")
+			}
+		case "response.incomplete":
+			MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, message, "")
 		}
 		if !wroteDownstream && (eventType == "error" || eventType == "response.failed") {
 			if hit, _, _ := detectOpenAICyberPolicy(message); !hit && openAIWSBillingStatus(message, extractOpenAISSEErrorMessage(message)) == 0 {
