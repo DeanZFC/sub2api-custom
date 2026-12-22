@@ -63,8 +63,10 @@ type RelayTurnResult struct {
 	RequestID             string
 	TerminalEventType     string
 	StartedAt             time.Time
-	Duration              time.Duration
-	FirstTokenMs          *int
+	// WrittenAt is zero for dropped, consumed or failed terminal writes.
+	WrittenAt    time.Time
+	Duration     time.Duration
+	FirstTokenMs *int
 }
 
 type RelayExit struct {
@@ -91,7 +93,8 @@ type RelayOptions struct {
 	BeforeWriteClient func(msgType coderws.MessageType, payload []byte, wroteDownstream bool) error
 	// Returning nil for a nonempty frame consumes it without a downstream
 	// write. The original frame still contributes to upstream observations.
-	TransformClientPayload func(msgType coderws.MessageType, payload []byte, wroteDownstream bool) []byte
+	// terminalID is the ID resolved for this frame before downstream rewriting.
+	TransformClientPayload func(msgType coderws.MessageType, payload []byte, wroteDownstream bool, terminalID string) []byte
 	BeforeClientWrite      func(msgType coderws.MessageType, payload []byte)
 	AfterClientWrite       func(msgType coderws.MessageType, payload []byte, writeErr error)
 	BeforeRelayCancel      func(exit RelayExit)
@@ -146,6 +149,7 @@ type observedUpstreamEvent struct {
 	responseID          string
 	usage               Usage
 	startedAt           time.Time
+	writtenAt           time.Time
 	responseModel       string
 	responseConflict    bool
 	responseServiceTier string
@@ -551,7 +555,7 @@ func runUpstreamToClient(
 	onUsageParseFailure func(eventType string, usageRaw string),
 	onTurnComplete func(turn RelayTurnResult),
 	beforeWriteClient func(msgType coderws.MessageType, payload []byte, wroteDownstream bool) error,
-	transformClientPayload func(msgType coderws.MessageType, payload []byte, wroteDownstream bool) []byte,
+	transformClientPayload func(msgType coderws.MessageType, payload []byte, wroteDownstream bool, terminalID string) []byte,
 	beforeClientWrite func(msgType coderws.MessageType, payload []byte),
 	afterClientWrite func(msgType coderws.MessageType, payload []byte, writeErr error),
 	afterWriteClient func(msgType coderws.MessageType, payload []byte),
@@ -636,9 +640,7 @@ func runUpstreamToClient(
 			// Drained usage still bills the completed upstream generation, but must
 			// not mark cache statistics as complete after client disconnect.
 			observedEvent.usage.CacheReadKnown = false
-		}
-		emitTurnComplete(onTurnComplete, state, observedEvent)
-		if dropDownstreamWrites != nil && dropDownstreamWrites.Load() {
+			emitTurnComplete(onTurnComplete, state, observedEvent)
 			if droppedFrames != nil {
 				droppedFrames.Add(1)
 			}
@@ -665,8 +667,13 @@ func runUpstreamToClient(
 			wroteDownstreamInTurn = state.turnWroteDownstream.Load()
 		}
 		if transformClientPayload != nil {
-			transformed := transformClientPayload(msgType, payload, wroteDownstreamInTurn)
+			var terminalID string
+			if observedEvent.terminal {
+				terminalID = observedEvent.responseID
+			}
+			transformed := transformClientPayload(msgType, payload, wroteDownstreamInTurn, terminalID)
 			if transformed == nil && len(payload) > 0 {
+				emitTurnComplete(onTurnComplete, state, observedEvent)
 				continue
 			}
 			payload = transformed
@@ -675,6 +682,16 @@ func runUpstreamToClient(
 			beforeClientWrite(msgType, payload)
 		}
 		writeErr := writeClient(msgType, payload)
+		// Settle even on write failure, before AfterClientWrite admits the next
+		// frame. Keep upstream duration independent of downstream backpressure.
+		if writeErr == nil {
+			if observedEvent.terminal {
+				observedEvent.writtenAt = nowFn()
+			} else if observedEvent.eventType == "error" && state.pendingBareError != nil {
+				state.pendingBareError.writtenAt = nowFn()
+			}
+		}
+		emitTurnComplete(onTurnComplete, state, observedEvent)
 		if afterClientWrite != nil {
 			afterClientWrite(msgType, payload, writeErr)
 		}
@@ -939,6 +956,7 @@ func emitTurnComplete(
 		RequestID:             responseID,
 		TerminalEventType:     observed.eventType,
 		StartedAt:             observed.startedAt,
+		WrittenAt:             observed.writtenAt,
 		Duration:              observed.duration,
 		FirstTokenMs:          openAIWSRelayCloneIntPtr(observed.firstToken),
 	})

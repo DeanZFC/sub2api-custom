@@ -222,8 +222,11 @@ const openEditDialog = async (group: AdminGroup) => {
   return wrapper;
 };
 
-const selectedTier = (wrapper: ReturnType<typeof mountView>) =>
-  wrapper.get<HTMLSelectElement>('[data-testid="edit-force-openai-service-tier"]');
+const forceFast = (wrapper: ReturnType<typeof mountView>) =>
+  wrapper.get('[data-testid="edit-force-openai-fast"]');
+
+const forceUltrafast = (wrapper: ReturnType<typeof mountView>) =>
+  wrapper.get('[data-testid="edit-force-openai-ultrafast"]');
 
 const submit = async (wrapper: ReturnType<typeof mountView>) => {
   await wrapper.get("#edit-group-form").trigger("submit");
@@ -233,7 +236,7 @@ const submit = async (wrapper: ReturnType<typeof mountView>) => {
   return updateGroup.mock.calls[0][1];
 };
 
-describe("GroupsView OpenAI forced service tier", () => {
+describe("GroupsView OpenAI forced service tiers", () => {
   beforeEach(() => {
     localStorage.clear();
     listGroups.mockReset();
@@ -251,56 +254,49 @@ describe("GroupsView OpenAI forced service tier", () => {
     updateGroup.mockResolvedValue({});
   });
 
-  it("shows the client tier by default", async () => {
+  it("shows both forcing switches off by default", async () => {
     const wrapper = await openEditDialog(sourceGroup);
-    expect(selectedTier(wrapper).element.value).toBe("");
+    expect(forceFast(wrapper).attributes("aria-checked")).toBe("false");
+    expect(forceUltrafast(wrapper).attributes("aria-checked")).toBe("false");
     wrapper.unmount();
   });
 
   it.each([
-    [{ force_openai_fast: true, force_openai_ultrafast: false }, "priority"],
-    [{ force_openai_fast: false, force_openai_ultrafast: true }, "supported_ultrafast"],
-    [{ force_openai_fast: true, force_openai_ultrafast: true }, "ultrafast_with_fast_fallback"],
-  ] as const)("loads and resaves the stored flags %o unchanged", async (flags, tier) => {
-    const wrapper = await openEditDialog({ ...sourceGroup, force_openai_service_tier: "", ...flags });
-    expect(selectedTier(wrapper).element.value).toBe(tier);
+    { force_openai_fast: true, force_openai_ultrafast: false },
+    { force_openai_fast: false, force_openai_ultrafast: true },
+    { force_openai_fast: true, force_openai_ultrafast: true },
+  ] as const)("loads and resaves the stored official flags %o unchanged", async (flags) => {
+    const wrapper = await openEditDialog({ ...sourceGroup, ...flags });
+    expect(forceFast(wrapper).attributes("aria-checked")).toBe(String(flags.force_openai_fast));
+    expect(forceUltrafast(wrapper).attributes("aria-checked")).toBe(String(flags.force_openai_ultrafast));
     const payload = await submit(wrapper);
     expect(payload).toMatchObject(flags);
-    if (tier === "ultrafast_with_fast_fallback" || tier === "supported_ultrafast") {
-      expect(payload).not.toHaveProperty("force_openai_service_tier");
-    }
+    expect(payload).not.toHaveProperty("force_openai_service_tier");
     wrapper.unmount();
   });
 
-  it("can enable Ultra Fast while keeping Fast fallback for other models", async () => {
-    const wrapper = await openEditDialog({ ...sourceGroup, force_openai_fast: true });
-    await selectedTier(wrapper).setValue("ultrafast_with_fast_fallback");
+  it("can toggle Fast and Ultra Fast independently", async () => {
+    const wrapper = await openEditDialog(sourceGroup);
+    await forceFast(wrapper).trigger("click");
+    await forceUltrafast(wrapper).trigger("click");
     const payload = await submit(wrapper);
     expect(payload).toMatchObject({ force_openai_fast: true, force_openai_ultrafast: true });
     expect(payload).not.toHaveProperty("force_openai_service_tier");
     wrapper.unmount();
   });
 
-  it("can remove Fast fallback while retaining Ultra Fast", async () => {
-    const wrapper = await openEditDialog({ ...sourceGroup, force_openai_fast: true, force_openai_ultrafast: true });
-    await selectedTier(wrapper).setValue("supported_ultrafast");
-    const payload = await submit(wrapper);
-    expect(payload).toMatchObject({ force_openai_fast: false, force_openai_ultrafast: true });
-    expect(payload).not.toHaveProperty("force_openai_service_tier");
-    wrapper.unmount();
-  });
-
-  it("preserves the custom all-model Ultrafast policy separately from the supported-model policy", async () => {
-    const wrapper = await openEditDialog({ ...sourceGroup, force_openai_service_tier: "ultrafast", force_openai_ultrafast: true });
-    expect(selectedTier(wrapper).element.value).toBe("ultrafast");
-    expect(await submit(wrapper)).toMatchObject({ force_openai_service_tier: "ultrafast", force_openai_fast: false, force_openai_ultrafast: true });
-    wrapper.unmount();
-  });
-
-  it("clears both flags when following the client again", async () => {
-    const wrapper = await openEditDialog({ ...sourceGroup, force_openai_fast: true, force_openai_ultrafast: true });
-    await selectedTier(wrapper).setValue("");
-    expect(await submit(wrapper)).toMatchObject({ force_openai_service_tier: "", force_openai_fast: false, force_openai_ultrafast: false });
+  it.each([
+    ["priority", true, false],
+    ["ultrafast", false, true],
+  ] as const)("maps legacy forced tier %s to the official switches", async (legacyTier, fast, ultrafast) => {
+    const wrapper = await openEditDialog({ ...sourceGroup, force_openai_service_tier: legacyTier });
+    expect(forceFast(wrapper).attributes("aria-checked")).toBe(String(fast));
+    expect(forceUltrafast(wrapper).attributes("aria-checked")).toBe(String(ultrafast));
+    expect(await submit(wrapper)).toMatchObject({
+      force_openai_fast: fast,
+      force_openai_ultrafast: ultrafast,
+    });
+    expect(updateGroup.mock.calls[0][1]).not.toHaveProperty("force_openai_service_tier");
     wrapper.unmount();
   });
 });

@@ -3556,7 +3556,16 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 			if err != nil {
 				return 0, err
 			}
-			extraExpression += " || $" + itoa(idx) + "::jsonb"
+			patch := "$" + itoa(idx) + "::jsonb"
+			// Shadow accounts read the credential owner's cost flags at billing time.
+			// Apply other changes in the same batch without storing shadow overrides.
+			_, fast := updates.Extra[service.OpenAIFreeFastCostEnabledKey]
+			_, ultra := updates.Extra[service.OpenAIFreeUltrafastCostEnabledKey]
+			if fast || ultra {
+				patch = "(CASE WHEN parent_account_id IS NULL THEN " + patch + " ELSE " + patch +
+					" - '" + service.OpenAIFreeFastCostEnabledKey + "' - '" + service.OpenAIFreeUltrafastCostEnabledKey + "' END)"
+			}
+			extraExpression += " || " + patch
 			args = append(args, payload)
 			idx++
 			if upstreamBillingProbeExplicitlyDisabled(updates.Extra) || upstreamBillingProbeSnapshotClearRequested(updates.Extra) {

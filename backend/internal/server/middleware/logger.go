@@ -10,11 +10,15 @@ import (
 	"go.uber.org/zap"
 )
 
+// RequestStartTimeKey shares the access log's ingress instant with gateway usage metering.
+const RequestStartTimeKey = "request_start_time"
+
 // Logger 请求日志中间件
 func Logger() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// 开始时间
 		startTime := time.Now()
+		c.Set(RequestStartTimeKey, startTime)
 
 		// 请求路径
 		path := c.Request.URL.Path

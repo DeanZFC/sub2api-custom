@@ -52,6 +52,21 @@ export interface IntelligenceAccountState {
 export interface IntelligenceOverview {
   results: IntelligenceObservation[]
   states: IntelligenceAccountState[]
+  probes?: IntelligenceProbeObservation[]
+}
+export interface IntelligenceProbeObservation {
+  id: number
+  account_id: number
+  account_name: string
+  group_id: number
+  group_name: string
+  model: string
+  kind: 'fingerprint' | 'capability'
+  status: 'pass' | 'fail' | 'unknown' | 'match' | 'deviation'
+  reason?: string
+  started_at: string
+  finished_at: string
+  detail?: Record<string, unknown>
 }
 
 export async function policyOverview(id: number, signal?: AbortSignal) {

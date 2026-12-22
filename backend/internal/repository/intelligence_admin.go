@@ -26,7 +26,7 @@ const intelligenceHoldRoundJoin = ` LEFT JOIN LATERAL (
  ) hold_round ON true `
 
 func (r *scheduledTestResultRepository) IntelligenceOverview(ctx context.Context, planID int64) (*service.IntelligenceAdminOverview, error) {
-	out := &service.IntelligenceAdminOverview{Results: []service.IntelligenceAdminResult{}, States: []service.IntelligenceAdminState{}}
+	out := &service.IntelligenceAdminOverview{Results: []service.IntelligenceAdminResult{}, States: []service.IntelligenceAdminState{}, Probes: []service.IntelligenceProbeAdminResult{}}
 	rows, err := r.db.QueryContext(ctx, `SELECT o.result_id,o.account_id,a.name,o.model_key,
  CASE WHEN v.verdict='fail' THEN 'confirmed' ELSE o.verdict END,
  r.execution_info->'intelligence'->>'artwork',COALESCE(v.verdict,''),o.finished_at,
@@ -81,7 +81,14 @@ func (r *scheduledTestResultRepository) IntelligenceOverview(ctx context.Context
 		}
 		out.States = append(out.States, s)
 	}
-	return out, rows.Err()
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	out.Probes, err = r.IntelligenceProbeResults(ctx, planID)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 func (r *scheduledTestResultRepository) IntelligenceArtwork(ctx context.Context, id int64, index int) (string, error) {
 	var html string

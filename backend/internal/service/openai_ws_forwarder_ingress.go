@@ -558,12 +558,19 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		}, nil
 	}
 
+	var lastClientWrite time.Time
 	writeClientMessage := func(message []byte) error {
 		writeCtx, cancel := newOpenAIWSDownstreamWriteContext(ctx, hooks, s.openAIWSWriteTimeout())
 		defer cancel()
 		message = restoreCodexToolNamesFromContext(c, message)
 		message = rewriteCodexResponseMetadataModelsETag(getOpenAIGroupIDFromContext(c), message)
-		return clientConn.Write(writeCtx, coderws.MessageText, message)
+		err := clientConn.Write(writeCtx, coderws.MessageText, message)
+		if err == nil {
+			lastClientWrite = time.Now()
+		} else {
+			lastClientWrite = time.Time{}
+		}
+		return err
 	}
 
 	readClientMessage := func() ([]byte, error) {
@@ -588,6 +595,10 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				fmt.Sprintf("unsupported websocket client message type: %s", msgType.String()),
 				nil,
 			)
+		}
+		lastClientWrite = time.Time{}
+		if hooks != nil && hooks.NextRequestReceived != nil {
+			hooks.NextRequestReceived(time.Now())
 		}
 		return payload, nil
 	}
@@ -896,6 +907,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			if result != nil {
 				// The HTTP payload can contain a policy rewrite or replayed configuration from an earlier turn.
 				result.RequestedReasoningEffort = currentBridgePayload.requestedReasoningEffort
+				result.WSResponseWrittenAt = lastClientWrite
 			}
 			if hooks != nil && hooks.AfterTurn != nil {
 				// A local warmup releases admission slots without recording usage.
@@ -1583,6 +1595,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 					OpenAIWSMode:                  true,
 					UpstreamTerminalEvent:         terminalEvent,
 					ClientDisconnect:              clientDisconnected,
+					WSResponseWrittenAt:           lastClientWrite,
 					ResponseHeaders:               lease.HandshakeHeaders(),
 					Duration:                      time.Since(turnStart),
 					FirstTokenMs:                  firstTokenMs,

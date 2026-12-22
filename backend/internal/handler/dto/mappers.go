@@ -828,6 +828,7 @@ func UsageLogFromServiceAdmin(l *service.UsageLog) *AdminUsageLog {
 	usageLog := usageLogFromServiceUser(l)
 	usageLog.UpstreamEndpoint = l.UpstreamEndpoint
 	return &AdminUsageLog{
+		RequestDurationMs:       l.RequestDurationMs,
 		AccountID:               l.AccountID,
 		ChannelTagID:            l.ChannelTagID,
 		UsageLog:                usageLog,

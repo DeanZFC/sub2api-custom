@@ -448,12 +448,12 @@ func TestServiceTierBillingAddressChange(t *testing.T) {
 	updated, err = svc.UpdateAccount(ctx, 1, &UpdateAccountInput{Credentials: map[string]any{"base_url": "https://relay.example/v1"}})
 	require.NoError(t, err)
 	require.NotContains(t, updated.Extra, key)
-	// Changing endpoints clears the relay preference, while this fork still bills the outbound tier.
+	// Changing endpoints clears the relay preference, so the default echo is authoritative.
 	require.False(t, updated.IgnoresOpenAIDefaultServiceTierDowngrade())
 	resolution := ResolveOpenAIServiceTierBilling(updated, "priority", "default")
 	require.Equal(t, "default", resolution.Observed)
-	require.Equal(t, "priority", resolution.Billing)
-	require.False(t, resolution.Downgraded)
+	require.Equal(t, "default", resolution.Billing)
+	require.True(t, resolution.Downgraded)
 }
 
 func TestServiceTierBillingBulkEffectiveAddress(t *testing.T) {

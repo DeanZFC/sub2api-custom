@@ -2700,6 +2700,12 @@
         </div>
       </div>
 
+      <!-- 上游免费 Fast / UltraFast 成本开关 -->
+      <OpenAIFreeTierCostField
+        v-if="account?.platform === 'openai' && !isSparkShadow && (account?.type === 'oauth' || account?.type === 'setup-token' || account?.type === 'apikey')"
+        v-model="openAIFreeTierCost"
+      />
+
       <!-- OpenAI API Key 忽略上游 default 档位降级开关 -->
       <div
         v-if="account?.platform === 'openai' && account?.type === 'apikey'"
@@ -3644,6 +3650,7 @@ import Select from '@/components/common/Select.vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import UpstreamRequestIdHeaderField from '@/components/account/UpstreamRequestIdHeaderField.vue'
 import UpstreamGroupSyncButton from '@/components/account/UpstreamGroupSyncButton.vue'
+import OpenAIFreeTierCostField from '@/components/account/OpenAIFreeTierCostField.vue'
 import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
 import {
   OPENAI_IMAGE_SIZE_TIERS,
@@ -3724,6 +3731,7 @@ import { getAccountExpiryTimestamp } from '@/components/account/accountExpiry'
 import { allSelectedGroupsEnableLongContextPricing } from '@/components/account/longContextBilling'
 import {
   OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY,
+  type OpenAIFreeTierCost,
   isCustomOpenAIBaseUrl
 } from '@/components/account/openaiServiceTierBilling'
 import { VERTEX_LOCATION_OPTIONS } from '@/constants/account'
@@ -4428,6 +4436,7 @@ const openaiPassthroughModelFilterEnabled = ref(false)
 // OpenAI Codex namespace 工具摊平兼容开关（仅 OAuth），缺省关闭即原样保留
 const openaiFlattenNamespacesEnabled = ref(false)
 const openAILongContextBillingEnabled = ref(false)
+const openAIFreeTierCost = ref<OpenAIFreeTierCost>({})
 const openAIIgnoreDefaultServiceTierDowngradeEnabled = ref(false)
 watch(editBaseUrl, () => {
   openAIIgnoreDefaultServiceTierDowngradeEnabled.value = false
@@ -5047,6 +5056,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   openaiPassthroughModelFilterEnabled.value = false
   openaiFlattenNamespacesEnabled.value = false
   openAILongContextBillingEnabled.value = false
+  openAIFreeTierCost.value = {}
   openAIIgnoreDefaultServiceTierDowngradeEnabled.value = false
   editPlanType.value = ''
   openAICompactMode.value = 'auto'
@@ -5071,6 +5081,8 @@ const syncFormFromAccount = (newAccount: Account | null) => {
       newAccount.type === 'oauth' && extra?.openai_responses_flatten_namespaces === true
     const longContextBillingValue = extra?.openai_long_context_billing_enabled
     openAILongContextBillingEnabled.value = longContextBillingValue === true
+    if (extra?.openai_free_fast_cost_enabled === true) openAIFreeTierCost.value.openai_free_fast_cost_enabled = true
+    if (extra?.openai_free_ultrafast_cost_enabled === true) openAIFreeTierCost.value.openai_free_ultrafast_cost_enabled = true
     // plan_type 手动覆盖仅 OAuth 有实际调度语义(IsOpenAIChatGPTSubscription 要求 oauth),故只对 oauth 回填
     editPlanType.value = newAccount.type === 'oauth'
       ? readPlanType(newAccount.credentials as Record<string, unknown> | undefined)
@@ -6707,7 +6719,8 @@ const handleSubmit = async () => {
         ...props.account.extra,
         openai_oauth_responses_websockets_v2_mode: openaiOAuthResponsesWebSocketV2Mode.value,
         openai_oauth_responses_websockets_v2_enabled: isOpenAIWSModeEnabled(openaiOAuthResponsesWebSocketV2Mode.value),
-        openai_long_context_billing_enabled: openAILongContextBillingEnabled.value
+        openai_long_context_billing_enabled: openAILongContextBillingEnabled.value,
+        ...openAIFreeTierCost.value
       }
     } else if (props.account.platform === 'openai' && (props.account.type === 'oauth' || props.account.type === 'setup-token' || props.account.type === 'apikey')) {
       const currentExtra = (props.account.extra as Record<string, unknown>) || {}
@@ -6742,8 +6755,11 @@ const handleSubmit = async () => {
       }
       if (isSparkShadow.value) {
         delete newExtra.openai_long_context_billing_enabled
+        delete newExtra.openai_free_fast_cost_enabled
+        delete newExtra.openai_free_ultrafast_cost_enabled
       } else {
         newExtra.openai_long_context_billing_enabled = openAILongContextBillingEnabled.value
+        Object.assign(newExtra, openAIFreeTierCost.value)
       }
       if (props.account.type === 'apikey' && ignoreDefaultTierDowngrade.value) {
         newExtra[OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY] = true

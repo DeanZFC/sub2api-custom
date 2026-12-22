@@ -683,8 +683,7 @@ func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
 		observer = beginUpstreamResponseModelObservation(c)
 	}
 	prior.apply(observer)
-	observer.Observe(finalResponse.Model, true)
-	observer.ObserveServiceTier(finalResponse.ServiceTier, true)
+	observer.ObserveOpenAI(terminalRawPayload, terminalEventType)
 
 	if strings.TrimSpace(finalResponse.Status) == "failed" {
 		payload := terminalRawPayload

@@ -1049,7 +1049,7 @@ export default {
         title: 'SmartWS 连接复用',
         description: '为本分组符合条件的 OAuth 流式请求复用上游连接，减少连接建立和等待时间。',
         enable: '启用智能 WS 优先',
-        hint: '需开启 Responses WebSocket。VM 与票据绑定请求保留原通道；仅发送前失败可回退 HTTP，已发送请求不自动重放。保持账号配置的出口，真实首字计时不变。',
+        hint: '独立于账号 WS mode 和账号级 WebSocket 开关；仍受网关全局 WS 开关、账号强制 HTTP 设置及 OAuth Responses WebSocket v2 支持约束。VM 与票据绑定请求保留原通道；仅发送前失败可回退 HTTP，已发送请求不自动重放。保持账号配置的出口，真实首字计时不变。',
         loadFailed: '读取设置失败，请关闭后重试。',
         saveFailed: '保存未确认，已尝试重新读取当前设置。',
         groupSavePartial: '分组其他设置已保存，但 SmartWS 设置未确认，请核对后重试。',
@@ -1329,20 +1329,15 @@ export default {
         enableAnyway: '仍然开启'
       },
       openaiFast: {
-        title: 'OpenAI 服务档位',
-        force: '强制服务档位',
-        noForce: '不强制（使用请求档位）',
-        priority: 'Fast（priority）',
-        ultrafast: 'Ultrafast',
-        supportedUltrafast: 'Ultra Fast（仅支持模型）',
-        ultrafastWithFastFallback: 'Ultra Fast（其他模型使用 Fast）',
-        hint: '此分组发往 OpenAI 协议上游的请求将统一使用所选档位；仍受全局 Fast/Flex 策略和上游模型、账号支持范围限制。保存后新请求立即生效，已建立的 WebSocket 会话需重连。',
+        title: 'OpenAI Fast 模式',
+        force: '强制使用 Fast（priority）',
+        hint: '开启后，此分组的 OpenAI 请求会强制写入 service_tier=priority；全局 Fast/Flex 策略仍可过滤或拦截。保存后新请求立即生效，已建立的 WebSocket 会话需重连。',
         forceUltrafast: '强制使用 Ultra Fast（ultrafast）',
-        ultrafastHint: '原 Ultrafast 选项仍对所有模型强制使用 service_tier=ultrafast；“仅支持模型”与“其他模型使用 Fast”选项按模型及账号权限启用 Ultra Fast。GPT-6.2 的 Pro 200 支持 Sol，Pro 500 支持 Sol 和 Astra；其他订阅账号使用其目录明确提供的档位。不可用时，选择“其他模型使用 Fast”则使用 Fast，否则跟随客户端。6.2 Sol 和 Astra 在太平洋时间 2027 年 2 月 28 日及之前默认按标准价 3 倍计费，之后为 6 倍；GPT-6 Astra 和 GPT-6.1 Sol 默认为 6 倍，可由渠道 Ultra Fast 倍率覆盖。',
+        ultrafastHint: '对支持的模型强制使用 Ultra Fast（service_tier=ultrafast）。GPT-6.2 订阅档位按套餐补全：Pro 200 支持 Sol，Pro 500 支持 Sol 和 Astra；其他账号使用其目录明确提供的档位。不可用时，若同时开启强制 Fast 则使用 Fast，否则跟随客户端。6.2 Sol 和 Astra 在太平洋时间 2027 年 2 月 28 日及之前按标准价 3 倍计费，之后为 6 倍。GPT-6 Astra 和 GPT-6.1 Sol 为 6 倍。免费 Fast 不包含 Ultra Fast。',
         free: '免费 Fast',
-        freeHint: 'Fast（priority）请求按同一请求的 Standard 价格向客户收费。',
+        freeHint: '该分组的 Fast 请求仍使用 priority 档位，但客户实际费用按同一请求的 Standard 价格计算。',
         freeUltrafast: '免费 Ultra Fast',
-        freeUltrafastHint: 'Ultra Fast（ultrafast）请求按同一请求的 Standard 价格向客户收费。回退到 Fast 时，以「免费 Fast」开关为准。'
+        freeUltrafastHint: 'Ultra Fast 请求按同一请求的 Standard 价格向客户收费。'
       },
       invalidRequestFallback: {
         title: '无效请求兜底分组',

@@ -25,10 +25,18 @@ const localizedMessages: Record<'en' | 'zh', Record<string, string>> = {
   en: {
     'admin.usage.longContext': en.usage.longContext,
     'admin.usage.longContextPricingTooltip': en.usage.longContextPricingTooltip,
+    'admin.usage.forwardDuration': en.usage.forwardDuration,
+    'admin.usage.requestDuration': en.usage.requestDuration,
+    'admin.usage.requestDurationHint': en.usage.requestDurationHint,
+    'admin.usage.outputTpsHint': en.usage.outputTpsHint,
   },
   zh: {
     'admin.usage.longContext': zh.usage.longContext,
     'admin.usage.longContextPricingTooltip': zh.usage.longContextPricingTooltip,
+    'admin.usage.forwardDuration': zh.usage.forwardDuration,
+    'admin.usage.requestDuration': zh.usage.requestDuration,
+    'admin.usage.requestDurationHint': zh.usage.requestDurationHint,
+    'admin.usage.outputTpsHint': zh.usage.outputTpsHint,
   },
 }
 
@@ -189,7 +197,7 @@ describe('admin UsageTable tooltip', () => {
     }
   })
 
-  it('shows output TPS in the latency cell using total duration', () => {
+  it('keeps the original latency cell when request timing is disabled', () => {
     const row = { ...baseImageRow, image_count: 0, billing_mode: 'token', output_tokens: 1000, duration_ms: 20_000, first_token_ms: 10_000 }
     const wrapper = mount(UsageTable, {
       props: {
@@ -201,6 +209,35 @@ describe('admin UsageTable tooltip', () => {
     })
     expect(wrapper.findAll('[data-testid="output-tps"]').map(cell => cell.text())).toEqual(['50.0 tok/s', '—', '—'])
     expect(wrapper.text()).toContain('Output TPS')
+    expect(wrapper.text()).toContain('usage.latencyDuration')
+    expect(wrapper.find('[data-testid="request-duration"]').exists()).toBe(false)
+  })
+
+  it.each([
+    ['en', 'Forwarding', 'Request total', en.usage],
+    ['zh', '转发耗时', '请求总耗时', zh.usage],
+  ] as const)('shows gateway timing separately and uses forwarding time for TPS in %s', (language, forwarding, total, labels) => {
+    locale = language
+    const row = { ...baseImageRow, image_count: 0, billing_mode: 'token', output_tokens: 1000, duration_ms: 20_000, first_token_ms: 10_000 }
+    const wrapper = mount(UsageTable, {
+      props: {
+        showRequestDuration: true,
+        data: [
+          { ...row, request_duration_ms: 25_120 },
+          { ...row, request_id: 'historical', request_duration_ms: null },
+          { ...row, request_id: 'legacy' },
+          { ...row, request_id: 'zero', duration_ms: 0, first_token_ms: null, request_duration_ms: 0 },
+        ],
+        columns: [{ key: 'latency', label: 'Latency' }],
+      },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    expect(wrapper.text()).toContain(forwarding + '20.00s')
+    expect(wrapper.get(`[title="${labels.requestDurationHint}"]`).text()).toBe(total)
+    expect(wrapper.findAll('[data-testid="request-duration"]').map(cell => cell.text())).toEqual(['25.12s', '-', '-', '0ms'])
+    expect(wrapper.get(`[title="${labels.outputTpsHint}"]`).text()).toBe('Output TPS')
+    expect(wrapper.get('[data-testid="output-tps"]').text()).toBe('50.0 tok/s')
+    wrapper.unmount()
   })
 
   beforeEach(() => {

@@ -25,6 +25,11 @@ type IntelligencePolicy struct {
 	IntervalMinutes        int                    `json:"interval_minutes"`
 	CooldownMinutes        int                    `json:"cooldown_minutes"`
 	RecoveryPasses         int                    `json:"recovery_passes"`
+	// Probe diagnostics use their own per-account schedule and never affect isolation.
+	FingerprintProbeEnabled  bool `json:"fingerprint_probe_enabled,omitempty"`
+	FingerprintIntervalHours int  `json:"fingerprint_interval_hours,omitempty"`
+	CapabilityProbeEnabled   bool `json:"capability_probe_enabled,omitempty"`
+	CapabilityIntervalHours  int  `json:"capability_interval_hours,omitempty"`
 }
 type IntelligenceTarget struct {
 	AccountID int64
@@ -44,6 +49,18 @@ func (s *ScheduledTestService) prepareIntelligencePolicy(ctx context.Context, p 
 		return nil
 	}
 	cfg := p.Protection.Intelligence
+	if cfg.FingerprintProbeEnabled || cfg.CapabilityProbeEnabled {
+		if cfg.FingerprintIntervalHours == 0 {
+			cfg.FingerprintIntervalHours = 24
+		}
+		if cfg.CapabilityIntervalHours == 0 {
+			cfg.CapabilityIntervalHours = 168
+		}
+		if (cfg.FingerprintProbeEnabled && (cfg.FingerprintIntervalHours < 1 || cfg.FingerprintIntervalHours > 720)) ||
+			(cfg.CapabilityProbeEnabled && (cfg.CapabilityIntervalHours < 1 || cfg.CapabilityIntervalHours > 720)) {
+			return fmt.Errorf("诊断检测频率须为 1–720 小时")
+		}
+	}
 	if cfg.IntervalMinutes == 0 {
 		cfg.IntervalMinutes = 60
 	}
@@ -151,8 +168,9 @@ type IntelligenceAdminState struct {
 	NextCheck   *time.Time             `json:"next_check,omitempty"`
 }
 type IntelligenceAdminOverview struct {
-	Results []IntelligenceAdminResult `json:"results"`
-	States  []IntelligenceAdminState  `json:"states"`
+	Results []IntelligenceAdminResult      `json:"results"`
+	States  []IntelligenceAdminState       `json:"states"`
+	Probes  []IntelligenceProbeAdminResult `json:"probes,omitempty"`
 }
 type intelligenceAdminRepository interface {
 	ReleaseIntelligenceHold(context.Context, int64, int64, string, int64) error

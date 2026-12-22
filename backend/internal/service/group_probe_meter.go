@@ -24,6 +24,7 @@ type GroupProbeMeter struct {
 	usages           []*groupProbeUsage
 	sent             bool
 	account          *Account
+	billingAccount   *Account
 	started          time.Time
 	runCtx           context.Context
 }
@@ -43,6 +44,7 @@ type groupProbeMeterKey struct{}
 
 func (p *GroupProbeMeter) Begin(ctx context.Context, a *Account, bodyBytes int) (context.Context, bool) {
 	p.account = a
+	p.billingAccount = a
 	p.runCtx = ctx
 	p.CompletedForward = false
 	if !p.reserve(ctx, int64(bodyBytes)+GroupProbeOutputTokens) {
@@ -182,9 +184,9 @@ func (p *GroupProbeMeter) ObserveOpenAI(ctx context.Context, r *OpenAIForwardRes
 	if key, ok := APIKeyForUsageContext(ctx); ok && groupCacheControlEnabled(key.Group) && p.account.IsOpenAI() && cacheControlModelAllowed(p.model) {
 		r.controlCacheReads(key, resolveUsageBillingRequestID(ctx, r.RequestID))
 	}
-	tier := ""
-	if r.ServiceTier != nil {
-		tier = *r.ServiceTier
+	tier := optionalStringValue(r.ServiceTier)
+	if p.billingAccount.waivesOpenAIServiceTierCost(tier) {
+		tier = ""
 	}
 	p.observeUsage(r.Usage.billingUsageTokens(), r.Usage.InputTokens, r.Usage.CacheReadKnown, r.FirstTokenMs, r.Duration, err)
 	p.observe(ctx, r.Usage.billingUsageTokens(), r.UpstreamModel, r.Model, tier, r.ReasoningEffort, 1, err)
@@ -267,7 +269,7 @@ func (p *GroupProbeMeter) observe(ctx context.Context, t UsageTokens, upstream, 
 		p.Result.Tokens = new(int64)
 	}
 	*p.Result.Tokens += tokens
-	long := accountStatsLongContextPricingEnabled(openAILongContextBillingGate(p.account))
+	long := accountStatsLongContextPricingEnabled(openAILongContextBillingGate(p.billingAccount))
 	var base *float64
 	if p.pricing != nil {
 		resolver := NewModelPricingResolver(nil, p.pricing)

@@ -839,6 +839,10 @@ export default {
       upstreamRequestId: 'Upstream ID',
       requestIdCopied: 'Request ID copied',
       upstreamRequestIdCopied: 'Upstream ID copied',
+      forwardDuration: 'Forwarding',
+      requestDuration: 'Request total',
+      requestDurationHint: 'From gateway receipt to the final response write, including authentication, queuing, retries and forwarding. Streams include the last chunk. Delivery time to the user’s device is excluded.',
+      outputTpsHint: 'Output tokens divided by forwarding time, including first-token wait, in tok/s. Output tokens may include reasoning tokens.',
       cacheDiagnostics: {
         title: 'Cache diagnostics',
         failed: 'Could not load cache diagnostics.',

@@ -32,7 +32,20 @@ func protectionConfigWithoutPublicVote(config service.ScheduledTestProtectionCon
 }
 
 func protectionConfigSamePolicy(a, b service.ScheduledTestProtectionConfig) bool {
-	return reflect.DeepEqual(protectionConfigWithoutPublicVote(a), protectionConfigWithoutPublicVote(b))
+	return reflect.DeepEqual(protectionConfigForComparison(a), protectionConfigForComparison(b))
+}
+
+func protectionConfigForComparison(config service.ScheduledTestProtectionConfig) service.ScheduledTestProtectionConfig {
+	config = protectionConfigWithoutPublicVote(config)
+	if config.Intelligence != nil {
+		// Independent diagnostics never contribute to holds or recovery passes.
+		// Normalize a copy so the actual settings still get saved and scheduled.
+		policy := *config.Intelligence
+		policy.FingerprintProbeEnabled, policy.FingerprintIntervalHours = false, 0
+		policy.CapabilityProbeEnabled, policy.CapabilityIntervalHours = false, 0
+		config.Intelligence = &policy
+	}
+	return config
 }
 
 func protectionPublicVoteCurrent(config *service.ScheduledTestProtectionConfig, rule service.ScheduledTestProtectionRule) bool {

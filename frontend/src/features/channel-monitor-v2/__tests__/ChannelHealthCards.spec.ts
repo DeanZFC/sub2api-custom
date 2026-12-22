@@ -220,6 +220,7 @@ describe('channel health cards', () => {
   })
   it('shows intelligence history on every group card and only requests rounds for monitored groups', async () => {
     const fetchRounds = vi.spyOn(intelligence, 'intelligenceRounds').mockResolvedValue([])
+    const fetchProbes = vi.spyOn(intelligence, 'intelligenceProbes').mockResolvedValue([])
     const wrapper = mount(ChannelHealthCards, {
       props: {
         coverage, groupBy: 'platform_group_model', healthMode: 'overall',
@@ -236,6 +237,7 @@ describe('channel health cards', () => {
     await wrapper.setProps({ showIntelligenceRounds: true })
     expect(wrapper.get('[data-testid=intelligence-rounds]').text()).toContain(zhCommon.common.loading)
     expect(fetchRounds).not.toHaveBeenCalled()
+    expect(fetchProbes).not.toHaveBeenCalled()
     await wrapper.setProps({
       intelligenceDirectoryMessage: undefined,
       intelligenceGroups: [
@@ -256,11 +258,14 @@ describe('channel health cards', () => {
     }
     expect(fetchRounds).toHaveBeenCalledTimes(1)
     expect(fetchRounds).toHaveBeenCalledWith(7, 'model-a', expect.any(AbortSignal))
+    expect(fetchProbes).toHaveBeenCalledTimes(1)
+    expect(fetchProbes).toHaveBeenCalledWith(7, 'model-a', expect.any(AbortSignal))
     expect(wrapper.find('[data-testid=pelican-gallery-open]').exists()).toBe(false)
     await wrapper.setProps({ showIntelligenceRounds: false })
     expect(wrapper.find('[data-testid=intelligence-rounds]').exists()).toBe(false)
     wrapper.unmount()
     fetchRounds.mockRestore()
+    fetchProbes.mockRestore()
   })
 
 })

@@ -35,3 +35,21 @@ func TestScheduledTestPublicVotingPolicyFieldsInvalidateRound(t *testing.T) {
 	current.Rules[0].RequiredPass = true
 	require.False(t, protectionConfigSamePolicy(old, current))
 }
+
+func TestScheduledTestIndependentIntelligenceProbesPreservePolicy(t *testing.T) {
+	original := service.IntelligencePolicy{Version: "v1", AutoIsolate: true, RecoveryPasses: 2,
+		FingerprintProbeEnabled: true, FingerprintIntervalHours: 24, CapabilityIntervalHours: 168}
+	changed := original
+	before := service.ScheduledTestProtectionConfig{Intelligence: &original}
+	after := service.ScheduledTestProtectionConfig{Intelligence: &changed}
+	changed.FingerprintIntervalHours = 48
+	require.True(t, protectionConfigSamePolicy(before, after))
+	changed.FingerprintProbeEnabled = false
+	changed.CapabilityProbeEnabled = true
+	changed.CapabilityIntervalHours = 12
+	require.True(t, protectionConfigSamePolicy(before, after))
+	require.Equal(t, 24, original.FingerprintIntervalHours)
+	require.Equal(t, 12, changed.CapabilityIntervalHours)
+	changed.RecoveryPasses++
+	require.False(t, protectionConfigSamePolicy(before, after))
+}

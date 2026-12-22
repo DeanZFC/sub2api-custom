@@ -240,7 +240,7 @@ describe('intelligence monitoring policy', () => {
     await w.get('[data-intelligence-effort]').setValue('medium')
     await flushPromises()
     expect(w.text()).toContain('答错一次或连续三轮返回 HTTP 429')
-    expect(w.text()).not.toContain('行为指纹')
+    expect(w.text()).toContain('行为指纹')
     expect(w.text()).not.toContain('Codex 状态')
     await w.get('[role="switch"]').trigger('click')
     expect(w.text()).toContain('也会影响 Other')
@@ -278,6 +278,51 @@ describe('intelligence monitoring policy', () => {
     expect(api.create.mock.calls[0][0]).not.toHaveProperty('excluded_account_ids')
     expect(w.emitted('changed')).toHaveLength(1)
     expect(w.find('[role="dialog"]').exists()).toBe(false)
+    w.unmount()
+  })
+  it('configures independent diagnostic probes, estimates their traffic and validates enabled intervals', async () => {
+    const w = mountPanel()
+    await w.get('[data-new-policy]').trigger('click')
+    await w.get('input[value="1"]').setValue(true)
+    await flushPromises()
+    await w.get('input[value="gpt-a"]').setValue(true)
+    await flushPromises()
+    const fingerprint = w.get('#intelligence-fingerprint-probe')
+    const capability = w.get('#intelligence-capability-probe')
+    expect(w.text()).toContain('3 份有效样本')
+    expect(w.text()).toContain('相对置信度达到 75%')
+    expect(fingerprint.attributes('aria-checked')).toBe('false')
+    expect(w.get<HTMLInputElement>('[data-fingerprint-interval]').element.disabled).toBe(true)
+    expect(w.get<HTMLInputElement>('[data-capability-interval]').element.disabled).toBe(true)
+    await fingerprint.trigger('click')
+    await capability.trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('新增诊断请求约 13.7 次 / 天')
+    const invalid = w.get<HTMLInputElement>('[data-fingerprint-interval]')
+    await invalid.setValue('0')
+    expect(w.get('[data-save-policy]').attributes('disabled')).toBeDefined()
+    await invalid.setValue('24')
+    await w.get('[data-capability-interval]').setValue('168')
+    api.create.mockResolvedValue({
+      ...plan,
+      protection: { ...plan.protection!, intelligence: {
+        ...plan.protection!.intelligence,
+        fingerprint_probe_enabled: true,
+        fingerprint_interval_hours: 24,
+        capability_probe_enabled: true,
+        capability_interval_hours: 168,
+      } },
+    })
+    await w.get('[data-save-policy]').trigger('click')
+    await flushPromises()
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
+      protection: expect.objectContaining({ intelligence: expect.objectContaining({
+        fingerprint_probe_enabled: true,
+        fingerprint_interval_hours: 24,
+        capability_probe_enabled: true,
+        capability_interval_hours: 168,
+      }) }),
+    }))
     w.unmount()
   })
   it('keeps a failed edit in the dialog and updates the list only after a successful retry', async () => {
@@ -491,6 +536,27 @@ describe('intelligence monitoring policy', () => {
     await w.get('[data-close-dialog]').trigger('click')
     expect(w.findAll('[data-policy-id]')).toHaveLength(2)
     expect(w.findComponent(IntelligencePolicyResults).exists()).toBe(false)
+    w.unmount()
+  })
+  it('shows inconclusive fingerprints as normal while retaining the original diagnostic evidence', async () => {
+    const probe = {
+      id: 1, account_id: 9, account_name: 'OpenAI', model: 'gpt-a', kind: 'fingerprint',
+      status: 'pass', finished_at: '2026-10-27T12:00:10Z',
+    }
+    api.overview.mockResolvedValueOnce({ states: [], results: [], probes: [
+      { ...probe, reason: 'reference analysis failed', detail: { status: 'unknown' } },
+      { ...probe, id: 2, status: 'fail' },
+      { ...probe, id: 3, kind: 'capability' },
+    ] })
+    const w = mount(IntelligencePolicyResults, {
+      props: { plan, refreshKey: 0 },
+      global: { plugins: [i18n()], stubs: { BaseDialog: true } },
+    })
+    await flushPromises()
+    const rows = w.get('[data-testid=intelligence-probe-results]').findAll('li')
+    expect(rows.map(row => row.get('.badge').text())).toEqual(['正常', '异常', '通过'])
+    expect(rows[0].text()).toContain('reference analysis failed')
+    expect(rows[0].get('pre').text()).toContain('"status": "unknown"')
     w.unmount()
   })
   it('requires confirmation to release only the selected account-model hold in this plan', async () => {

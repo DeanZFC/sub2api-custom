@@ -238,6 +238,12 @@
         </p>
       </div>
 
+      <OpenAIFreeTierCostField
+        v-if="allOpenAIPassthroughCapable"
+        v-model="openAIFreeTierCost"
+        bulk
+      />
+
       <!-- OpenAI API Key ignore default service_tier downgrade -->
       <div
         v-if="allOpenAIAPIKey"
@@ -1689,6 +1695,7 @@ import {
   type HeaderOverrideRow
 } from '@/components/account/credentialsBuilder'
 import GrokBaseUrlPresets from '@/components/account/GrokBaseUrlPresets.vue'
+import OpenAIFreeTierCostField from '@/components/account/OpenAIFreeTierCostField.vue'
 import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
 import {
   OPENAI_IMAGE_SIZE_TIERS,
@@ -1696,7 +1703,10 @@ import {
   openAIImageSizeTiersPayload,
   type OpenAIImageSizeTier
 } from '@/components/account/openaiImageSizeTiers'
-import { OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY } from '@/components/account/openaiServiceTierBilling'
+import {
+  OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY,
+  type OpenAIFreeTierCost
+} from '@/components/account/openaiServiceTierBilling'
 import {
   OPENAI_WS_MODE_CTX_POOL,
   OPENAI_WS_MODE_OFF,
@@ -1907,6 +1917,10 @@ const openaiPassthroughModelFilterEnabled = ref(false)
 // Codex namespace 工具摊平兼容开关（仅 OAuth），缺省关闭即原样保留
 const openaiFlattenNamespacesEnabled = ref(false)
 const openAILongContextBillingEnabled = ref(false)
+const openAIFreeTierCost = ref<OpenAIFreeTierCost>({})
+const applyOpenAIFreeTierCost = computed(
+  () => allOpenAIPassthroughCapable.value && Object.keys(openAIFreeTierCost.value).length > 0
+)
 const openAIIgnoreDefaultServiceTierDowngradeEnabled = ref(false)
 const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([...OPENAI_IMAGE_SIZE_TIERS])
 const openAIEndpointCapabilities = ref<OpenAIEndpointCapability[]>([
@@ -2252,6 +2266,10 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     extra.openai_long_context_billing_enabled = openAILongContextBillingEnabled.value
   }
 
+  if (applyOpenAIFreeTierCost.value) {
+    Object.assign(ensureExtra(), openAIFreeTierCost.value)
+  }
+
   if (applyOpenAIIgnoreDefaultServiceTierDowngrade) {
     const extra = ensureExtra()
     extra[OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY] =
@@ -2492,6 +2510,7 @@ const handleSubmit = async () => {
     (enableOpenAIPassthroughModelFilter.value && allOpenAIPassthroughCapable.value) ||
     enableOpenAIFlattenNamespaces.value ||
     (enableOpenAILongContextBilling.value && allOpenAIPassthroughCapable.value) ||
+    applyOpenAIFreeTierCost.value ||
     (enableOpenAIIgnoreDefaultServiceTierDowngrade.value && allOpenAIAPIKey.value) ||
     (enableOpenAIImageSizeTiers.value && allOpenAIPassthroughCapable.value) ||
     (enableOpenAIEndpointCapabilities.value && allOpenAIAPIKey.value) ||
@@ -2614,7 +2633,7 @@ const submitBulkUpdate = async (baseUpdates: Record<string, unknown>) => {
       appStore.showError(t('admin.accounts.bulkEdit.rateSyncConflict', {
         count: error.metadata?.count ?? 1
       }))
-    } else if (error.reason === 'OPENAI_LONG_CONTEXT_PARENT_REQUIRED') {
+    } else if (error.reason === 'OPENAI_LONG_CONTEXT_PARENT_REQUIRED' || error.reason === 'OPENAI_FREE_SERVICE_TIER_COST_INHERITED') {
       appStore.showError(t('admin.accounts.bulkEdit.longContextParentRequired'))
     } else {
       appStore.showError(error.message || t('admin.accounts.bulkEdit.failed'))
@@ -2683,6 +2702,7 @@ watch(
       openaiPassthroughModelFilterEnabled.value = false
       openaiFlattenNamespacesEnabled.value = false
       openAILongContextBillingEnabled.value = false
+      openAIFreeTierCost.value = {}
       openAIIgnoreDefaultServiceTierDowngradeEnabled.value = false
       openAIImageSizeTiers.value = [...OPENAI_IMAGE_SIZE_TIERS]
       openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']

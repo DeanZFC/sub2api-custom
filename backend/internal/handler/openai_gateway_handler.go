@@ -271,14 +271,6 @@ func newOpenAIModelMappedBodyCache(body []byte, replace openAIModelBodyReplaceFu
 	}
 }
 
-func usageHTTPContext(c *gin.Context) context.Context {
-	ctx := c.Request.Context()
-	if !c.IsWebsocket() && c.Writer.Written() && c.Writer.Status() >= 100 && c.Writer.Status() <= 599 {
-		return service.WithUsageHTTPStatus(ctx, c.Writer.Status())
-	}
-	return ctx
-}
-
 func usageRecordContext(parent context.Context, base context.Context) context.Context {
 	if base == nil {
 		base = context.Background()
@@ -300,6 +292,9 @@ func usageRecordContext(parent context.Context, base context.Context) context.Co
 	}
 	if status := service.UsageHTTPStatus(parent); status != nil {
 		base = service.WithUsageHTTPStatus(base, *status)
+	}
+	if ms := service.UsageRequestDurationMs(parent); ms != nil {
+		base = service.WithUsageRequestDurationMs(base, *ms)
 	}
 	base = service.CopyAPIKeyFallbackSubscription(parent, base)
 	return base
@@ -3260,6 +3255,10 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 		return
 	}
 	firstTurnStartedAt := time.Now()
+	// Keep receipt time across account switches, which restart the proxy's
+	// turn numbering. Only an actual new client frame resets the clock.
+	var wsRequestStart atomic.Pointer[time.Time]
+	wsRequestStart.Store(&firstTurnStartedAt)
 	if msgType != coderws.MessageText && msgType != coderws.MessageBinary {
 		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "unsupported websocket message type")
 		return
@@ -3889,6 +3888,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 			ClientLifecycleContext:      clientLifecycleCtx,
 			InitialRequestModel:         reqModel,
 			InitialTurnStartedAt:        firstTurnStartedAt,
+			NextRequestReceived:         func(at time.Time) { wsRequestStart.Store(&at) },
 			MaxReasoningEffort:          maxReasoningEffort,
 			MaxReasoningEffortOverLimit: maxReasoningEffortOverLimit,
 			ReasoningEffortMappings:     reasoningEffortMappings,
@@ -4154,6 +4154,9 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				cyberBlocked := service.GetOpsCyberPolicy(c) != nil
 				nativeV2 := service.HasCompactionTriggerInInput(cyberBlockBody)
 				turnUsageCtx := service.WithAPIKeyForUsageContext(ctx, turnBillingAPIKey)
+				if start := wsRequestStart.Swap(nil); start != nil && !result.ClientDisconnect && !result.WSResponseWrittenAt.Before(*start) {
+					turnUsageCtx = service.WithUsageRequestDurationMs(turnUsageCtx, int(result.WSResponseWrittenAt.Sub(*start).Milliseconds()))
+				}
 				h.submitOpenAIUsageRecordTask(turnUsageCtx, result, func(taskCtx context.Context) {
 					if err := h.gatewayService.RecordUsage(taskCtx, &service.OpenAIRecordUsageInput{
 						Result:             result,

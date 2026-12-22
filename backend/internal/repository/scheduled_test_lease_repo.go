@@ -64,16 +64,29 @@ func (r *scheduledTestPlanRepository) ClaimExecution(ctx context.Context, plan *
 	// transaction or dedicated connection across paid upstream requests.
 	var enabled bool
 	var next sql.NullTime
-	var now time.Time
-	if err = tx.QueryRowContext(ctx, `SELECT enabled,next_run_at,clock_timestamp() FROM scheduled_test_plans WHERE id=$1 FOR UPDATE`, plan.ID).Scan(&enabled, &next, &now); err != nil {
+	var updated, now time.Time
+	if err = tx.QueryRowContext(ctx, `SELECT enabled,next_run_at,updated_at,clock_timestamp() FROM scheduled_test_plans WHERE id=$1 FOR UPDATE`, plan.ID).Scan(&enabled, &next, &updated, &now); err != nil {
 		return false, err
 	}
-	if automatic && plan.IntelligenceRetest {
+	if automatic {
 		if !enabled {
 			return false, nil
 		}
-	} else if automatic && (!enabled || !next.Valid || next.Time.After(now) || plan.NextRunAt == nil || !next.Time.Equal(plan.NextRunAt.Round(time.Microsecond))) {
-		return false, nil
+		// Probe settings can change without rotating the isolation policy version.
+		// Don't launch a stale probe configuration alongside any kind of run.
+		if cfg := plan.Protection.Intelligence; cfg != nil && (cfg.FingerprintProbeEnabled || cfg.CapabilityProbeEnabled) && !updated.Equal(plan.UpdatedAt) {
+			return false, nil
+		}
+		if plan.IntelligenceProbeOnly {
+			// Another worker may have recorded the last due result since discovery.
+			// The regular cron deadline is unrelated to these per-target intervals.
+			due, err := hasDueIntelligenceProbes(ctx, tx, plan.ID, now)
+			if err != nil || !due {
+				return false, err
+			}
+		} else if !plan.IntelligenceRetest && (!next.Valid || next.Time.After(now) || plan.NextRunAt == nil || !next.Time.Equal(plan.NextRunAt.Round(time.Microsecond))) {
+			return false, nil
+		}
 	}
 	// Close abandoned work without treating it as quality evidence or replaying
 	// the original paid request. A later round starts with a fresh snapshot.

@@ -219,11 +219,11 @@ async function submitApiKeyAccount(
   return wrapper
 }
 
-async function openCodexImportStep(toggleClicks = 0) {
+async function openCodexImportStep(toggleClicks = 0, toggle = 'openai-long-context-billing-toggle') {
   const wrapper = mountModal()
   await selectButtonByText(wrapper, 'OpenAI')
   for (let click = 0; click < toggleClicks; click += 1) {
-    await wrapper.get('[data-testid="openai-long-context-billing-toggle"]').trigger('click')
+    await wrapper.get(`[data-testid="${toggle}"]`).trigger('click')
   }
   await wrapper.get('form#create-account-form input[type="text"]').setValue('Codex import')
   await wrapper.get('form#create-account-form').trigger('submit.prevent')
@@ -377,6 +377,8 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     await wrapper.get('[data-testid="select-pricing-groups"]').trigger('click')
 
     expect(wrapper.find('[data-testid="openai-long-context-billing-toggle"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="openai-free-fast-cost-toggle"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="openai-free-ultrafast-cost-toggle"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="create-openai-ws-mode"]').exists()).toBe(true)
   })
 
@@ -1095,6 +1097,7 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     expect(agentName.element.required).toBe(true)
     expect(wrapper.get('#siwc-agent-name-error').text()).toBe('')
     await agentName.setValue(input)
+    await wrapper.get('[data-testid="openai-free-ultrafast-cost-toggle"]').trigger('click')
     await wrapper.get('form#create-account-form').trigger('submit.prevent')
     await selectButtonByText(wrapper, 'admin.accounts.oauth.openai.generateAuthUrl')
     await flushPromises()
@@ -1109,7 +1112,10 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
       platform: 'openai',
       type: 'oauth',
       credentials: expect.objectContaining({ oauth_client: 'siwc', siwc_grant: 'test-grant' }),
-      extra: expect.objectContaining({ openai_oauth_responses_websockets_v2_mode: 'passthrough' })
+      extra: expect.objectContaining({
+        openai_oauth_responses_websockets_v2_mode: 'passthrough',
+        openai_free_ultrafast_cost_enabled: true
+      })
     }))
     wrapper.unmount()
   })
@@ -1186,11 +1192,28 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     expect(createAccountMock.mock.calls[0]?.[0]?.extra?.openai_long_context_billing_enabled).toBe(true)
   })
 
+  it('saves upstream free Fast and UltraFast cost switches independently', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await selectButtonByText(wrapper, 'API Key')
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('free tier account')
+    await wrapper.get('form#create-account-form input[type="password"]').setValue('test-api-key')
+
+    await wrapper.get('[data-testid="openai-free-fast-cost-toggle"]').trigger('click')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(createAccountMock.mock.calls[0]?.[0]?.extra?.openai_free_fast_cost_enabled).toBe(true)
+    expect(createAccountMock.mock.calls[0]?.[0]?.extra).not.toHaveProperty('openai_free_ultrafast_cost_enabled')
+  })
+
   it('omits the OpenAI setting for non-OpenAI account creation', async () => {
     await submitApiKeyAccount('anthropic')
 
     expect(createAccountMock).toHaveBeenCalledTimes(1)
     expect(createAccountMock.mock.calls[0]?.[0]?.extra?.openai_long_context_billing_enabled).toBeUndefined()
+    expect(createAccountMock.mock.calls[0]?.[0]?.extra?.openai_free_fast_cost_enabled).toBeUndefined()
+    expect(createAccountMock.mock.calls[0]?.[0]?.extra?.openai_free_ultrafast_cost_enabled).toBeUndefined()
     // 上游倍率探测已放宽到全部 API-key 平台：非 OpenAI 平台与 OpenAI 一致，默认开启。
     expect(createAccountMock.mock.calls[0]?.[0]?.upstream_billing_probe_enabled).toBe(true)
   })
@@ -1270,6 +1293,26 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     expect(createOpenAICodexPATMock).toHaveBeenCalledTimes(1)
     expect(createOpenAICodexPATMock.mock.calls[0]?.[0]?.rate_limit_429_retry_count).toBeUndefined()
     expect(createOpenAICodexPATMock.mock.calls[0]?.[0]?.extra?.openai_long_context_billing_enabled).toBeUndefined()
+  })
+
+  it('only sends the selected upstream free tier on Codex session import', async () => {
+    const wrapper = await openCodexImportStep(1, 'openai-free-ultrafast-cost-toggle')
+    await wrapper.get('[data-testid="import-codex-session"]').trigger('click')
+    await flushPromises()
+
+    const extra = importCodexSessionMock.mock.calls[0]?.[0]?.extra
+    expect(extra).toHaveProperty('openai_free_ultrafast_cost_enabled', true)
+    expect(extra).not.toHaveProperty('openai_free_fast_cost_enabled')
+  })
+
+  it('distinguishes an explicit opt-out from an untouched tier on Codex PAT import', async () => {
+    const wrapper = await openCodexImportStep(2, 'openai-free-fast-cost-toggle')
+    await wrapper.get('[data-testid="import-codex-pat"]').trigger('click')
+    await flushPromises()
+
+    const extra = createOpenAICodexPATMock.mock.calls[0]?.[0]?.extra
+    expect(extra).toHaveProperty('openai_free_fast_cost_enabled', false)
+    expect(extra).not.toHaveProperty('openai_free_ultrafast_cost_enabled')
   })
 
   it('sends explicit true for Codex session import after the toggle is enabled', async () => {

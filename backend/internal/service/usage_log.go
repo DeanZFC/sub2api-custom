@@ -205,6 +205,7 @@ type UsageLog struct {
 	NativeCompactionV2 bool
 	DurationMs         *int
 	FirstTokenMs       *int
+	RequestDurationMs  *int `json:"-"` // Gateway receipt through response delivery, when measured. Admin only.
 	UserAgent          *string
 	IPAddress          *string
 	// SessionID is the explicit client-provided request correlation identifier

@@ -288,6 +288,44 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 	require.EqualValues(t, 3, id(`SELECT count(*) FROM quality_probe_attempts WHERE intelligence_probe AND account_id=ANY($1)`, pq.Array([]int64{both, private, imageOnly})))
 
 	up.paths = map[int64]string{}
+	t.Run("independent fingerprint usage and account state", func(t *testing.T) {
+		first, second := group(false), group(true)
+		groupIDs = append(groupIDs, first, second)
+		shared, unauthorized, throttled := account(), account(), account()
+		accountIDs = append(accountIDs, shared, unauthorized, throttled)
+		exec(`INSERT INTO account_groups(account_id,group_id) VALUES($1,$4),($1,$5),($2,$4),($3,$4)`, shared, unauthorized, throttled, first, second)
+		up.replies[shared] = []intelligenceTestReply{correct, correct, correct}
+		up.replies[unauthorized] = []intelligenceTestReply{{http.StatusUnauthorized, `{"error":{"message":"unauthorized"}}`}}
+		up.replies[throttled] = []intelligenceTestReply{limited}
+		probe, err := svc.CreatePlan(ctx, &service.ScheduledTestPlan{
+			GroupIDs: []int64{first, second}, ModelIDs: []string{"gpt-5.4"}, Enabled: true,
+			Protection: service.ScheduledTestProtectionConfig{Intelligence: &service.IntelligencePolicy{
+				AutoIsolate: true, FingerprintProbeEnabled: true, FingerprintIntervalHours: 24,
+			}},
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { exec(`DELETE FROM scheduled_test_plans WHERE id=$1`, probe.ID) })
+		probe.IntelligenceProbeOnly = true
+		runner.RunPlanNow(ctx, probe)
+		runner.RunPlanNow(ctx, probe) // No duplicate requests during this interval.
+		require.Equal(t, 3, up.calls[shared])
+		require.Equal(t, 1, up.calls[unauthorized])
+		require.Equal(t, 1, up.calls[throttled])
+		ids := pq.Array([]int64{shared, unauthorized, throttled})
+		require.EqualValues(t, 3, id(`SELECT count(*) FROM accounts WHERE id=ANY($1) AND status='active' AND rate_limit_reset_at IS NULL`, ids))
+		require.EqualValues(t, 5, id(`SELECT count(*) FROM quality_probe_attempts WHERE intelligence_probe AND account_id=ANY($1)`, ids))
+		require.EqualValues(t, 5, id(`SELECT count(*) FROM usage_logs WHERE account_id=ANY($1) AND actual_cost=0 AND user_id IS NULL AND api_key_id IS NULL`, ids))
+		require.EqualValues(t, 3, id(`SELECT count(*) FROM usage_logs WHERE account_id=$1 AND group_id=$2 AND input_tokens=20 AND output_tokens=10 AND total_cost>0`, shared, first))
+		got, err := svc.IntelligenceOverview(ctx, probe.ID)
+		require.NoError(t, err)
+		require.Empty(t, got.Results)
+		require.Empty(t, got.States)
+		require.Len(t, got.Probes, 4) // One observation for each account/group binding.
+		for _, observation := range got.Probes {
+			require.Equal(t, "pass", observation.Status)
+			require.NotEmpty(t, observation.Reason)
+		}
+	})
 	for _, tc := range []struct{ platform, model, path string }{
 		{"anthropic", "claude-sonnet-4-5", "/messages"},
 		{"gemini", "gemini-2.5-flash", "/gemini-2.5-flash:streamGenerateContent"},
@@ -364,6 +402,22 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 	}
 
 	checkState(private, "confirmed", 0, 30, "quality_paused")
+	t.Run("diagnostic settings preserve isolation and recovery", func(t *testing.T) {
+		current, err := svc.GetPlan(ctx, plan.ID)
+		require.NoError(t, err)
+		version := current.Protection.Intelligence.Version
+		for _, hours := range []int{24, 48, 0} {
+			cfg := current.Protection.Intelligence
+			cfg.FingerprintProbeEnabled = hours > 0
+			cfg.FingerprintIntervalHours = hours
+			current, err = svc.UpdatePlan(ctx, current)
+			require.NoError(t, err)
+			require.Equal(t, hours, current.Protection.Intelligence.FingerprintIntervalHours)
+			require.Equal(t, version, current.Protection.Intelligence.Version)
+			require.Equal(t, initialRound, activeHold(private).HoldRound)
+			checkState(private, "confirmed", 0, 30, "quality_paused")
+		}
+	})
 	advance()
 	run(false)
 	checkState(private, "pass", 1, 5, "quality_paused")

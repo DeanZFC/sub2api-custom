@@ -329,6 +329,9 @@ func (s *adminServiceImpl) DuplicateAccount(ctx context.Context, id int64, actor
 		SkipDefaultGroupBind:  true,
 		SkipMixedChannelCheck: true,
 	}
+	if err := ValidateOpenAIFreeServiceTierCostExtra(input.Platform, input.Extra); err != nil {
+		return nil, err
+	}
 	accountExtra, err := normalizeOpenAILongContextBillingExtra(input.Platform, input.Extra)
 	if err != nil {
 		return nil, fmt.Errorf("normalize duplicate account extra: %w", err)
@@ -398,6 +401,38 @@ func ValidateOpenAILongContextBillingExtra(platform string, extra map[string]any
 			"OPENAI_LONG_CONTEXT_BILLING_INVALID",
 			"openai_long_context_billing_enabled must be a boolean",
 		)
+	}
+	return nil
+}
+
+// ValidateOpenAIFreeServiceTierCostExtra validates optional account cost flags.
+func ValidateOpenAIFreeServiceTierCostExtra(platform string, extra map[string]any) error {
+	if platform != PlatformOpenAI {
+		return nil
+	}
+	for _, key := range []string{OpenAIFreeFastCostEnabledKey, OpenAIFreeUltrafastCostEnabledKey} {
+		if value, exists := extra[key]; exists {
+			if _, ok := value.(bool); !ok {
+				return infraerrors.BadRequest("OPENAI_FREE_SERVICE_TIER_COST_INVALID", key+" must be a boolean")
+			}
+		}
+	}
+	return nil
+}
+
+func hasOpenAIFreeServiceTierCostExtra(extra map[string]any) bool {
+	_, fast := extra[OpenAIFreeFastCostEnabledKey]
+	_, ultrafast := extra[OpenAIFreeUltrafastCostEnabledKey]
+	return fast || ultrafast
+}
+
+// ValidateOpenAIFreeServiceTierCostUpdate checks writes before any credential or extra changes.
+func ValidateOpenAIFreeServiceTierCostUpdate(account *Account, extra map[string]any) error {
+	if err := ValidateOpenAIFreeServiceTierCostExtra(account.Platform, extra); err != nil {
+		return err
+	}
+	if account.IsOpenAI() && account.IsCredentialShadow() && hasOpenAIFreeServiceTierCostExtra(extra) {
+		return infraerrors.BadRequest("OPENAI_FREE_SERVICE_TIER_COST_INHERITED", "configure Fast and UltraFast costs on the parent account")
 	}
 	return nil
 }
@@ -621,6 +656,9 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 			input.ProxyID = &ids[0]
 		}
 	}
+	if err := ValidateOpenAIFreeServiceTierCostExtra(input.Platform, input.Extra); err != nil {
+		return nil, err
+	}
 	if err := prepareSIWCCreate(ctx, input); err != nil {
 		return nil, err
 	}
@@ -757,6 +795,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if input.ChannelTagID != nil && account.IsCredentialShadow() {
 		return nil, infraerrors.BadRequest("CHANNEL_TAG_INHERITED", "影子账号的渠道标签跟随母账号，请修改母账号")
 	}
+	if err := ValidateOpenAIFreeServiceTierCostUpdate(account, input.Extra); err != nil {
+		return nil, err
+	}
 	if err := prepareSIWCUpdate(ctx, account, input); err != nil {
 		return nil, err
 	}
@@ -778,6 +819,17 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		normalizedExtra, err = normalizeOpenAILongContextBillingUpdateExtra(account, input)
 		if err != nil {
 			return nil, err
+		}
+		// Older clients and credential imports may submit a replacement extra
+		// object without knowing either cost flag. Preserve each independently.
+		if account.IsOpenAI() && !account.IsCredentialShadow() {
+			for _, key := range []string{OpenAIFreeFastCostEnabledKey, OpenAIFreeUltrafastCostEnabledKey} {
+				if _, provided := input.Extra[key]; !provided {
+					if current, ok := account.Extra[key].(bool); ok {
+						normalizedExtra[key] = current
+					}
+				}
+			}
 		}
 		normalizedExtra, err = normalizeGrokMediaEligibilityUpdateExtra(account, input, normalizedExtra)
 		if err != nil {
@@ -1229,6 +1281,15 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 			return err
 		}
 		if err := ValidateOpenAILongContextBillingExtra(account.Platform, updates); err != nil {
+			return err
+		}
+	}
+	if hasOpenAIFreeServiceTierCostExtra(updates) {
+		account, err := loadAccount()
+		if err != nil {
+			return err
+		}
+		if err := ValidateOpenAIFreeServiceTierCostUpdate(account, updates); err != nil {
 			return err
 		}
 	}

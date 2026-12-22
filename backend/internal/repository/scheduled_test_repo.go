@@ -106,11 +106,26 @@ func (r *scheduledTestPlanRepository) ListByAccountID(ctx context.Context, accou
 	return scanPlans(rows)
 }
 
+const intelligenceProbeDuePlan = `EXISTS (
+ SELECT 1 FROM accounts a JOIN account_groups ag ON ag.account_id=a.id AND ag.group_id=ANY(p.group_ids)
+ JOIN groups g ON g.id=ag.group_id AND g.deleted_at IS NULL AND g.status='active'
+ CROSS JOIN LATERAL unnest(CASE WHEN cardinality(p.model_ids)>0 THEN p.model_ids ELSE ARRAY[p.model_id] END) m(model)
+ WHERE a.deleted_at IS NULL AND a.schedulable AND a.status IN ('active','quality_paused') AND NOT(a.id=ANY(p.excluded_account_ids))
+ AND (
+  ((p.protection->'intelligence'->>'fingerprint_probe_enabled')::boolean IS TRUE AND NOT EXISTS (
+   SELECT 1 FROM intelligence_probe_results x WHERE x.plan_id=p.id AND x.account_id=a.id AND x.group_id=ag.group_id AND x.model=m.model AND x.kind='fingerprint'
+    AND x.finished_at > $1::timestamptz - make_interval(hours => COALESCE(NULLIF(p.protection->'intelligence'->>'fingerprint_interval_hours','')::int,24))))
+  OR ((p.protection->'intelligence'->>'capability_probe_enabled')::boolean IS TRUE AND NOT EXISTS (
+   SELECT 1 FROM intelligence_probe_results x WHERE x.plan_id=p.id AND x.account_id=a.id AND x.group_id=ag.group_id AND x.model=m.model AND x.kind='capability'
+    AND x.finished_at > $1::timestamptz - make_interval(hours => COALESCE(NULLIF(p.protection->'intelligence'->>'capability_interval_hours','')::int,168))))
+ )
+)`
+
 func (r *scheduledTestPlanRepository) ListDue(ctx context.Context, now time.Time) ([]*service.ScheduledTestPlan, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, name, sort_order, account_id, group_id, test_definition_id, test_type, target_mode, model_id, reasoning_effort, cron_expression, enabled, max_results, auto_recover, last_run_at, next_run_at, created_at, updated_at, test_definition_ids, protection, group_ids, migration_note, schedule_config, excluded_account_ids, model_ids
 		FROM scheduled_test_plans p
-		WHERE enabled AND (next_run_at <= $1 OR (jsonb_typeof(protection->'intelligence')='object' AND EXISTS(SELECT 1`+intelligenceDueFrom+`)))
+		WHERE enabled AND (next_run_at <= $1 OR (jsonb_typeof(protection->'intelligence')='object' AND EXISTS(SELECT 1`+intelligenceDueFrom+`)) OR (jsonb_typeof(protection->'intelligence')='object' AND `+intelligenceProbeDuePlan+`))
 		ORDER BY next_run_at ASC
 	`, now)
 	if err != nil {

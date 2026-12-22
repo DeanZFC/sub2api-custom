@@ -830,8 +830,8 @@ export default {
         noFieldsSelected: '请至少选择一个要更新的字段',
         rateSyncWarning: '已开启上游倍率同步的账号不能批量手工修改倍率，请先在账号编辑页关闭同步。',
         rateSyncConflict: '无法修改账号倍率：{count} 个目标账号已开启上游倍率同步。',
-        longContextShadowHint: '长上下文计费归母账号所有。选中的影子账号仍跟随母账号，筛选全量目标时同样如此。',
-        longContextParentRequired: '选中的账号全部是影子账号，请选择母账号修改长上下文计费。',
+        longContextShadowHint: '影子账号的长上下文计费和免费档位均跟随母账号，按筛选条件批量修改时也一样。',
+        longContextParentRequired: '选中的账号全部是影子账号，请选择母账号修改上游计费设置。',
         mixedPlatformWarning: '所选账号跨越多个平台（{platforms}）。显示的模型映射预设为合并结果——请确保映射对每个平台都适用。'
       },
       bulkDeleteTitle: '批量删除账号',
@@ -944,11 +944,14 @@ export default {
           '默认关闭：/responses 上的 namespace 工具声明原样转发，这正是 ChatGPT Codex 后端期望的形态。仅当该 OAuth 账号指向不认识 namespace 的兼容上游时才开启——摊平会把工具改名为 namespace__tool，使按 functions.<命名空间>.<工具> 寻址的模型（如 gpt-5.6 多智能体）无法调用。压缩（compact）请求不受该开关影响，始终摊平。',
         longContextBilling: 'API 长上下文计费',
         longContextBillingDesc: '默认关闭。仅当该账号的上游会按模型阈值收取 OpenAI API 长上下文费率时开启。',
-        ignoreDefaultServiceTierDowngrade: '忽略上游 default 档位降级（兼容设置）',
+        freeFastCost: '上游免费 Fast',
+        freeUltrafastCost: '上游免费 UltraFast',
+        freeTierCostDesc: '开启后，对应档位的上游成本按 Standard 统计，分组和用户计费不变。',
+        ignoreDefaultServiceTierDowngrade: '忽略上游 default 档位降级',
         ignoreDefaultServiceTierDowngradeDesc:
-          '本定制版始终按最终出站请求的档位计费。上游返回 default 或 flex 不会改变计费档位。',
+          '默认关闭。仅对自定义地址生效。若 Codex 中转始终回显 service_tier=default，开启后按出站 Fast / Ultrafast 档位计费。仍接受显式 flex 降级，不会升档。直连 OpenAI 官方 API 时始终按实际档位结算。',
         ignoreDefaultServiceTierDowngradeCustomBaseUrlHint:
-          '该开关仅保存官方版的中转配置，不影响本定制版计费。',
+          '检测到自定义 Base URL：如果该上游后端为第三方或自建 Codex 账号池，建议开启此开关，避免 Fast / Ultrafast 请求被降级按 Standard 计费。',
         responsesWebsocketsV2: 'Responses WebSocket v2',
         responsesWebsocketsV2Desc:
           '默认关闭。开启后可启用 responses_websockets_v2 协议能力（受网关全局开关与账号类型开关约束）。',

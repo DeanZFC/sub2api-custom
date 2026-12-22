@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  getGroupOpenAIServiceTier,
-  groupOpenAIServiceTierToAPI,
+  getGroupForcedOpenAIFast,
+  getGroupForcedOpenAIUltrafast,
+  groupOpenAIFastFlagsToAPI,
   normalizeGroupOpenAIFast,
   supportsGroupOpenAIFast,
 } from "../groupsOpenAIFast";
@@ -23,58 +24,35 @@ describe("groupsOpenAIFast", () => {
     expect(normalizeGroupOpenAIFast("openai", false)).toBe(false);
   });
 
-  it("reads legacy flags and gives a nonempty explicit tier precedence", () => {
-    expect(getGroupOpenAIServiceTier({ platform: "openai", force_openai_fast: true })).toBe("priority");
-    expect(getGroupOpenAIServiceTier({ platform: "openai", force_openai_fast: true, force_openai_service_tier: "" })).toBe("priority");
-    expect(getGroupOpenAIServiceTier({ platform: "openai", force_openai_fast: true, force_openai_service_tier: "ultrafast" })).toBe("ultrafast");
+  it("reads the two independent official flags", () => {
+    expect(getGroupForcedOpenAIFast({ platform: "openai", force_openai_fast: true })).toBe(true);
+    expect(getGroupForcedOpenAIUltrafast({ platform: "openai", force_openai_ultrafast: true })).toBe(true);
+    expect(getGroupForcedOpenAIFast({ platform: "openai", force_openai_fast: true, force_openai_service_tier: "ultrafast" })).toBe(false);
+    expect(getGroupForcedOpenAIUltrafast({ platform: "openai", force_openai_ultrafast: true, force_openai_service_tier: "priority" })).toBe(false);
   });
 
-  it("keeps the legacy flag synchronized and clears unsupported platforms", () => {
-    expect(groupOpenAIServiceTierToAPI("openai", "priority")).toEqual({ force_openai_service_tier: "priority", force_openai_fast: true, force_openai_ultrafast: false });
-    expect(groupOpenAIServiceTierToAPI("composite", "ultrafast")).toEqual({ force_openai_service_tier: "ultrafast", force_openai_fast: false, force_openai_ultrafast: true });
-    expect(groupOpenAIServiceTierToAPI("anthropic", "ultrafast")).toEqual({ force_openai_service_tier: "", force_openai_fast: false, force_openai_ultrafast: false });
+  it("maps legacy forced tiers to their corresponding switch when reading", () => {
+    const legacyFast = { platform: "openai", force_openai_service_tier: "priority" as const };
+    expect(getGroupForcedOpenAIFast(legacyFast)).toBe(true);
+    expect(getGroupForcedOpenAIUltrafast(legacyFast)).toBe(false);
+    const legacyUltrafast = { platform: "openai", force_openai_service_tier: "ultrafast" as const };
+    expect(getGroupForcedOpenAIFast(legacyUltrafast)).toBe(false);
+    expect(getGroupForcedOpenAIUltrafast(legacyUltrafast)).toBe(true);
   });
 
-  it("round-trips official Ultra Fast groups and their Fast fallback without losing flags", () => {
-    const officialGroup = { platform: "openai", force_openai_service_tier: "" as const, force_openai_fast: true, force_openai_ultrafast: true };
-    const selected = getGroupOpenAIServiceTier(officialGroup);
-    expect(selected).toBe("ultrafast_with_fast_fallback");
-    expect(groupOpenAIServiceTierToAPI(officialGroup.platform, selected)).toEqual({ force_openai_fast: true, force_openai_ultrafast: true });
-    expect(getGroupOpenAIServiceTier({ ...officialGroup, force_openai_fast: false })).toBe("supported_ultrafast");
-    expect(groupOpenAIServiceTierToAPI("openai", "supported_ultrafast")).toEqual({ force_openai_fast: false, force_openai_ultrafast: true });
-    expect(getGroupOpenAIServiceTier({ ...officialGroup, force_openai_service_tier: "priority" })).toBe("priority");
-    expect(groupOpenAIServiceTierToAPI("openai", "")).toEqual({ force_openai_service_tier: "", force_openai_fast: false, force_openai_ultrafast: false });
-    expect(groupOpenAIServiceTierToAPI("anthropic", selected)).toEqual({ force_openai_service_tier: "", force_openai_fast: false, force_openai_ultrafast: false });
+  it("serializes independent official switches without a legacy tier override", () => {
+    expect(groupOpenAIFastFlagsToAPI("openai", true, true)).toEqual({ force_openai_fast: true, force_openai_ultrafast: true });
+    expect(groupOpenAIFastFlagsToAPI("openai", true, false)).toEqual({ force_openai_fast: true, force_openai_ultrafast: false });
+    expect(groupOpenAIFastFlagsToAPI("anthropic", true, true)).toEqual({ force_openai_fast: false, force_openai_ultrafast: false });
   });
 
-  it("provides localized Ultra Fast switch labels naming the supported models", () => {
+  it("provides localized Fast and Ultra Fast switch labels", () => {
     for (const locale of [zh, en]) {
-      expect(locale.groups.openaiFast).toMatchObject({
-        forceUltrafast: expect.stringContaining("ultrafast"),
-        ultrafastHint: expect.stringContaining("Ultra Fast"),
-      });
-      expect(locale.groups.openaiFast.ultrafastHint).toContain("GPT-6 Astra");
-      expect(locale.groups.openaiFast.ultrafastHint).toContain("GPT-6.1 Sol");
-    }
-  });
-
-  it("provides localized tier labels and states protocol and billing limits", () => {
-    for (const { groups: { openaiFast } } of [zh, en]) {
-      expect(openaiFast).toMatchObject({
-        title: expect.any(String),
-        force: expect.any(String),
-        noForce: expect.any(String),
-        priority: expect.stringContaining("priority"),
-        ultrafast: "Ultrafast",
-        hint: expect.stringContaining("WebSocket"),
-        free: expect.any(String),
-        freeHint: expect.stringContaining("priority"),
-        freeUltrafast: expect.stringContaining("Ultra Fast"),
-        freeUltrafastHint: expect.stringContaining("ultrafast"),
-      });
-      expect(openaiFast.freeHint).toContain("Standard");
-      expect(openaiFast.freeUltrafastHint).toContain("Standard");
-      expect(openaiFast.freeUltrafastHint).toContain(openaiFast.free);
+      expect(locale.groups.openaiFast.force).toEqual(expect.any(String));
+      expect(locale.groups.openaiFast.forceUltrafast).toContain("Ultra Fast");
+      expect(locale.groups.openaiFast.ultrafastHint).toContain("Ultra Fast");
+      expect(locale.groups.openaiFast.free).toContain("Fast");
+      expect(locale.groups.openaiFast.freeUltrafast).toContain("Ultra Fast");
     }
   });
 });

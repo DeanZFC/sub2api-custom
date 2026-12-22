@@ -246,21 +246,37 @@ func TestGroupPetAdoptionAndGroupConversation(t *testing.T) {
 	require.Equal(t, photos[0], photos[len(photos)-1])
 	send("group", "a", "feed-again", "群宠 喂食", groupMessageCreate)
 	require.Contains(t, replies[len(replies)-1].text(), "一分钟")
-	send("group", "b", "feed-other", "群宠 喂食", groupMessageCreate)
+	picture := Attachment{ContentType: "image/png", URL: "https://qq.test/garment"}
+	downloads := 0
+	s.imageDownload = func(_ context.Context, url string) ([]byte, error) {
+		downloads++
+		require.Equal(t, picture.URL, url)
+		return testInputPNG(t), nil
+	}
+	beforePictures, editsBeforePictures := len(replies), len(editPrompts)
+	send("group", "b", "image-only", "", groupMessageCreate, picture)
+	send("group", "b", "image-question", "图里是什么？", groupMessageCreate, picture)
+	send("group", "b", "image-caption", "刚刚试穿了一下", groupMessageCreate, picture)
+	send("group", "b", "image-garment", "图里的蓝色外套", groupMessageCreate, picture)
+	require.Len(t, replies, beforePictures)
+	send("group", "b", "image-at", "<@!bot>", groupAtMessageCreate, picture)
+	send("group", "b", "image-view", "群宠", groupMessageCreate, picture)
+	require.Contains(t, replies[len(replies)-1].text(), "穿搭：基础造型")
+	require.Len(t, editPrompts, editsBeforePictures)
+	send("group", "b", "feed-other", "群宠 喂食", groupMessageCreate, picture)
 	require.Contains(t, replies[len(replies)-1].text(), "85/100")
+	require.Equal(t, 1, editSources[len(editSources)-1])
+	require.Zero(t, downloads)
 	send("group", "b", "wardrobe", "群宠 衣柜 上衣", groupAtMessageCreate)
-	require.Contains(t, replies[len(replies)-1].text(), "直接发一张衣物图")
+	require.Contains(t, replies[len(replies)-1].text(), "「群宠 换装」和一张衣物图")
 	send("group", "b", "wear", "群宠 换上 红色卫衣 蓝跑鞋", groupMessageCreate)
 	require.Contains(t, replies[len(replies)-1].text(), "红色卫衣 蓝跑鞋")
 	require.NotEqual(t, photos[0], photos[len(photos)-1])
 	adopted, err := s.AdminPet(ctx, c.AppID, c.Sandbox, "group")
 	require.NoError(t, err)
 	require.Equal(t, base64.StdEncoding.EncodeToString(adopted.Image), photos[len(photos)-1])
-	s.imageDownload = func(_ context.Context, url string) ([]byte, error) {
-		require.Equal(t, "https://qq.test/garment", url)
-		return testInputPNG(t), nil
-	}
-	send("group", "b", "image-only", "", groupMessageCreate, Attachment{ContentType: "image/png", URL: "https://qq.test/garment"})
+	send("group", "b", "image-outfit", "群宠 换装", groupMessageCreate, picture)
+	require.Equal(t, 1, downloads)
 	require.Contains(t, replies[len(replies)-2].text(), "换衣中")
 	require.Contains(t, replies[len(replies)-1].text(), "群友提供的衣物")
 	require.Equal(t, 2, editSources[len(editSources)-1])

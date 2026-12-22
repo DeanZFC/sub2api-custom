@@ -1533,7 +1533,6 @@ func TestCodexVideoReadBridgeRound2Regressions(t *testing.T) {
 		}))
 		prioCost := usageRepo.lastLog.TotalCost
 		require.NotNil(t, usageRepo.lastLog.AccountStatsCost)
-		prioStats := *usageRepo.lastLog.AccountStatsCost
 
 		// Reference single-turn flex cost:
 		require.NoError(t, svc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{
@@ -1547,7 +1546,8 @@ func TestCodexVideoReadBridgeRound2Regressions(t *testing.T) {
 		flexStats := *usageRepo.lastLog.AccountStatsCost
 		require.Greater(t, prioCost, flexCost)
 
-		// Mixed request sends priority then flex. Both observed tiers disagree.
+		// The OpenAI API-key account uses the public-response tier contract.
+		// Both turns report flex as the served tier, so both settle at flex.
 		require.NoError(t, svc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{
 			Result: &OpenAIForwardResult{
 				RequestID:                   "r_mixed_tiers",
@@ -1567,9 +1567,9 @@ func TestCodexVideoReadBridgeRound2Regressions(t *testing.T) {
 			Account: account,
 		}))
 		mixedLog := usageRepo.lastLog
-		require.InDelta(t, prioCost+flexCost, mixedLog.TotalCost, 1e-9)
+		require.InDelta(t, 2*flexCost, mixedLog.TotalCost, 1e-9)
 		require.NotNil(t, mixedLog.AccountStatsCost)
-		require.InDelta(t, prioStats+flexStats, *mixedLog.AccountStatsCost, 1e-9)
+		require.InDelta(t, 2*flexStats, *mixedLog.AccountStatsCost, 1e-9)
 
 		// Reference single-turn standard cost:
 		require.NoError(t, svc.RecordUsage(context.Background(), &OpenAIRecordUsageInput{

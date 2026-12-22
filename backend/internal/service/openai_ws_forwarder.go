@@ -254,6 +254,9 @@ type OpenAIWSIngressHooks struct {
 	InitialRequestModel string
 	// InitialTurnStartedAt freezes when the first response.create was accepted.
 	InitialTurnStartedAt time.Time
+	// NextRequestReceived records a new client request, excluding inter-turn idle
+	// time. Retries of the same frame do not restart the timer.
+	NextRequestReceived func(time.Time)
 	// MaxReasoningEffort limits explicit reasoning effort values for this WS session.
 	MaxReasoningEffort string
 	// MaxReasoningEffortOverLimit is the access control when an explicit effort

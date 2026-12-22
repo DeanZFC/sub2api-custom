@@ -147,7 +147,7 @@ const UsageFiltersStub = defineComponent({
   template: '<div><span data-test="user-filter-label">{{ userKeyword }}</span><span data-test="account-filter-label">{{ accountKeyword }}</span><slot name="after-reset" /></div>',
 })
 const UsageTableStub = {
-  props: ['columns'],
+  props: { columns: Array, showRequestDuration: Boolean },
   emits: ['userClick'],
   template: '<div data-test="usage-table"><button class="user-click" @click="$emit(\'userClick\', 2)">user</button></div>',
 }
@@ -561,6 +561,7 @@ describe('admin UsageView request ID column visibility', () => {
     await wrapper.vm.$nextTick()
 
     const usageTable = wrapper.findComponent(UsageTableStub)
+    expect(usageTable.props('showRequestDuration')).toBe(true)
     expect(usageTable.props('columns')).not.toEqual(
       expect.arrayContaining([expect.objectContaining({ key: 'request_id' })]),
     )
@@ -896,6 +897,26 @@ describe('admin UsageView Excel export', () => {
 		expect(row.slice(1, 3)).toEqual(['alice@test.com', 'Alice'])
 		expect(row.slice(5, 9)).toEqual(['gpt-5.6-sol', 'gpt-5.5', 'gpt-5.4', 'Yes'])
 		expect(saveAs).toHaveBeenCalledTimes(1)
+	})
+
+	it('exports forwarding and full request time separately in milliseconds, leaving missing totals blank', async () => {
+		exportList.mockResolvedValueOnce({
+			items: [
+				{ duration_ms: 10, request_duration_ms: 35 },
+				{ duration_ms: 20 },
+				{ duration_ms: 0, request_duration_ms: 0 },
+			],
+			total: 3,
+		})
+		const wrapper = mountRouteFilteredUsageView()
+		await (wrapper.vm as any).exportToExcel()
+
+		const headers = aoaToSheet.mock.calls[0][0][0]
+		const forward = headers.indexOf('admin.usage.forwardDuration (ms)')
+		const request = headers.indexOf('admin.usage.requestDuration (ms)')
+		expect(sheetAddAoa.mock.calls[0][1].map(row => [row[forward], row[request]])).toEqual([
+			[10, 35], [20, ''], [0, 0],
+		])
 	})
 
 	it('exports numeric cost components for image and text-only requests', async () => {

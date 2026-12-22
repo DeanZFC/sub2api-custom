@@ -3689,6 +3689,11 @@
         </div>
       </div>
 
+      <OpenAIFreeTierCostField
+        v-if="form.platform === 'openai' && (accountCategory === 'oauth-based' || accountCategory === 'apikey')"
+        v-model="openAIFreeTierCost"
+      />
+
       <!-- OpenAI API Key 忽略上游 default 档位降级开关 -->
       <div
         v-if="form.platform === 'openai' && accountCategory === 'apikey'"
@@ -4481,6 +4486,7 @@ import Select from '@/components/common/Select.vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import UpstreamRequestIdHeaderField from '@/components/account/UpstreamRequestIdHeaderField.vue'
 import UpstreamGroupSyncButton from '@/components/account/UpstreamGroupSyncButton.vue'
+import OpenAIFreeTierCostField from '@/components/account/OpenAIFreeTierCostField.vue'
 import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
 import {
   OPENAI_IMAGE_SIZE_TIERS,
@@ -4506,6 +4512,7 @@ import HeaderOverrideEditor from '@/components/account/HeaderOverrideEditor.vue'
 import { allSelectedGroupsEnableLongContextPricing } from '@/components/account/longContextBilling'
 import {
   OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY,
+  type OpenAIFreeTierCost,
   isCustomOpenAIBaseUrl
 } from '@/components/account/openaiServiceTierBilling'
 import {
@@ -5142,6 +5149,7 @@ const openaiPassthroughModelFilterEnabled = ref(false)
 // OpenAI Codex namespace 工具摊平兼容开关（仅 OAuth），缺省关闭即原样保留
 const openaiFlattenNamespacesEnabled = ref(false)
 const openAILongContextBillingEnabled = ref(false)
+const openAIFreeTierCost = ref<OpenAIFreeTierCost>({})
 const openAIIgnoreDefaultServiceTierDowngradeEnabled = ref(false)
 watch(apiKeyBaseUrl, () => {
   openAIIgnoreDefaultServiceTierDowngradeEnabled.value = false
@@ -6177,6 +6185,7 @@ const resetForm = () => {
   openaiPassthroughModelFilterEnabled.value = false
   openaiFlattenNamespacesEnabled.value = false
   openAILongContextBillingEnabled.value = false
+  openAIFreeTierCost.value = {}
   openAILongContextBillingTouched.value = false
   openAIIgnoreDefaultServiceTierDowngradeEnabled.value = false
   openAICompactMode.value = 'auto'
@@ -6253,7 +6262,7 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
     return base
   }
 
-  const extra: Record<string, unknown> = { ...(base || {}) }
+  const extra: Record<string, unknown> = { ...base, ...openAIFreeTierCost.value }
   if (accountCategory.value === 'oauth-based') {
     extra.openai_oauth_responses_websockets_v2_mode = openaiOAuthResponsesWebSocketV2Mode.value
     extra.openai_oauth_responses_websockets_v2_enabled = isOpenAIWSModeEnabled(openaiOAuthResponsesWebSocketV2Mode.value)

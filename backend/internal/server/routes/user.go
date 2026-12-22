@@ -64,6 +64,7 @@ func RegisterUserRoutes(
 			user.GET("/intelligence/groups", h.User.IntelligenceGroups)
 			intelGroup := user.Group("/intelligence/groups/:group")
 			intelGroup.GET("/rounds", h.User.IntelligenceRounds)
+			intelGroup.GET("/probes", h.User.IntelligenceProbes)
 			intelGroup.GET("/rounds/:run", h.User.IntelligenceRoundDetail)
 			user.GET("/test-results", h.User.ListTestResults)
 			user.GET("/test-results/:id/history", h.User.ListTestResultHistory)

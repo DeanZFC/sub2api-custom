@@ -1996,6 +1996,8 @@ export interface UsageLogAccountSummary {
 
 export interface AdminUsageLog extends UsageLog {
   account_id?: number | null
+  // 从网关收到请求到写完响应。历史记录可能没有采集。
+  request_duration_ms?: number | null
   // 请求发生时的渠道标签，0 表示未标记。仅管理端返回。
   channel_tag_id?: number
   group_price?: { rate: number; source: 'tag' | 'personal' | 'group' | 'image' | 'video'; tag_id?: number; tag_name?: string }
@@ -2867,6 +2869,10 @@ export interface IntelligencePolicy {
   interval_minutes: number
   cooldown_minutes: number
   recovery_passes: number
+  fingerprint_probe_enabled?: boolean
+  fingerprint_interval_hours?: number
+  capability_probe_enabled?: boolean
+  capability_interval_hours?: number
 }
 export interface TestProtectionConfig {
   intelligence?: IntelligencePolicy

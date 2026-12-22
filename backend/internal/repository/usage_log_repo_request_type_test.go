@@ -108,7 +108,7 @@ func TestUsageLogRepositoryCreateSyncRequestTypeAndLegacyFields(t *testing.T) {
 			log.NativeCompactionV2,
 			log.CacheCreation30mTokens,
 			log.CacheCreation12hTokens,
-			createdAt, nil, nil, tagID, nil, nil,
+			createdAt, nil, nil, nil, tagID, nil, nil,
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "created_at"}).AddRow(int64(99), createdAt))
 
@@ -206,7 +206,7 @@ func TestUsageLogRepositoryCreate_PersistsServiceTier(t *testing.T) {
 			log.NativeCompactionV2,
 			log.CacheCreation30mTokens,
 			log.CacheCreation12hTokens,
-			createdAt, nil, nil, nil, nil, nil,
+			createdAt, nil, nil, nil, nil, nil, nil,
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "created_at"}).AddRow(int64(100), createdAt))
 
@@ -1006,7 +1006,7 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			false, // native_compaction_v2
 			0,     // cache_creation_30m_tokens
 			0,     // cache_creation_12h_tokens
-			now, sql.NullInt64{}, sql.NullString{}, sql.NullInt64{}, sql.NullString{}, sql.NullString{},
+			now, sql.NullInt64{}, sql.NullString{}, sql.NullInt64{}, sql.NullInt64{}, sql.NullString{}, sql.NullString{},
 		}})
 		require.NoError(t, err)
 		require.Equal(t, 2, log.ImageCount)
@@ -1089,7 +1089,7 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			false,             // native_compaction_v2
 			0,                 // cache_creation_30m_tokens
 			0,                 // cache_creation_12h_tokens
-			now, sql.NullInt64{}, sql.NullString{}, sql.NullInt64{}, sql.NullString{}, sql.NullString{},
+			now, sql.NullInt64{}, sql.NullString{}, sql.NullInt64{}, sql.NullInt64{}, sql.NullString{}, sql.NullString{},
 		}})
 		require.NoError(t, err)
 		require.NotNil(t, log.ServiceTier)
@@ -1155,12 +1155,13 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			true,              // native_compaction_v2
 			0,                 // cache_creation_30m_tokens
 			0,                 // cache_creation_12h_tokens
-			now, sql.NullInt64{}, sql.NullString{}, sql.NullInt64{}, sql.NullString{}, sql.NullString{},
+			now, sql.NullInt64{}, sql.NullString{}, sql.NullInt64{}, sql.NullInt64{}, sql.NullString{}, sql.NullString{},
 		}})
 		require.NoError(t, err)
 		require.NotNil(t, log.ServiceTier)
 		require.Equal(t, "flex", *log.ServiceTier)
 		require.Nil(t, log.ServiceTierWaiver)
+		require.Nil(t, log.RequestDurationMs)
 		require.Equal(t, service.RequestTypeStream, log.RequestType)
 		require.True(t, log.Stream)
 		require.False(t, log.OpenAIWSMode)
@@ -1223,7 +1224,7 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			false,             // native_compaction_v2
 			0,                 // cache_creation_30m_tokens
 			0,                 // cache_creation_12h_tokens
-			now, sql.NullInt64{}, sql.NullString{}, sql.NullInt64{},
+			now, sql.NullInt64{}, sql.NullString{}, sql.NullInt64{Int64: 27901, Valid: true}, sql.NullInt64{},
 			sql.NullString{Valid: true, String: `{"tier":"priority","input_cost":0.05,"output_cost":0.1,"cache_creation_cost":0.15,"cache_read_cost":0.2,"total_cost":0.5}`},
 			sql.NullString{}, // quality_usage
 		}})
@@ -1235,6 +1236,9 @@ func TestScanUsageLogRequestTypeAndLegacyFallback(t *testing.T) {
 			Tier: "priority", InputCost: 0.05, OutputCost: 0.1, CacheCreationCost: 0.15, CacheReadCost: 0.2, TotalCost: 0.5,
 		}, log.ServiceTierWaiver)
 		require.Nil(t, log.QualityUsage)
+		require.NotNil(t, log.RequestDurationMs)
+		require.Equal(t, 27901, *log.RequestDurationMs)
+		require.Nil(t, log.DurationMs)
 	})
 
 }

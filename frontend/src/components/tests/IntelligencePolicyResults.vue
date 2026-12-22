@@ -34,6 +34,34 @@
       </ul>
 
       <section>
+        <section data-testid="intelligence-probe-results" class="mb-5">
+          <header class="mb-3 flex items-center justify-between gap-2">
+            <h4 class="text-sm font-semibold">{{ tr('diagnosticResults') }}</h4>
+            <span class="metadata">{{ tr('diagnosticResultsHint') }}</span>
+          </header>
+          <p v-if="!data.probes?.length" class="rounded-lg bg-gray-50 py-5 text-center text-sm text-gray-500 dark:bg-dark-800 dark:text-gray-400">
+            {{ tr('diagnosticResultsEmpty') }}
+          </p>
+          <ol v-else class="max-h-80 divide-y divide-gray-100 overflow-y-auto rounded-lg border border-gray-200 dark:divide-dark-700 dark:border-dark-700">
+            <li v-for="probe in data.probes" :key="probe.id" class="grid gap-2 px-4 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_auto]">
+              <div class="min-w-0">
+                <p class="identity">{{ probe.account_name }} <span class="metadata">#{{ probe.account_id }}</span></p>
+                <p class="model">{{ probe.model }} · {{ tr('probeKind.' + probe.kind) }}</p>
+                <p v-if="probe.reason" class="mt-1 break-words text-xs text-gray-500 dark:text-gray-400">{{ probe.reason }}</p>
+                <details v-if="probe.detail && Object.keys(probe.detail).length" class="mt-2 text-xs">
+                  <summary class="cursor-pointer text-primary-700 dark:text-primary-300">{{ tr('probeEvidence') }}</summary>
+                  <pre class="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-gray-50 p-2 dark:bg-dark-900">{{ JSON.stringify(probe.detail, null, 2) }}</pre>
+                </details>
+              </div>
+              <div class="flex items-start gap-2 text-xs sm:flex-col sm:items-end">
+                <span :class="['badge', probe.status === 'pass' || probe.status === 'match' ? 'badge-success' : probe.status === 'fail' || probe.status === 'deviation' ? 'badge-danger' : 'badge-gray']">
+                  {{ tr(probe.kind === 'fingerprint' && probe.status === 'pass' ? 'probeStates.fingerprint.pass' : 'probeStatus.' + probe.status) }}
+                </span>
+                <time class="metadata" :datetime="probe.finished_at">{{ time(probe.finished_at) }}</time>
+              </div>
+            </li>
+          </ol>
+        </section>
         <header class="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h4 class="text-sm font-semibold">{{ tr('recentResults') }}</h4>
           <label v-if="data.results.length" class="flex cursor-pointer items-center gap-2 text-xs">

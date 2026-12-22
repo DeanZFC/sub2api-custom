@@ -310,12 +310,16 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	}
 	lastTurnRes, hasTurnTier := resolveOpenAITurnUsageServiceTiers(billingAccount, result)
 	if hasTurnTier {
+		logServiceTierBillingDowngrade("service.openai_gateway", account, result.RequestID, lastTurnRes)
 		if lastTurnRes.Billing != "" {
 			lastTier := lastTurnRes.Billing
 			result.ServiceTier = &lastTier
 		} else {
 			result.ServiceTier = nil
 		}
+	} else {
+		resolution := ApplyOpenAIServiceTierBillingResolution(billingAccount, result)
+		logServiceTierBillingDowngrade("service.openai_gateway", account, result.RequestID, resolution)
 	}
 
 	requestID := resolveUsageBillingRequestID(ctx, result.RequestID)
@@ -494,47 +498,22 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		}
 	}
 
-	// Retain the outbound tier and its TotalCost for upstream accounting.
-	// When the group waives the tier surcharge, recalculate ActualCost at
-	// the Standard tier using the same channel, peak, and long-context policy.
-	var waiver *ServiceTierWaiver
-	if resultBillsOpenAIFastAtStandard(apiKey, billingAccount, result, serviceTier) {
-		// Only waive the tiers enabled by this group. Preserve the original
-		// outbound tiers for account stats, including mixed Fast and Ultrafast turns.
-		standardResult := *result
-		standardResult.TurnUsages = slices.Clone(result.TurnUsages)
-		// The last turn's service tier need not be the tier that was waived.
-		var waivedTier string
-		for i := range standardResult.TurnUsages {
-			turn := &standardResult.TurnUsages[i]
-			if groupBillsOpenAIFastAtStandard(apiKey, billingAccount, turn.BillingServiceTier) {
-				tier := normalizedOpenAIServiceTierValue(turn.BillingServiceTier)
-				if waivedTier == "" {
-					waivedTier = tier
-				} else if waivedTier != tier {
-					waivedTier = "mixed"
-				}
-				turn.BillingServiceTier = ""
-			}
-		}
-		if waivedTier == "" {
-			waivedTier = normalizedOpenAIServiceTierValue(serviceTier)
-		}
-		standardCost, standardErr := s.calculateOpenAIRecordUsageCost(
-			ctx,
-			&standardResult,
-			apiKey,
-			billingModels,
-			multiplier,
-			imageMultiplier,
-			videoMultiplier,
-			baseMultiplier,
-			tokens,
-			"",
-			longContextBillingGate,
-			modelLongContextExempt,
-			pricingAt,
+	// Both prices start from the resolved tiers. Only group waivers affect
+	// customer deductions and the user-visible waiver breakdown.
+	reprice := func(turns []OpenAIUsage, tier string) (*CostBreakdown, error) {
+		adjusted := *result
+		adjusted.TurnUsages = turns
+		return s.calculateOpenAIRecordUsageCost(
+			ctx, &adjusted, apiKey, billingModels, multiplier, imageMultiplier,
+			videoMultiplier, baseMultiplier, tokens, tier, longContextBillingGate, modelLongContextExempt, pricingAt,
 		)
+	}
+	var waiver *ServiceTierWaiver
+	customerTurns, customerTier, waivedTier := openAIWaiveServiceTiers(result.TurnUsages, serviceTier, func(tier string) bool {
+		return groupBillsOpenAIFastAtStandard(apiKey, billingAccount, tier)
+	})
+	if waivedTier != "" {
+		standardCost, standardErr := reprice(customerTurns, customerTier)
 		if standardErr != nil && !isUsagePricingUnavailableError(standardErr) {
 			return standardErr
 		}
@@ -706,6 +685,19 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		usageLog.SubscriptionID = &subscription.ID
 	}
 
+	// Preserve the original tier and list price on the usage log. The
+	// adjusted subtotal is also the fallback without a group or pricing rule.
+	accountTurns, accountTier, waivedAccountTier := openAIWaiveServiceTiers(result.TurnUsages, serviceTier, billingAccount.waivesOpenAIServiceTierCost)
+	accountTotal := cost.TotalCost
+	if waivedAccountTier != "" {
+		if waiver != nil && waivedAccountTier == waiver.Tier {
+			accountTotal = waiver.TotalCost
+		} else if adjusted, priceErr := reprice(accountTurns, accountTier); priceErr == nil && adjusted != nil {
+			accountTotal = adjusted.TotalCost
+		} else if priceErr != nil && !isUsagePricingUnavailableError(priceErr) {
+			logger.L().Warn("openai_usage.account_tier_pricing_failed", zap.Int64("account_id", account.ID), zap.Error(priceErr))
+		}
+	}
 	// 计算账号统计定价费用（使用最终上游模型匹配自定义规则）
 	if apiKey.GroupID != nil {
 		accountStatsModel := result.UpstreamModel
@@ -720,9 +712,12 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		}
 		applyAccountStatsCostWithTurns(ctx, usageLog, s.channelService, s.billingService,
 			account.ID, *apiKey.GroupID, accountStatsModel, result.Model,
-			tokens, result.TurnUsages, cost.TotalCost, pricingAt,
+			tokens, accountTurns, accountTier, accountTotal, pricingAt,
 			accountStatsLongContextPricingEnabled(longContextBillingGate) && !modelLongContextExempt, 1,
 		)
+	}
+	if usageLog.AccountStatsCost == nil && accountTotal != cost.TotalCost {
+		usageLog.AccountStatsCost = &accountTotal
 	}
 
 	simpleModeKeyRateLimitOnly := simpleModeKeyRateLimitBillingEnabled(s.cfg, apiKey)
@@ -1065,7 +1060,16 @@ func resolveOpenAITurnUsageServiceTiers(account *Account, result *OpenAIForwardR
 			res := ResolveOpenAIServiceTierBilling(account, tu.RequestedServiceTier, tu.ObservedServiceTier)
 			tu.BillingServiceTier = res.Billing
 			tu.HasBillingServiceTier = true
-			lastTurnRes = res
+			if lastTurnRes.Downgraded && !res.Downgraded {
+				lastTurnRes = ServiceTierBillingResolution{
+					Requested:  lastTurnRes.Requested,
+					Observed:   lastTurnRes.Observed,
+					Billing:    res.Billing,
+					Downgraded: true,
+				}
+			} else {
+				lastTurnRes = res
+			}
 			hasExplicitTurnTier = true
 			continue
 		}
@@ -1076,20 +1080,32 @@ func resolveOpenAITurnUsageServiceTiers(account *Account, result *OpenAIForwardR
 	return lastTurnRes, hasExplicitTurnTier
 }
 
-func resultBillsOpenAIFastAtStandard(apiKey *APIKey, account *Account, result *OpenAIForwardResult, serviceTier string) bool {
-	if result != nil && len(result.TurnUsages) > 0 {
-		for _, tu := range result.TurnUsages {
-			tier := serviceTier
-			if tu.HasBillingServiceTier {
-				tier = tu.BillingServiceTier
-			}
-			if groupBillsOpenAIFastAtStandard(apiKey, account, tier) {
-				return true
-			}
+// openAIWaiveServiceTiers returns a pricing-only view. A multi-turn request
+// can waive a different tier than its last turn, or both accelerated tiers.
+func openAIWaiveServiceTiers(turns []OpenAIUsage, tier string, waive func(string) bool) ([]OpenAIUsage, string, string) {
+	if len(turns) == 0 {
+		if waive(tier) {
+			return turns, "", normalizedOpenAIServiceTierValue(tier)
 		}
-		return false
+		return turns, tier, ""
 	}
-	return groupBillsOpenAIFastAtStandard(apiKey, account, serviceTier)
+	var waived string
+	for i, turn := range turns {
+		current := resolveTurnBillingServiceTier(turn, tier)
+		if !waive(current) {
+			continue
+		}
+		current = normalizedOpenAIServiceTierValue(current)
+		if waived == "" {
+			turns = slices.Clone(turns)
+			waived = current
+		} else if waived != current {
+			waived = "mixed"
+		}
+		turns[i].HasBillingServiceTier = true
+		turns[i].BillingServiceTier = ""
+	}
+	return turns, tier, waived
 }
 
 func resolveTurnBillingServiceTier(turnUsage OpenAIUsage, defaultTier string) string {

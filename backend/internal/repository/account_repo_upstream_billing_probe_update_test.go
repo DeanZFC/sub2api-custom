@@ -285,6 +285,19 @@ func TestUpdateExtraNilProbeRemovesKeyInsteadOfWritingJSONNull(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
+func TestBulkUpdateOpenAIFreeTierCostSkipsShadowOverrides(t *testing.T) {
+	executor := &recordingSQLExecutor{result: rowsAffectedResult(2)}
+	repo := newAccountRepositoryWithSQL(nil, executor, nil)
+	_, err := repo.BulkUpdate(context.Background(), []int64{17, 18}, service.AccountBulkUpdate{
+		Extra: map[string]any{service.OpenAIFreeFastCostEnabledKey: false, "other": true},
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, executor.execQueries)
+	require.Contains(t, normalizeSQLWhitespace(executor.execQueries[0]),
+		"CASE WHEN parent_account_id IS NULL THEN $1::jsonb ELSE $1::jsonb - 'openai_free_fast_cost_enabled' - 'openai_free_ultrafast_cost_enabled' END")
+	require.JSONEq(t, `{"openai_free_fast_cost_enabled":false,"other":true}`, string(executor.execArgs[0][0].([]byte)))
+}
+
 func TestBulkUpdateOpenAITierAddressChange(t *testing.T) {
 	for _, explicit := range []bool{false, true} {
 		executor := &recordingSQLExecutor{result: rowsAffectedResult(1)}

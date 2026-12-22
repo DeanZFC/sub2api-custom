@@ -72,8 +72,11 @@ func (s *UsageLogRepoSuite) TestCreate() {
 	account := mustCreateAccount(s.T(), s.client, &service.Account{Name: "acc-create"})
 
 	tier := "ultrafast"
+	duration, requestDuration := 27510, 27901
 	price := &service.GroupPrice{Rate: 0.8, Source: "tag", TagID: 41, TagName: "Veteran"}
 	log := &service.UsageLog{
+		DurationMs:                 &duration,
+		RequestDurationMs:          &requestDuration,
 		ServiceTier:                &tier,
 		GroupPrice:                 price,
 		ServiceTierSurchargeWaived: true,
@@ -94,6 +97,8 @@ func (s *UsageLogRepoSuite) TestCreate() {
 	s.Require().NotZero(log.ID)
 	saved, err := s.repo.GetByID(s.ctx, log.ID)
 	s.Require().NoError(err)
+	s.Require().Equal(log.DurationMs, saved.DurationMs)
+	s.Require().Equal(log.RequestDurationMs, saved.RequestDurationMs)
 	s.Require().True(saved.ServiceTierSurchargeWaived)
 	s.Require().Equal(log.ServiceTierWaiver, saved.ServiceTierWaiver)
 	s.Require().Equal(tier, *saved.ServiceTier)

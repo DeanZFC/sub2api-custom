@@ -145,6 +145,7 @@
         <div v-show="activeTab === 'usage'" class="overflow-hidden rounded-b-2xl">
           <UsageTable
             flat
+            show-request-duration
             :data="usageLogs"
             :loading="loading"
             :columns="visibleColumns"
@@ -749,7 +750,7 @@ const exportToExcel = async () => {
       t('usage.imageInputCost'), t('usage.imageOutputCost'),
       t('admin.usage.cacheReadCost'), t('admin.usage.cacheCreationCost'),
       t('usage.rate'), t('usage.accountMultiplier'), t('usage.original'), t('usage.userBilled'), t('usage.accountBilled'),
-      t('usage.firstToken'), t('usage.duration'),
+      `${t('usage.firstToken')} (ms)`, `${t('admin.usage.forwardDuration')} (ms)`, `${t('admin.usage.requestDuration')} (ms)`,
       t('admin.usage.requestId'), t('admin.usage.upstreamRequestId'), t('usage.userAgent'), t('admin.usage.ipAddress'),
       t('admin.usage.channelTags.label')
     ]
@@ -773,7 +774,7 @@ const exportToExcel = async () => {
           numericCost(log.cache_read_cost), numericCost(log.cache_creation_cost),
           log.rate_multiplier?.toPrecision(4) || '1.00', log.quality_usage && log.account_rate_multiplier == null ? '' : (log.account_rate_multiplier ?? 1).toPrecision(4),
           formatCost(log.total_cost), log.actual_cost?.toFixed(6) || '0.000000',
-          accountBilledCost(log)?.toFixed(6) ?? '', log.first_token_ms ?? '', log.duration_ms,
+          accountBilledCost(log)?.toFixed(6) ?? '', log.first_token_ms ?? '', log.duration_ms, log.request_duration_ms ?? '',
           log.request_id || '', log.upstream_request_id || '', log.user_agent || '', log.ip_address || '',
           channelTagName(log.channel_tag_id, tagNames)
         ]

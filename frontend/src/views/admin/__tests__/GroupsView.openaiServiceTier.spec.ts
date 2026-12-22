@@ -83,6 +83,7 @@ const sourceGroup = {
   monthly_limit_usd: null,
   long_context_pricing_enabled: true,
   force_openai_fast: false,
+  force_openai_ultrafast: false,
   free_openai_fast: false,
   free_openai_ultrafast: false,
   model_pricing: [],
@@ -199,8 +200,8 @@ const openEdit = async (wrapper: ReturnType<typeof mountView>) => {
   await flushPromises();
 };
 
-const selectTier = async (wrapper: ReturnType<typeof mountView>, form: "create" | "edit", tier: string) => {
-  wrapper.getComponent(`[data-testid="${form}-force-openai-service-tier"]`).vm.$emit("update:modelValue", tier);
+const toggleForcedTier = async (wrapper: ReturnType<typeof mountView>, form: "create" | "edit", tier: "fast" | "ultrafast") => {
+  await wrapper.get(`[data-testid="${form}-force-openai-${tier}"]`).trigger("click");
   await flushPromises();
 };
 
@@ -217,48 +218,47 @@ describe("GroupsView OpenAI service tier", () => {
     updateGroup.mockResolvedValue(sourceGroup);
   });
 
-  it("creates an Ultrafast group and resets the selection for the next group", async () => {
+  it("creates groups with both official forcing switches independently", async () => {
     const wrapper = mountView();
     await flushPromises();
     await wrapper.get('[data-tour="groups-create-btn"]').trigger("click");
     wrapper.getComponent('[data-tour="group-form-platform"]').vm.$emit("update:modelValue", "openai");
     await flushPromises();
     await wrapper.get('input[data-tour="group-form-name"]').setValue("Ultrafast group");
-    await selectTier(wrapper, "create", "ultrafast");
+    await toggleForcedTier(wrapper, "create", "fast");
+    await toggleForcedTier(wrapper, "create", "ultrafast");
     await wrapper.get('[data-testid="create-free-openai-ultrafast"]').trigger("click");
     await wrapper.get("form").trigger("submit");
     await flushPromises();
     expect(createGroup).toHaveBeenCalledWith(expect.objectContaining({
-      force_openai_service_tier: "ultrafast",
-      force_openai_fast: false,
+      force_openai_fast: true,
+      force_openai_ultrafast: true,
       free_openai_fast: false,
       free_openai_ultrafast: true,
     }));
+    expect(createGroup.mock.calls[0][0]).not.toHaveProperty("force_openai_service_tier");
+
     await wrapper.get('[data-tour="groups-create-btn"]').trigger("click");
     wrapper.getComponent('[data-tour="group-form-platform"]').vm.$emit("update:modelValue", "openai");
     await flushPromises();
-    expect(wrapper.getComponent('[data-testid="create-force-openai-service-tier"]').props("modelValue")).toBe("");
+    expect(wrapper.get('[data-testid="create-force-openai-fast"]').attributes("aria-checked")).toBe("false");
+    expect(wrapper.get('[data-testid="create-force-openai-ultrafast"]').attributes("aria-checked")).toBe("false");
     expect(wrapper.get('[data-testid="create-free-openai-ultrafast"]').attributes("aria-checked")).toBe("false");
     wrapper.unmount();
   });
 
-  it("loads legacy Fast, persists Ultrafast, reloads it, and explicitly disables forcing", async () => {
+  it("loads legacy Fast and migrates it to official boolean fields on save", async () => {
     setGroups([{ ...sourceGroup, force_openai_fast: true }]);
     const wrapper = mountView();
     await flushPromises();
     await openEdit(wrapper);
-    expect(wrapper.getComponent('[data-testid="edit-force-openai-service-tier"]').props("modelValue")).toBe("priority");
-    await selectTier(wrapper, "edit", "ultrafast");
-    setGroups([{ ...sourceGroup, force_openai_service_tier: "ultrafast" }]);
+    expect(wrapper.get('[data-testid="edit-force-openai-fast"]').attributes("aria-checked")).toBe("true");
+    expect(wrapper.get('[data-testid="edit-force-openai-ultrafast"]').attributes("aria-checked")).toBe("false");
+    await toggleForcedTier(wrapper, "edit", "ultrafast");
     await wrapper.get("form").trigger("submit");
     await flushPromises();
-    expect(updateGroup).toHaveBeenLastCalledWith(42, expect.objectContaining({ force_openai_service_tier: "ultrafast", force_openai_fast: false }));
-    await openEdit(wrapper);
-    expect(wrapper.getComponent('[data-testid="edit-force-openai-service-tier"]').props("modelValue")).toBe("ultrafast");
-    await selectTier(wrapper, "edit", "");
-    await wrapper.get("form").trigger("submit");
-    await flushPromises();
-    expect(updateGroup).toHaveBeenLastCalledWith(42, expect.objectContaining({ force_openai_service_tier: "", force_openai_fast: false }));
+    expect(updateGroup).toHaveBeenLastCalledWith(42, expect.objectContaining({ force_openai_fast: true, force_openai_ultrafast: true }));
+    expect(updateGroup.mock.calls[0][1]).not.toHaveProperty("force_openai_service_tier");
     wrapper.unmount();
   });
 
@@ -273,7 +273,8 @@ describe("GroupsView OpenAI service tier", () => {
     await wrapper.get("form").trigger("submit");
     await flushPromises();
     expect(updateGroup).toHaveBeenLastCalledWith(42, expect.objectContaining({
-      force_openai_service_tier: "",
+      force_openai_fast: false,
+      force_openai_ultrafast: false,
       free_openai_fast: true,
       free_openai_ultrafast: false,
     }));
@@ -286,15 +287,16 @@ describe("GroupsView OpenAI service tier", () => {
     await wrapper.get('[data-tour="groups-create-btn"]').trigger("click");
     wrapper.getComponent('[data-tour="group-form-platform"]').vm.$emit("update:modelValue", "openai");
     await flushPromises();
-    await selectTier(wrapper, "create", "ultrafast");
+    await toggleForcedTier(wrapper, "create", "ultrafast");
     await wrapper.get('[data-testid="create-free-openai-ultrafast"]').trigger("click");
     wrapper.getComponent('[data-tour="group-form-platform"]').vm.$emit("update:modelValue", "anthropic");
     await flushPromises();
-    expect(wrapper.find('[data-testid="create-force-openai-service-tier"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="create-force-openai-fast"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="create-force-openai-ultrafast"]').exists()).toBe(false);
     await wrapper.get('input[data-tour="group-form-name"]').setValue("Anthropic group");
     await wrapper.get("form").trigger("submit");
     await flushPromises();
-    expect(createGroup).toHaveBeenLastCalledWith(expect.objectContaining({ platform: "anthropic", force_openai_service_tier: "", force_openai_fast: false, free_openai_ultrafast: false }));
+    expect(createGroup).toHaveBeenLastCalledWith(expect.objectContaining({ platform: "anthropic", force_openai_fast: false, force_openai_ultrafast: false, free_openai_ultrafast: false }));
     wrapper.unmount();
   });
 });

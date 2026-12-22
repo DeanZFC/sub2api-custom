@@ -2680,12 +2680,13 @@ func TestOpenAIResponses_APIKeyPassthroughPoolAuthFailureRetriesThenSwitchesToHe
 
 			accountRepo := &openAIWSFailoverHandlerAccountRepoStub{accounts: accounts}
 			upstream := &openAIHTTPPassthroughAuthFailoverUpstream{statusCode: tt.statusCode}
+			usageRepo := &openAIWSUsageHandlerUsageLogRepoStub{created: make(chan *service.UsageLog, 3)}
 			rateLimitSvc := service.NewRateLimitService(accountRepo, nil, cfg, nil, nil)
 			billingCacheSvc := service.NewBillingCacheService(nil, nil, nil, nil, nil, nil, cfg, nil)
 			t.Cleanup(billingCacheSvc.Stop)
 			gatewaySvc := service.NewOpenAIGatewayService(
 				accountRepo,
-				nil,
+				usageRepo,
 				nil,
 				nil,
 				nil,
@@ -2720,21 +2721,30 @@ func TestOpenAIResponses_APIKeyPassthroughPoolAuthFailureRetriesThenSwitchesToHe
 			)
 
 			rec := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(rec)
-			c.Request = httptest.NewRequest(http.MethodPost, "/openai/v1/responses", strings.NewReader(`{"model":"gpt-5.2","input":"hello","stream":false}`))
-			c.Request.Header.Set("Content-Type", "application/json")
-			c.Set(string(middleware.ContextKeyAPIKey), &service.APIKey{
-				ID: 1803, GroupID: &groupID,
-				User:  &service.User{ID: 1703, Status: service.StatusActive},
-				Group: &service.Group{ID: groupID, Platform: service.PlatformOpenAI, Status: service.StatusActive},
+			router := gin.New()
+			router.Use(middleware.Logger(), OpsErrorLoggerMiddleware(nil))
+			router.POST("/openai/v1/responses", func(c *gin.Context) {
+				c.Set(string(middleware.ContextKeyAPIKey), &service.APIKey{
+					ID: 1803, GroupID: &groupID,
+					User:  &service.User{ID: 1703, Status: service.StatusActive},
+					Group: &service.Group{ID: groupID, Platform: service.PlatformOpenAI, Status: service.StatusActive},
+				})
+				c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 1703, Concurrency: 0})
+				h.Responses(c)
 			})
-			c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 1703, Concurrency: 0})
-
-			h.Responses(c)
+			req := httptest.NewRequest(http.MethodPost, "/openai/v1/responses", strings.NewReader(`{"model":"gpt-5.2","input":"hello","stream":false}`))
+			req.Header.Set("Content-Type", "application/json")
+			router.ServeHTTP(rec, req)
 
 			require.Equal(t, []int64{9910, 9910, 9911}, upstream.calls())
 			require.Equal(t, http.StatusOK, rec.Code)
 			require.Equal(t, "resp_healthy", gjson.GetBytes(rec.Body.Bytes(), "id").String())
+			require.Len(t, usageRepo.created, 1)
+			usage := <-usageRepo.created
+			require.NotNil(t, usage.RequestDurationMs)
+			require.NotNil(t, usage.DurationMs)
+			require.GreaterOrEqual(t, *usage.RequestDurationMs, int(sameAccountRetryDelay.Milliseconds()))
+			require.Greater(t, *usage.RequestDurationMs, *usage.DurationMs)
 		})
 	}
 }

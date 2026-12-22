@@ -836,6 +836,10 @@ export default {
       upstreamRequestId: '上游ID',
       requestIdCopied: '请求ID已复制',
       upstreamRequestIdCopied: '上游ID已复制',
+      forwardDuration: '转发耗时',
+      requestDuration: '请求总耗时',
+      requestDurationHint: '从网关收到请求到写完响应，包含鉴权、排队、重试和转发。流式请求计至最后一段响应，不含响应从网关传到用户设备的时间。',
+      outputTpsHint: '输出 Token ÷ 转发耗时（包含首字等待），单位 tok/s。输出 Token 可能包含推理 Token。',
       cacheDiagnostics: {
         title: '缓存诊断',
         failed: '无法加载缓存诊断。',

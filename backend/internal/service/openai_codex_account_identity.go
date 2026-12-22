@@ -28,6 +28,11 @@ func (s *OpenAIGatewayService) prepareCodexAccountIdentitySource(ctx context.Con
 			return nil, err
 		}
 		source = resolved
+		// Probes skip RecordUsage. Reuse the credential owner for pricing
+		// while keeping usage attributed to the selected shadow.
+		if probe, _ := ctx.Value(groupProbeMeterKey{}).(*GroupProbeMeter); probe != nil {
+			probe.billingAccount = resolved
+		}
 	}
 	if c != nil {
 		c.Set(codexAccountIdentitySourceContextKey, source)

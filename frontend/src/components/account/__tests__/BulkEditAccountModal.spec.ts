@@ -445,6 +445,8 @@ describe('BulkEditAccountModal', () => {
       selectedTypes: ['apikey']
     })
     expect(mixed.find('#bulk-edit-openai-long-context-billing-enabled').exists()).toBe(false)
+    expect(mixed.find('#bulk-edit-openai-free-fast-cost-enabled').exists()).toBe(false)
+    expect(mixed.find('#bulk-edit-openai-free-ultrafast-cost-enabled').exists()).toBe(false)
     expect(mixed.find('#bulk-edit-openai-endpoint-capabilities-enabled').exists()).toBe(false)
     expect(mixed.find('#bulk-edit-openai-responses-mode-enabled').exists()).toBe(false)
   })
@@ -494,6 +496,38 @@ describe('BulkEditAccountModal', () => {
     expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
       extra: { openai_long_context_billing_enabled: false }
     })
+  })
+
+  it.each([
+    { tier: 'fast', enabled: true },
+    { tier: 'ultrafast', enabled: false }
+  ])('只提交勾选修改的免费档位 $tier，保留另一档设置', async ({ tier, enabled }) => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['oauth', 'apikey'] })
+    const toggle = wrapper.get(`[data-testid="bulk-edit-openai-free-${tier}-cost-toggle"]`)
+    expect(toggle.attributes('disabled')).toBeDefined()
+
+    await wrapper.get(`#bulk-edit-openai-free-${tier}-cost-enabled`).setValue(true)
+    expect(toggle.attributes('disabled')).toBeUndefined()
+    if (enabled) await toggle.trigger('click')
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(adminAPI.accounts.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: { [`openai_free_${tier}_cost_enabled`]: enabled }
+    })
+  })
+
+  it('取消免费档位修改后不会提交已操作的开关', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['setup-token'] })
+    const apply = wrapper.get('#bulk-edit-openai-free-fast-cost-enabled')
+    await apply.setValue(true)
+    await wrapper.get('[data-testid="bulk-edit-openai-free-fast-cost-toggle"]').trigger('click')
+    await apply.setValue(false)
+    await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(adminAPI.accounts.bulkUpdate).not.toHaveBeenCalled()
+    expect(showError).toHaveBeenCalledWith('admin.accounts.bulkEdit.noFieldsSelected')
   })
 
   it('生图尺寸档位独立启用，全选时提交空列表表示不限', async () => {
@@ -638,6 +672,7 @@ describe('BulkEditAccountModal', () => {
     })
 
     await wrapper.get('#bulk-edit-openai-long-context-billing-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-openai-free-fast-cost-enabled').setValue(true)
     await wrapper.get('#bulk-edit-openai-endpoint-capabilities-enabled').setValue(true)
     await wrapper.get('#bulk-edit-openai-responses-mode-enabled').setValue(true)
     await wrapper.setProps({ selectedPlatforms: ['anthropic'], selectedTypes: ['apikey'] })
@@ -670,6 +705,8 @@ describe('BulkEditAccountModal', () => {
     })
     await wrapper.get('#bulk-edit-openai-long-context-billing-enabled').setValue(true)
     await wrapper.get('[data-testid="bulk-edit-openai-long-context-billing-toggle"]').trigger('click')
+    await wrapper.get('#bulk-edit-openai-free-ultrafast-cost-enabled').setValue(true)
+    await wrapper.get('[data-testid="bulk-edit-openai-free-ultrafast-cost-toggle"]').trigger('click')
     await wrapper.get('#bulk-edit-openai-endpoint-capabilities-enabled').setValue(true)
     await wrapper.get('[data-testid="bulk-edit-openai-endpoint-capability-chat_completions"]').setValue(false)
     await wrapper.get('#bulk-edit-openai-responses-mode-enabled').setValue(true)
@@ -679,6 +716,8 @@ describe('BulkEditAccountModal', () => {
 
     expect((wrapper.get('#bulk-edit-openai-long-context-billing-enabled').element as HTMLInputElement).checked).toBe(false)
     expect(wrapper.get('[data-testid="bulk-edit-openai-long-context-billing-toggle"]').attributes('aria-checked')).toBe('false')
+    expect(wrapper.get<HTMLInputElement>('#bulk-edit-openai-free-ultrafast-cost-enabled').element.checked).toBe(false)
+    expect(wrapper.get('[data-testid="bulk-edit-openai-free-ultrafast-cost-toggle"]').attributes('aria-checked')).toBe('false')
     expect((wrapper.get('#bulk-edit-openai-endpoint-capabilities-enabled').element as HTMLInputElement).checked).toBe(false)
     expect((wrapper.get('[data-testid="bulk-edit-openai-endpoint-capability-chat_completions"]').element as HTMLInputElement).checked).toBe(true)
     expect((wrapper.get('[data-testid="bulk-edit-openai-responses-mode-select"]').element as HTMLSelectElement).value).toBe('auto')
@@ -756,17 +795,20 @@ describe('BulkEditAccountModal', () => {
     })
   })
 
-  it('全影子长上下文错误使用专用提示并保持弹窗打开', async () => {
+  it.each([
+    ['long-context-billing', 'OPENAI_LONG_CONTEXT_PARENT_REQUIRED'],
+    ['free-fast-cost', 'OPENAI_FREE_SERVICE_TIER_COST_INHERITED']
+  ])('全影子账号修改 %s 时提示选择母账号并保持弹窗打开', async (field, reason) => {
     vi.mocked(adminAPI.accounts.bulkUpdate).mockRejectedValueOnce({
       status: 400,
-      reason: 'OPENAI_LONG_CONTEXT_PARENT_REQUIRED',
+      reason,
       message: 'select parent'
     })
     const wrapper = mountModal({
       selectedPlatforms: ['openai'],
       selectedTypes: ['oauth']
     })
-    await wrapper.get('#bulk-edit-openai-long-context-billing-enabled').setValue(true)
+    await wrapper.get(`#bulk-edit-openai-${field}-enabled`).setValue(true)
     await wrapper.get('#bulk-edit-account-form').trigger('submit.prevent')
     await flushPromises()
 

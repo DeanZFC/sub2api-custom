@@ -244,3 +244,18 @@ func TestFilterSchedulerCredentialsSIWC(t *testing.T) {
 	projected := filterSchedulerCredentials(map[string]any{"oauth_client": "siwc", "siwc_owner_id": "42", "access_token": "test", "refresh_token": "test", "siwc_subject": "test"})
 	require.Equal(t, map[string]any{"oauth_client": "siwc", "siwc_owner_id": "42"}, projected)
 }
+
+func TestOpenAIFreeServiceTierCostSchedulerMetadata(t *testing.T) {
+	const fast, ultra = "openai_free_fast_cost_enabled", "openai_free_ultrafast_cost_enabled"
+	for _, freeFast := range []bool{false, true} {
+		account := service.Account{ID: 1, Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
+			Extra: map[string]any{fast: freeFast, ultra: !freeFast, "unrelated_admin_setting": true}}
+		projected := buildSchedulerMetadataAccount(account)
+		require.Equal(t, freeFast, projected.HasFreeOpenAIFastCost())
+		require.Equal(t, !freeFast, projected.HasFreeOpenAIUltrafastCost())
+		require.NotContains(t, projected.Extra, "unrelated_admin_setting")
+	}
+	for _, key := range []string{fast, ultra} {
+		require.True(t, shouldEnqueueSchedulerOutboxForExtraUpdates(map[string]any{key: false}))
+	}
+}

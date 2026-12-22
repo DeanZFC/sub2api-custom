@@ -795,8 +795,7 @@ func (s *OpenAIGatewayService) handleChatBufferedStreamingResponse(
 		observer = beginUpstreamResponseModelObservation(c)
 	}
 	priorModels.apply(observer)
-	observer.Observe(finalResponse.Model, true)
-	observer.ObserveServiceTier(finalResponse.ServiceTier, true)
+	observer.ObserveOpenAI(terminalRawPayload, terminalEventType)
 	if strings.TrimSpace(finalResponse.Status) == "failed" {
 		payload := terminalRawPayload
 		if len(payload) == 0 {

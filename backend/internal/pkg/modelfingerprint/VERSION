@@ -1,0 +1,5 @@
+Dubias SDK module: github.com/Ikaleio/dubias/sdk/go
+Dubias upstream commit: 99582c2f9503f04d50bfad652bb4c047406bbcb4
+Official reference data source: same Dubias repository data/ at that commit
+shared_detector.bin SHA-256: a7f7ce79c368538c539605159cef185d1e33a9fcb0425389ba70948ee45df7bf
+unified_bank.json SHA-256: 783c1b5d33d890100fd19f67657043334ca86c351f41ffd7b574ea90fe0970cb

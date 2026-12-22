@@ -1090,6 +1090,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		// capturedSessionModel 的读写都发生在该 goroutine 内，因此无需
 		// 加锁/原子化。
 		filter: func(msgType coderws.MessageType, payload []byte) (out []byte, blocked *OpenAIFastBlockedError, filterErr error) {
+			receivedAt := time.Now()
 			if msgType != coderws.MessageText && msgType != coderws.MessageBinary {
 				return payload, nil, nil
 			}
@@ -1108,6 +1109,9 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				if !turnLifecycle.beginResponseCreate(clientFrameConn.markTurnStarted) {
 					err := errors.New("overlapping response.create is not supported")
 					return payload, nil, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, err.Error(), err)
+				}
+				if hooks != nil && hooks.NextRequestReceived != nil {
+					hooks.NextRequestReceived(receivedAt)
 				}
 				defer func() {
 					if !acceptedTurn {
@@ -1334,9 +1338,6 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	// These callbacks run serially on the upstream relay goroutine. Validate
 	// the client event before the write and keep accounting on the original.
 	var clientWriteUpstreamPayload, siwcClientPayload []byte
-	// A terminal frame is observed and billed before TransformClientPayload.
-	// Use the relay's resolved ID (including response_id) for that exact frame.
-	var settledEventType, settledRequestID string
 	relayResult, relayExit := openaiwsv2.RunEntry(openaiwsv2.EntryInput{
 		Ctx:                ctx,
 		ClientConn:         policyClientConn,
@@ -1389,7 +1390,6 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			},
 			OnTurnComplete: func(turn openaiwsv2.RelayTurnResult) {
 				turnNo := int(completedTurns.Add(1))
-				settledEventType, settledRequestID = turn.TerminalEventType, turn.RequestID
 				if hooks != nil && hooks.TurnStarted != nil && !turn.StartedAt.IsZero() {
 					hooks.TurnStarted(turnNo, turn.StartedAt)
 				}
@@ -1421,6 +1421,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					UpstreamTerminalEvent:         normalizeOpenAIWSTerminalEvent(turn.TerminalEventType),
 					ResponseHeaders:               cloneHeader(handshakeHeaders),
 					Duration:                      turn.Duration,
+					WSResponseWrittenAt:           turn.WrittenAt,
 					FirstTokenMs:                  turn.FirstTokenMs,
 				}
 				logOpenAIWSV2Passthrough(
@@ -1505,7 +1506,6 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				_ = clientConn.CloseNow()
 			},
 			BeforeWriteClient: func(msgType coderws.MessageType, payload []byte, wroteDownstream bool) error {
-				settledEventType, settledRequestID = "", ""
 				// Observe the raw frame before either the alias fallback or OnTurnComplete.
 				if msgType == coderws.MessageText {
 					usageMeta.cacheControl.Load().observe(payload)
@@ -1593,7 +1593,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				}
 				return s.newOpenAIWSRateLimitFailoverError(account, handshakeHeaders, payload, errMsgRaw)
 			},
-			TransformClientPayload: func(msgType coderws.MessageType, payload []byte, wroteDownstream bool) []byte {
+			TransformClientPayload: func(msgType coderws.MessageType, payload []byte, wroteDownstream bool, terminalID string) []byte {
 				if msgType != coderws.MessageText && msgType != coderws.MessageBinary {
 					return payload
 				}
@@ -1610,8 +1610,8 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					payload, _ = sanitizeOpenAIResponseFailedEventForClient(payload, eventType, wroteDownstream, ctx)
 				}
 				if msgType == coderws.MessageText && openAIWSMessageShouldParseUsage(eventType, payload) {
-					if eventType == settledEventType {
-						responseID = settledRequestID
+					if terminalID != "" {
+						responseID = terminalID
 					} else if responseID == "" {
 						responseID = strings.TrimSpace(gjson.GetBytes(original, "response_id").String())
 					}

@@ -11,13 +11,13 @@ import (
 //
 // 优先级（先命中为准）：
 //  1. 自定义规则（始终尝试，不依赖 ApplyPricingToAccountStats 开关）
-//  2. ApplyPricingToAccountStats 启用时，直接使用本次请求的客户计费（倍率前的 totalCost）
+//  2. ApplyPricingToAccountStats 启用时，使用渠道定价计算的账号费用（倍率前的 totalCost）
 //  3. 模型定价文件（LiteLLM）中上游模型的默认价格
 //  4. nil → 走默认公式（total_cost × account_rate_multiplier）
 //
 // upstreamModel 是最终发往上游的模型 ID。
-// totalCost 是本次请求的客户计费（倍率前），用于优先级 2。
-// serviceTier 是最终参与用户计费的 OpenAI 服务层级，用于优先级 3。
+// totalCost 是按账号档位计算的倍率前价格，用于优先级 2。
+// serviceTier 是上游成本使用的服务档位，用于优先级 3。
 // pricingAt 与本次客户计费使用同一时刻，避免跨峰谷请求的成本与售价错位。
 // longContextPricingEnabled 表示上游是否对本次请求收取长上下文费率，用于优先级 3；
 // 由 accountStatsLongContextPricingEnabled 按账号开关得出，不受分组售价开关影响。
@@ -58,7 +58,7 @@ func resolveAccountStatsCost(
 		return cost
 	}
 
-	// 优先级 2：渠道开启"应用模型定价到账号统计"时，直接使用客户计费（倍率前）
+	// 优先级 2：渠道开启"应用模型定价到账号统计"时，使用按账号档位计算的渠道价格（倍率前）
 	if channel.ApplyPricingToAccountStats {
 		cost := totalCost
 		if cost <= 0 {
@@ -285,24 +285,8 @@ func applyAccountStatsCost(
 	longContextPricingEnabled bool,
 	upstreamPriceFactor float64,
 ) {
-	model := upstreamModel
-	if model == "" {
-		model = requestedModel
-	}
-	requestCount := 1
-	if usageLog != nil && usageLog.ImageCount > 0 {
-		requestCount = usageLog.ImageCount
-	}
-	serviceTier := ""
-	reasoningEffort := ""
-	if usageLog != nil && usageLog.ServiceTier != nil {
-		serviceTier = *usageLog.ServiceTier
-	}
-	if usageLog != nil && usageLog.ReasoningEffort != nil {
-		reasoningEffort = *usageLog.ReasoningEffort
-	}
-	usageLog.AccountStatsCost = resolveAccountStatsCost(
-		ctx, cs, bs, accountID, groupID, model, tokens, requestCount, totalCost, serviceTier, pricingAt, longContextPricingEnabled, upstreamPriceFactor, reasoningEffort,
+	applyAccountStatsCostWithTurns(ctx, usageLog, cs, bs, accountID, groupID, upstreamModel, requestedModel,
+		tokens, nil, optionalStringValue(usageLog.ServiceTier), totalCost, pricingAt, longContextPricingEnabled, upstreamPriceFactor,
 	)
 }
 
@@ -318,21 +302,27 @@ func applyAccountStatsCostWithTurns(
 	upstreamModel, requestedModel string,
 	tokens UsageTokens,
 	turnUsages []OpenAIUsage,
+	serviceTier string,
 	totalCost float64,
 	pricingAt time.Time,
 	longContextPricingEnabled bool,
 	upstreamPriceFactor float64,
 ) {
-	if len(turnUsages) == 0 {
-		applyAccountStatsCost(
-			ctx, usageLog, cs, bs, accountID, groupID, upstreamModel, requestedModel,
-			tokens, totalCost, pricingAt, longContextPricingEnabled, upstreamPriceFactor,
-		)
-		return
-	}
 	model := upstreamModel
 	if model == "" {
 		model = requestedModel
+	}
+	requestCount := 1
+	if usageLog.ImageCount > 0 {
+		requestCount = usageLog.ImageCount
+	}
+	reasoningEffort := optionalStringValue(usageLog.ReasoningEffort)
+	if len(turnUsages) == 0 {
+		usageLog.AccountStatsCost = resolveAccountStatsCost(
+			ctx, cs, bs, accountID, groupID, model, tokens, requestCount, totalCost, serviceTier,
+			pricingAt, longContextPricingEnabled, upstreamPriceFactor, reasoningEffort,
+		)
+		return
 	}
 	if cs == nil || model == "" {
 		return
@@ -340,18 +330,6 @@ func applyAccountStatsCostWithTurns(
 	channel, err := cs.GetChannelForGroup(ctx, groupID)
 	if err != nil || channel == nil {
 		return
-	}
-	requestCount := 1
-	if usageLog != nil && usageLog.ImageCount > 0 {
-		requestCount = usageLog.ImageCount
-	}
-	serviceTier := ""
-	reasoningEffort := ""
-	if usageLog != nil && usageLog.ServiceTier != nil {
-		serviceTier = *usageLog.ServiceTier
-	}
-	if usageLog != nil && usageLog.ReasoningEffort != nil {
-		reasoningEffort = *usageLog.ReasoningEffort
 	}
 	platform := cs.GetGroupPlatform(ctx, groupID)
 
@@ -402,10 +380,7 @@ func applyAccountStatsCostWithTurns(
 		var sum float64
 		var anyPositive bool
 		for _, turn := range turnUsages {
-			turnTier := serviceTier
-			if turn.HasBillingServiceTier {
-				turnTier = turn.BillingServiceTier
-			}
+			turnTier := resolveTurnBillingServiceTier(turn, serviceTier)
 			if c := tryModelFilePricing(bs, model, turn.billingUsageTokens(), turnTier, pricingAt, longContextPricingEnabled, reasoningEffort); c != nil {
 				if upstreamPriceFactor > 0 {
 					*c *= upstreamPriceFactor

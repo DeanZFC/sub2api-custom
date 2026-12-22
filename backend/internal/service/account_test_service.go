@@ -1250,7 +1250,10 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 		}
 	}
 
-	if isOAuth && !account.IsOpenAISIWC() && s.accountRepo != nil {
+	// A diagnostic must not overwrite the account's live quota or cooldown.
+	plan, _ := ctx.Value(scheduledTestPlanContextKey{}).(*ScheduledTestPlan)
+	independentProbe := plan != nil && plan.IntelligenceProbeOnly
+	if !independentProbe && isOAuth && !account.IsOpenAISIWC() && s.accountRepo != nil {
 		if updates, err := extractOpenAICodexProbeUpdates(resp); err == nil && len(updates) > 0 {
 			_ = s.accountRepo.UpdateExtra(ctx, account.ID, updates)
 			mergeAccountExtra(account, updates)
@@ -1268,7 +1271,7 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 			c.Request = c.Request.WithContext(markAgentIdentityTaskRecoveryTried(ctx))
 			return s.testOpenAIAccountConnection(c, account, modelID, prompt, mode)
 		}
-		if resp.StatusCode == http.StatusTooManyRequests {
+		if resp.StatusCode == http.StatusTooManyRequests && !independentProbe {
 			if account.IsOpenAISIWC() {
 				recordSIWCRateLimit(ctx, s.accountRepo, account, resp.Header)
 			} else {

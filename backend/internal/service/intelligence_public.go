@@ -60,6 +60,7 @@ type PublicIntelligenceRepository interface {
 	PublicIntelligenceDirectory(context.Context, int64) (*PublicIntelligenceDirectory, error)
 	PublicIntelligenceRounds(context.Context, int64, int64, string) ([]PublicIntelligenceRound, error)
 	PublicIntelligenceRoundDetails(context.Context, int64, int64, string, string) (*PublicIntelligenceRoundDetails, error)
+	PublicIntelligenceProbes(context.Context, int64, int64, string) ([]PublicIntelligenceProbe, error)
 }
 
 func (s *ScheduledTestService) PublicIntelligence() (PublicIntelligenceRepository, error) {

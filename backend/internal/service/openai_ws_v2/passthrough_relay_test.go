@@ -274,6 +274,53 @@ func TestRelay_BasicRelayAndUsage(t *testing.T) {
 	require.JSONEq(t, `{"type":"response.completed","response":{"id":"resp_123","usage":{"input_tokens":7,"output_tokens":3,"input_tokens_details":{"cached_tokens":2}}}}`, string(clientWrites[0].payload))
 }
 
+func TestRelay_TerminalWriteTimingAndUsage(t *testing.T) {
+	for _, mode := range []string{"ok", "consumed", "failed", "disconnected"} {
+		t.Run(mode, func(t *testing.T) {
+			base := time.Now()
+			now := base.Add(50 * time.Millisecond)
+			upstream := newPassthroughTestFrameConn([]passthroughTestFrame{
+				{msgType: coderws.MessageText, payload: []byte(`{"type":"response.completed","response_id":"resp_1","id":"event_1","response":{"usage":{"input_tokens":3,"output_tokens":4}}}`)},
+			}, true)
+			state := &relayState{}
+			state.setPendingTurnStartedAt(base)
+			drop := &atomic.Bool{}
+			drop.Store(mode == "disconnected")
+			exit := make(chan relayExitSignal, 1)
+			var turns []RelayTurnResult
+			var transformedID string
+			runUpstreamToClient(context.Background(), upstream,
+				func(coderws.MessageType, []byte) error {
+					now = now.Add(25 * time.Millisecond)
+					if mode == "failed" {
+						return io.ErrClosedPipe
+					}
+					return nil
+				}, base, func() time.Time { return now }, state, nil,
+				func(turn RelayTurnResult) { turns = append(turns, turn) }, nil,
+				func(_ coderws.MessageType, payload []byte, _ bool, terminalID string) []byte {
+					transformedID = terminalID
+					if mode == "consumed" {
+						return nil
+					}
+					return payload
+				}, nil, nil, nil, drop, nil, nil, func() {}, nil, exit)
+			require.Len(t, turns, 1)
+			require.Equal(t, 4, turns[0].Usage.OutputTokens)
+			require.Equal(t, "resp_1", turns[0].RequestID)
+			require.Equal(t, 50*time.Millisecond, turns[0].Duration)
+			if mode != "disconnected" {
+				require.Equal(t, turns[0].RequestID, transformedID)
+			}
+			if mode == "ok" {
+				require.Equal(t, 75*time.Millisecond, turns[0].WrittenAt.Sub(turns[0].StartedAt))
+			} else {
+				require.True(t, turns[0].WrittenAt.IsZero())
+			}
+		})
+	}
+}
+
 func TestRelay_ConsumedFramesDoNotMarkDownstreamWrites(t *testing.T) {
 	t.Parallel()
 	client := newPassthroughTestFrameConn(nil, false)
@@ -287,7 +334,7 @@ func TestRelay_ConsumedFramesDoNotMarkDownstreamWrites(t *testing.T) {
 	var before, after []string
 	result, exit := Relay(context.Background(), client, upstream, []byte(`{"type":"response.create"}`), RelayOptions{
 		StartClientAfterFirstDownstream: true,
-		TransformClientPayload: func(_ coderws.MessageType, payload []byte, wrote bool) []byte {
+		TransformClientPayload: func(_ coderws.MessageType, payload []byte, wrote bool, _ string) []byte {
 			seen = append(seen, wrote)
 			if len(seen) == 1 {
 				return nil

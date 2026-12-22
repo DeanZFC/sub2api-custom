@@ -96,6 +96,37 @@
               }}<input v-model.number="settings.recovery_passes" type="number" min="1" max="10" class="input w-full" :disabled="busy"
             /></label>
           </div>
+          <fieldset class="mt-4 space-y-3 border-t pt-3 dark:border-dark-700">
+            <legend class="input-label">{{ tr('diagnosticChecks') }}</legend>
+            <p class="input-hint">{{ tr('diagnosticChecksHint') }}</p>
+            <div class="rounded-lg border border-gray-200 p-3 dark:border-dark-700">
+              <div class="flex items-center justify-between gap-3">
+                <label for="intelligence-fingerprint-probe" class="text-sm font-medium">{{ tr('fingerprintProbe') }}</label>
+                <Toggle id="intelligence-fingerprint-probe" v-model="settings.fingerprint_probe_enabled" :disabled="busy" />
+              </div>
+              <p class="input-hint mt-1">{{ tr('fingerprintProbeHint') }}</p>
+              <label class="input-label mt-2 block">
+                {{ tr('probeIntervalHours') }}
+                <input v-model.number="settings.fingerprint_interval_hours" type="number" min="1" max="720"
+                  class="input mt-1 w-full" data-fingerprint-interval :disabled="busy || !settings.fingerprint_probe_enabled" />
+              </label>
+            </div>
+            <div class="rounded-lg border border-gray-200 p-3 dark:border-dark-700">
+              <div class="flex items-center justify-between gap-3">
+                <label for="intelligence-capability-probe" class="text-sm font-medium">{{ tr('capabilityProbe') }}</label>
+                <Toggle id="intelligence-capability-probe" v-model="settings.capability_probe_enabled" :disabled="busy" />
+              </div>
+              <p class="input-hint mt-1">{{ tr('capabilityProbeHint') }}</p>
+              <label class="input-label mt-2 block">
+                {{ tr('probeIntervalHours') }}
+                <input v-model.number="settings.capability_interval_hours" type="number" min="1" max="720"
+                  class="input mt-1 w-full" data-capability-interval :disabled="busy || !settings.capability_probe_enabled" />
+              </label>
+            </div>
+            <p v-if="coverage && (settings.fingerprint_probe_enabled || settings.capability_probe_enabled)" class="input-hint">
+              {{ tr('probeEstimate', { count: probeDailyEstimate }) }}
+            </p>
+          </fieldset>
         </details>
       </div>
       <aside class="min-w-0 space-y-2 rounded-xl bg-gray-50 p-4 text-sm text-gray-700 dark:bg-dark-900/50 dark:text-dark-200">
@@ -159,7 +190,7 @@ import { getIntelligenceWorkflow, intelligenceScope, type IntelligenceScope } fr
 import { qualityOperationsAPI, type QualityOperationsConfig } from '@/api/admin/qualityOperations'
 import Toggle from '@/components/common/Toggle.vue'
 import { isKnownPlatform, platformDisplayName } from '@/constants/platformCatalog'
-import type { AdminGroup, AccountListItem, IntelligenceQuestion, IntelligencePolicy, TestPlan, CreateTestPlanRequest } from '@/types'
+import type { AdminGroup, AccountListItem, IntelligenceQuestion, TestPlan, CreateTestPlanRequest } from '@/types'
 import { extractApiErrorMessage } from '@/utils/apiError'
 
 const props = defineProps<{
@@ -172,13 +203,17 @@ const props = defineProps<{
 const emit = defineEmits<{ saved: [plan: TestPlan] }>()
 const { t, locale } = useI18n()
 const tr = (s: string, params: Record<string, unknown> = {}) => t('channelMonitorV2.intelligence.' + s, params)
-const settings = ref<IntelligencePolicy>({
+const settings = ref({
   auto_isolate: false,
   pause_on_any: false,
   interval_minutes: 60,
   cooldown_minutes: 30,
   recovery_passes: 2,
   ...props.plan?.protection?.intelligence,
+  fingerprint_probe_enabled: props.plan?.protection?.intelligence?.fingerprint_probe_enabled ?? false,
+  fingerprint_interval_hours: props.plan?.protection?.intelligence?.fingerprint_interval_hours ?? 24,
+  capability_probe_enabled: props.plan?.protection?.intelligence?.capability_probe_enabled ?? false,
+  capability_interval_hours: props.plan?.protection?.intelligence?.capability_interval_hours ?? 168,
 })
 const groupIds = ref([...(props.plan?.group_ids || [])])
 const modelIds = ref(props.plan?.model_ids?.length ? [...props.plan.model_ids] : [props.plan?.model_id || ''].filter(Boolean))
@@ -250,6 +285,18 @@ const requestsPerRound = computed(() => flowQuestions.value?.length ?? 2)
 const dailyEstimate = computed(() =>
   settings.value.interval_minutes > 0 ? Math.ceil(1440 / settings.value.interval_minutes) * targets.value * requestsPerRound.value : '—',
 )
+// Each diagnostic uses three independent samples per target. Estimates are
+// additive and displayed beside the existing regular-check estimate.
+const probeDailyEstimate = computed(() => {
+  let requests = 0
+  if (settings.value.fingerprint_probe_enabled && settings.value.fingerprint_interval_hours > 0) {
+    requests += (24 / settings.value.fingerprint_interval_hours) * targets.value * 3
+  }
+  if (settings.value.capability_probe_enabled && settings.value.capability_interval_hours > 0) {
+    requests += (24 / settings.value.capability_interval_hours) * targets.value * 3
+  }
+  return requests.toLocaleString(locale.value, { maximumFractionDigits: 1 })
+})
 const budget = ref<QualityOperationsConfig | null>()
 let budgetRequest = 0
 const limit = (n: number) => (n > 0 ? n.toLocaleString(locale.value) : tr('unlimited'))
@@ -272,7 +319,9 @@ const canSave = computed(
     !!coverage.value &&
     validInt(settings.value.interval_minutes, 1440) &&
     validInt(settings.value.cooldown_minutes, 1440) &&
-    validInt(settings.value.recovery_passes, 10),
+    validInt(settings.value.recovery_passes, 10) &&
+    (!settings.value.fingerprint_probe_enabled || validInt(settings.value.fingerprint_interval_hours, 720)) &&
+    (!settings.value.capability_probe_enabled || validInt(settings.value.capability_interval_hours, 720)),
 )
 watch(
   [selectedGroups, catalogRefresh],
@@ -333,10 +382,23 @@ async function save() {
   error.value = ''
   try {
     const p = props.plan
+    const {
+      fingerprint_probe_enabled,
+      fingerprint_interval_hours,
+      capability_probe_enabled,
+      capability_interval_hours,
+      ...baseSettings
+    } = settings.value
+    const diagnostics = fingerprint_probe_enabled || capability_probe_enabled ? {
+      fingerprint_probe_enabled,
+      fingerprint_interval_hours,
+      capability_probe_enabled,
+      capability_interval_hours,
+    } : {}
     const config = {
       enabled: false,
       rules: [],
-      intelligence: { ...settings.value, model_default_effort: effort.value === 'default' },
+      intelligence: { ...baseSettings, ...diagnostics, model_default_effort: effort.value === 'default' },
     }
     const payload: CreateTestPlanRequest = {
       name: policyName.value.trim() || defaultName.value,

@@ -89,7 +89,11 @@ type Account struct {
 
 type OpenAIEndpointCapability string
 
-const openAILongContextBillingEnabledKey = "openai_long_context_billing_enabled"
+const (
+	openAILongContextBillingEnabledKey = "openai_long_context_billing_enabled"
+	OpenAIFreeFastCostEnabledKey       = "openai_free_fast_cost_enabled"
+	OpenAIFreeUltrafastCostEnabledKey  = "openai_free_ultrafast_cost_enabled"
+)
 
 // OpenAIIgnoreDefaultServiceTierDowngradeExtraKey opts an OpenAI API-key account
 // into treating terminal "default" response service_tier echoes as
@@ -1607,6 +1611,27 @@ func (a *Account) IsOpenAILongContextBillingEnabled() bool {
 	}
 	enabled, ok := a.Extra[openAILongContextBillingEnabledKey].(bool)
 	return ok && enabled
+}
+
+// OpenAI account-level flags declare that this upstream serves the selected
+// service tier at no extra cost. They affect account cost statistics only.
+func (a *Account) HasFreeOpenAIFastCost() bool {
+	return a != nil && a.IsOpenAI() && a.Extra[OpenAIFreeFastCostEnabledKey] == true
+}
+
+func (a *Account) HasFreeOpenAIUltrafastCost() bool {
+	return a != nil && a.IsOpenAI() && a.Extra[OpenAIFreeUltrafastCostEnabledKey] == true
+}
+
+func (a *Account) waivesOpenAIServiceTierCost(tier string) bool {
+	switch normalizeBillingServiceTier(tier) {
+	case OpenAIFastTierPriority, "fast":
+		return a.HasFreeOpenAIFastCost()
+	case OpenAIFastTierUltrafast:
+		return a.HasFreeOpenAIUltrafastCost()
+	default:
+		return false
+	}
 }
 
 // IsOpenAIIgnoreDefaultServiceTierDowngradeEnabled reports whether an OpenAI

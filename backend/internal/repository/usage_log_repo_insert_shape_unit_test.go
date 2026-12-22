@@ -145,6 +145,27 @@ func TestPrepareUsageLogInsert_UpstreamRequestIDArgWiring(t *testing.T) {
 	require.Contains(t, usageLogSelectColumns, "upstream_request_id")
 }
 
+func TestPrepareUsageLogInsert_RequestDuration(t *testing.T) {
+	idx := usageColumnArgIndex(t, "request_duration_ms")
+	require.Equal(t, "integer", usageLogInsertArgTypes[idx])
+	duration, zero := 42, 0
+	log := &service.UsageLog{DurationMs: &duration, RequestID: "timing", APIKeyID: 1}
+	require.Equal(t, sql.NullInt64{}, prepareUsageLogInsert(log).args[idx])
+
+	log.RequestDurationMs = &zero
+	prepared := prepareUsageLogInsert(log)
+	require.Equal(t, sql.NullInt64{Valid: true}, prepared.args[idx])
+	key := usageLogBatchKey(log.RequestID, log.APIKeyID)
+	batch, args := buildUsageLogBatchInsertQuery([]string{key}, map[string]usageLogInsertPrepared{key: prepared})
+	bestEffort, bestEffortArgs := buildUsageLogBestEffortInsertQuery([]usageLogInsertPrepared{prepared})
+	require.Equal(t, prepared.args[idx], args[idx+1])
+	require.Equal(t, prepared.args[idx], bestEffortArgs[idx])
+	for _, query := range []string{batch, bestEffort} {
+		columns := strings.Join(strings.Fields(query), " ")
+		require.Equal(t, 3, strings.Count(columns, "group_price, request_duration_ms, channel_tag_id"))
+	}
+}
+
 func TestPrepareUsageLogInsert_ServiceTierWaiver(t *testing.T) {
 	idx := usageColumnArgIndex(t, "service_tier_waiver")
 	require.Equal(t, "jsonb", usageLogInsertArgTypes[idx])

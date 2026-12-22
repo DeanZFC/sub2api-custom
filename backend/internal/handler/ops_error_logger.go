@@ -529,6 +529,7 @@ type opsCaptureWriter struct {
 	state      *opsCaptureWriterState
 	generation uint64
 	pool       opsCaptureWriterStatePool
+	timing     *usageResponseTiming
 }
 
 type opsCaptureWriterState struct {
@@ -784,6 +785,7 @@ func (w *opsCaptureWriter) Flush() {
 	state.mu.Unlock()
 	defer finishDelegatedCall(state)
 	rw.Flush()
+	w.timing.flushed()
 }
 func (w *opsCaptureWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	state, rw := w.beginDelegatedCall()
@@ -823,7 +825,9 @@ func (w *opsCaptureWriter) Write(b []byte) (int, error) {
 	}
 	state.mu.Unlock()
 	defer finishDelegatedCall(state)
-	return rw.Write(b)
+	n, err := rw.Write(b)
+	w.timing.wrote(n, err)
+	return n, err
 }
 
 func (w *opsCaptureWriter) WriteString(s string) (int, error) {
@@ -836,7 +840,9 @@ func (w *opsCaptureWriter) WriteString(s string) (int, error) {
 	}
 	state.mu.Unlock()
 	defer finishDelegatedCall(state)
-	return rw.WriteString(s)
+	n, err := rw.WriteString(s)
+	w.timing.wrote(n, err)
+	return n, err
 }
 
 func (w *opsCaptureWriter) SetReadDeadline(deadline time.Time) error {
@@ -1100,6 +1106,13 @@ func OpsErrorLoggerMiddleware(ops *service.OpsService, execution ...gin.HandlerF
 		originalWriter := c.Writer
 		w := acquireOpsCaptureWriter(originalWriter)
 		w.setContext(c)
+		// Detached image jobs write to a recorder and may inherit the submit
+		// request's Gin keys. Only time responses on the actual HTTP route.
+		detached := len(execution) > 0 && execution[0] != nil
+		if !detached && !c.IsWebsocket() {
+			w.timing = newUsageResponseTiming(c)
+		}
+		c.Set(usageResponseTimingKey, w.timing)
 		defer func() {
 			// Restore the original writer before returning so outer middlewares
 			// don't observe a pooled wrapper that has been released.
@@ -1109,7 +1122,7 @@ func OpsErrorLoggerMiddleware(ops *service.OpsService, execution ...gin.HandlerF
 			releaseOpsCaptureWriter(w)
 		}()
 		c.Writer = w
-		if len(execution) > 0 && execution[0] != nil {
+		if detached {
 			execution[0](c)
 		} else {
 			c.Next()

@@ -1212,6 +1212,9 @@ func reconcileCRSUpstreamBillingProbeExtra(
 }
 
 func mergeCRSOpenAIExtra(accountType string, existing, updates map[string]any) (map[string]any, error) {
+	if err := ValidateOpenAIFreeServiceTierCostExtra(PlatformOpenAI, updates); err != nil {
+		return nil, err
+	}
 	merged, err := normalizeOpenAILongContextBillingExtra(PlatformOpenAI, mergeMap(existing, updates))
 	if err != nil {
 		return nil, err

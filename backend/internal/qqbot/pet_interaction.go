@@ -112,12 +112,8 @@ func (s *Service) sendGroupPet(ctx context.Context, c Config, j Job, arg string,
 		return err
 	}
 	cmd := scene.resolve(parsePetCommand(arg))
-	if len(clothes) > 0 {
-		description := arg
-		if cmd.verb == "换装" {
-			description = cmd.arg
-		}
-		cmd = petCommand{"换装", description}
+	if cmd.verb != "换装" {
+		clothes = nil
 	}
 	notice := j
 	notice.TransientReply = true
@@ -226,7 +222,7 @@ func (s *Service) petAction(ctx context.Context, c Config, j Job, cmd petCommand
 		return current, nil
 	}
 	if cmd.verb == "换装" && cmd.arg == "" && len(clothes) == 0 {
-		scene.reply = "直接发一张衣物图，或告诉我想穿什么，例如「换一件蓝色连帽衫」。发「群宠 恢复原造型」可换回原来的搭配。"
+		scene.reply = "请把「群宠 换装」和一张衣物图放在同一条消息里发送，也可以发「群宠 换装 蓝色连帽衫」。发「群宠 恢复原造型」可换回原来的搭配。"
 		return current, nil
 	}
 	if len(clothes) > 1 || len([]rune(cmd.arg)) > 400 {
@@ -320,7 +316,7 @@ func (s *Service) petAction(ctx context.Context, c Config, j Job, cmd petCommand
 			source, e = inputImageDataURL(data)
 		}
 		if e != nil {
-			scene.reply = "衣物图读取失败，请重新发送图片。"
+			scene.reply = "衣物图读取失败，请把「群宠 换装」和图片一起重发。"
 			return current, nil
 		}
 		sources = append(sources, source)

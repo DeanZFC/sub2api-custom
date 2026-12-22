@@ -9,7 +9,7 @@ import (
 )
 
 type bulkOpenAISettings struct {
-	longContextBilling                bool
+	inheritedBilling                  bool
 	ignoreDefaultServiceTierDowngrade bool
 	endpointCapabilities              bool
 	responsesMode                     bool
@@ -18,7 +18,7 @@ type bulkOpenAISettings struct {
 }
 
 func (s bulkOpenAISettings) any() bool {
-	return s.longContextBilling || s.ignoreDefaultServiceTierDowngrade || s.endpointCapabilities || s.responsesMode
+	return s.inheritedBilling || s.ignoreDefaultServiceTierDowngrade || s.endpointCapabilities || s.responsesMode
 }
 
 func normalizeBulkOpenAISettings(input *BulkUpdateAccountsInput) (bulkOpenAISettings, error) {
@@ -28,8 +28,15 @@ func normalizeBulkOpenAISettings(input *BulkUpdateAccountsInput) (bulkOpenAISett
 	}
 
 	if _, exists := input.Extra[openAILongContextBillingEnabledKey]; exists {
-		settings.longContextBilling = true
+		settings.inheritedBilling = true
 		if err := ValidateOpenAILongContextBillingExtra(PlatformOpenAI, input.Extra); err != nil {
+			return settings, err
+		}
+	}
+
+	if hasOpenAIFreeServiceTierCostExtra(input.Extra) {
+		settings.inheritedBilling = true
+		if err := ValidateOpenAIFreeServiceTierCostExtra(PlatformOpenAI, input.Extra); err != nil {
 			return settings, err
 		}
 	}
@@ -179,9 +186,9 @@ func validateBulkOpenAISettingsTargets(
 			return 0, invalidBulkOpenAITarget(accountID, "account does not exist")
 		}
 
-		if settings.longContextBilling {
-			if account.Platform != PlatformOpenAI || !supportsOpenAILongContextBilling(account.Type) {
-				return 0, invalidBulkOpenAITarget(accountID, "long-context billing requires an OpenAI OAuth, setup-token, or API-key account")
+		if settings.inheritedBilling {
+			if account.Platform != PlatformOpenAI || !supportsOpenAIAccountBilling(account.Type) {
+				return 0, invalidBulkOpenAITarget(accountID, "account billing settings require an OpenAI OAuth, setup-token, or API-key account")
 			}
 			if account.IsShadow() {
 				inheritedCount++
@@ -216,7 +223,10 @@ func validateBulkOpenAISettingsTargets(
 		}
 	}
 
-	if settings.longContextBilling && inheritedCount == len(input.AccountIDs) && bulkUpdateOnlyChangesLongContext(input) {
+	if settings.inheritedBilling && inheritedCount == len(input.AccountIDs) && bulkUpdateOnlyChangesInheritedBilling(input) {
+		if hasOpenAIFreeServiceTierCostExtra(input.Extra) {
+			return 0, infraerrors.BadRequest("OPENAI_FREE_SERVICE_TIER_COST_INHERITED", "configure Fast and UltraFast costs on the parent account")
+		}
 		return 0, infraerrors.BadRequest(
 			"OPENAI_LONG_CONTEXT_PARENT_REQUIRED",
 			"long-context billing is owned by parent accounts; select at least one parent account",
@@ -225,7 +235,7 @@ func validateBulkOpenAISettingsTargets(
 	return inheritedCount, nil
 }
 
-func supportsOpenAILongContextBilling(accountType string) bool {
+func supportsOpenAIAccountBilling(accountType string) bool {
 	switch accountType {
 	case AccountTypeOAuth, AccountTypeSetupToken, AccountTypeAPIKey:
 		return true
@@ -241,16 +251,19 @@ func invalidBulkOpenAITarget(accountID int64, message string) error {
 	).WithMetadata(map[string]string{"account_id": strconv.FormatInt(accountID, 10)})
 }
 
-func bulkUpdateOnlyChangesLongContext(input *BulkUpdateAccountsInput) bool {
+func bulkUpdateOnlyChangesInheritedBilling(input *BulkUpdateAccountsInput) bool {
 	if input == nil || input.Name != "" || input.ProxyID != nil || input.Concurrency != nil ||
 		input.Priority != nil || input.RateMultiplier != nil || input.LoadFactor != nil ||
 		input.Status != "" || input.Schedulable != nil || input.GroupIDs != nil ||
 		len(input.Credentials) != 0 || input.ProbeEnabled != nil {
 		return false
 	}
-	if len(input.Extra) != 1 {
-		return false
+	for key := range input.Extra {
+		switch key {
+		case openAILongContextBillingEnabledKey, OpenAIFreeFastCostEnabledKey, OpenAIFreeUltrafastCostEnabledKey:
+		default:
+			return false
+		}
 	}
-	_, ok := input.Extra[openAILongContextBillingEnabledKey]
-	return ok
+	return len(input.Extra) > 0
 }

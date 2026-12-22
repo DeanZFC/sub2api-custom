@@ -27,6 +27,23 @@ func TestUsageLogFromService_SIWCDisplayOnly(t *testing.T) {
 	require.Equal(t, "gpt-SiWc", *admin.UpstreamResponseModel)
 }
 
+func TestUsageRequestDurationIsAdminOnly(t *testing.T) {
+	t.Parallel()
+	forward, total := 27510, 28470
+	log := &service.UsageLog{DurationMs: &forward, RequestDurationMs: &total}
+	admin, err := json.Marshal(UsageLogFromServiceAdmin(log))
+	require.NoError(t, err)
+	require.Contains(t, string(admin), `"duration_ms":27510`)
+	require.Contains(t, string(admin), `"request_duration_ms":28470`)
+
+	user, err := json.Marshal(UsageLogFromService(log))
+	require.NoError(t, err)
+	require.Contains(t, string(user), `"duration_ms":27510`)
+	require.NotContains(t, string(user), "request_duration_ms")
+	log.RequestDurationMs = nil
+	require.Nil(t, UsageLogFromServiceAdmin(log).RequestDurationMs)
+}
+
 func TestUsageLogFromService_IncludesOpenAIWSMode(t *testing.T) {
 	t.Parallel()
 

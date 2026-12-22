@@ -96,7 +96,7 @@ func (s *Service) petInvocation(ctx context.Context, c Config, e Event) (string,
 			}
 		}
 	}
-	if (text == "" && len(ownImageAttachments(e)) == 0) || e.MessageType == 103 {
+	if text == "" || e.MessageType == 103 {
 		return "", false, nil
 	}
 	if cmd, arg := command(text, c.CustomCommands...); cmd != "" {
@@ -122,8 +122,9 @@ func (s *Service) petInvocation(ctx context.Context, c Config, e Event) (string,
 				}
 			}
 		}
-		cmd := parsePetCommand(text)
-		if cmd.verb == "换装" || strings.HasPrefix(text, "训练") || strings.HasPrefix(text, "来练") || cmd.verb == "表演" || (len(ownImageAttachments(e)) > 0 && (text == "" || strings.Contains(text, "图里") || strings.Contains(text, "试穿"))) {
+		// An ordinary photo caption may describe clothes without asking the pet to wear them.
+		cmd := parsePetText(text, len(ownImageAttachments(e)) == 0)
+		if cmd.verb == "换装" || strings.HasPrefix(text, "训练") || strings.HasPrefix(text, "来练") || cmd.verb == "表演" {
 			return text, true, nil
 		}
 	}
@@ -149,8 +150,12 @@ func petOutfitDescription(text string) bool {
 type petCommand struct{ verb, arg string }
 
 func parsePetCommand(text string) petCommand {
+	return parsePetText(text, true)
+}
+
+func parsePetText(text string, allowOutfitDescription bool) petCommand {
 	text = strings.Join(strings.Fields(text), " ")
-	clothing := petOutfitDescription(text)
+	clothing := allowOutfitDescription && petOutfitDescription(text)
 	text = strings.Trim(text, "。！？!?")
 	if text == "恢复原造型" {
 		return petCommand{verb: "恢复原造型"}

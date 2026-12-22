@@ -268,30 +268,41 @@ func (s *ScheduledTestRunnerService) runDuePlansAt(ctx context.Context, now time
 		if ctx.Err() != nil {
 			return
 		}
-		if plan.Protection.Intelligence != nil && plan.NextRunAt != nil && plan.NextRunAt.After(now) {
-			repo, ok := s.planRepo.(IntelligenceRetestRepository)
-			if !ok {
-				continue
+		if policyHasIndependentProbes(plan.Protection.Intelligence) {
+			if dueRepo, supports := s.planRepo.(IntelligenceProbeDueRepository); supports {
+				plan.IntelligenceProbesDue, err = dueRepo.HasDueIntelligenceProbes(ctx, plan.ID, now)
+				if err != nil {
+					logger.LegacyPrintf("service.scheduled_test_runner", "check independent intelligence probes: %v", err)
+				}
 			}
-			targets, err := repo.DueIntelligenceTargets(ctx, plan.ID, now)
-			if err != nil {
-				logger.LegacyPrintf("service.scheduled_test_runner", "list intelligence retests: %v", err)
-				continue
-			}
-			if len(targets) == 0 {
-				continue
-			}
-			plan.IntelligenceRetest = true
-			plan.IntelligenceTargets = targets
 		}
-		// An overdue run (for example after downtime) must wait if discovery
-		// happens outside the configured periods. Do not record a phantom run.
 		allowed, err := scheduledTestScheduleAllows(plan.Schedule, now)
 		if err != nil {
 			logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] plan=%d invalid schedule: %v", plan.ID, err)
 			continue
 		}
-		if !allowed {
+		regularDue := plan.Protection.Intelligence == nil || (plan.NextRunAt != nil && !plan.NextRunAt.After(now))
+		if allowed && !regularDue {
+			if repo, ok := s.planRepo.(IntelligenceRetestRepository); ok {
+				targets, err := repo.DueIntelligenceTargets(ctx, plan.ID, now)
+				if err != nil {
+					logger.LegacyPrintf("service.scheduled_test_runner", "list intelligence retests: %v", err)
+				} else if len(targets) > 0 {
+					plan.IntelligenceRetest = true
+					plan.IntelligenceTargets = targets
+				}
+			}
+		}
+		// Independent diagnostics ignore the regular time window. Only attach
+		// them to an inspection or retest if that run is itself permitted.
+		canInspect := allowed && (regularDue || plan.IntelligenceRetest)
+		plan.IntelligenceProbeOnly = plan.IntelligenceProbesDue && !canInspect
+		if !canInspect && !plan.IntelligenceProbeOnly {
+			if !regularDue {
+				continue
+			}
+			// An overdue inspection outside its window waits for the next
+			// period without recording a phantom run.
 			next, err := computeScheduledTestNextRun(plan, now)
 			if err == nil {
 				persistCtx, cancel := context.WithTimeout(ctx, scheduledTestPersistenceTimeout)
@@ -313,7 +324,7 @@ func (s *ScheduledTestRunnerService) runDuePlansAt(ctx context.Context, now time
 		}
 		go func() {
 			defer finish()
-			s.executePlan(context.WithValue(runCtx, scheduledTestAutomaticRunKey{}, true), plan)
+			s.executePlan(runCtx, plan)
 		}()
 	}
 }
@@ -356,8 +367,15 @@ func (s *ScheduledTestRunnerService) runOnePlan(ctx context.Context, plan *Sched
 }
 
 func (s *ScheduledTestRunnerService) executePlan(ctx context.Context, plan *ScheduledTestPlan) {
+	if plan.IntelligenceProbeOnly {
+		s.runIndependentIntelligenceProbes(ctx, plan)
+		return
+	}
 	if !plan.IntelligenceRetest {
 		defer s.advancePlan(ctx, plan)
+	}
+	if policyHasIndependentProbes(plan.Protection.Intelligence) && (!plan.IntelligenceRetest || plan.IntelligenceProbesDue) {
+		defer s.runIndependentIntelligenceProbes(ctx, plan)
 	}
 	if s.scheduledSvc != nil {
 		if repo, ok := s.scheduledSvc.resultRepo.(ScheduledTestRunRepository); ok {

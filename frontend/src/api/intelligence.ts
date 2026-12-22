@@ -13,6 +13,16 @@ export interface IntelligenceRound {
   state: 'pass' | 'partial' | 'degraded' | 'unknown'
   types?: { key: string; name?: string }[]
 }
+export interface IntelligenceProbe {
+  kind: 'fingerprint' | 'capability'
+  status: 'pass' | 'fail' | 'unknown'
+  started_at: string
+  finished_at: string
+  pass_count: number
+  fail_count: number
+  unknown_count: number
+  state?: 'pass' | 'partial' | 'degraded' | 'unknown'
+}
 export interface IntelligenceSample {
   model: string
   effort: string
@@ -34,6 +44,11 @@ export async function intelligenceRounds(group: number, model?: string, signal?:
     (await apiClient.get<{ rounds: IntelligenceRound[] }>(`${base}/${group}/rounds`, { params: { model }, signal })).data
       .rounds || []
   )
+}
+export async function intelligenceProbes(group: number, model?: string, signal?: AbortSignal) {
+  return (
+    await apiClient.get<{ probes: IntelligenceProbe[] }>(`${base}/${group}/probes`, { params: { model }, signal })
+  ).data.probes || []
 }
 export async function intelligenceRound(group: number, run: string, model?: string, signal?: AbortSignal) {
   return (

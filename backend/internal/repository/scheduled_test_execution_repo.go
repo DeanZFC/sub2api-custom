@@ -117,7 +117,8 @@ func (r *scheduledTestResultRepository) BeginRun(ctx context.Context, plan *serv
 	return results, nil
 }
 
-// Display order and public ballot visibility do not alter a running strategy.
+// Display order, public ballot visibility and independent diagnostics do not
+// alter a running protection strategy.
 // Every change to execution or routing semantics invalidates its frozen round.
 func scheduledTestSameExecutionPolicy(a, b *service.ScheduledTestPlan) bool {
 	if a == nil || b == nil {

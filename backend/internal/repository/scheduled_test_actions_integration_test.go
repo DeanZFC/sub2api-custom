@@ -79,6 +79,7 @@ INSERT INTO groups(id,name) VALUES(8,'Source and lower tier'),(9,'Unrelated memb
 		"312_scheduled_test_pass_rate.sql",
 		"314_scheduled_test_auto_review.sql",
 		"315_scheduled_test_multi_model.sql", "326_scheduled_test_all_pass_rounds.sql", "331_scheduled_test_execution_leases.sql", "332_archive_scheduled_test_definitions.sql", "333_active_test_model_states.sql", "368_intelligence_policy.sql", "369_scheduled_intelligence_rounds.sql", "370_intelligence_projection.sql",
+		"402_intelligence_probe_results.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		require.NoError(t, err)
@@ -102,6 +103,14 @@ INSERT INTO account_groups(account_id,group_id,priority) VALUES(62,8,71),(62,9,7
 		testIntelligencePlatforms(t, ctx, db, plans, repo, pelicanID)
 	})
 	t.Run("intelligence routing and historical reviews", func(t *testing.T) { reset(t); testIntelligenceRouting(t, ctx, db, plans, repo, pelicanID) })
+	t.Run("independent intelligence probe schedule", func(t *testing.T) {
+		reset(t)
+		testIntelligenceProbeSchedule(t, ctx, plans, repo, pelicanID)
+	})
+	t.Run("independent probe edits preserve pause on any model", func(t *testing.T) {
+		reset(t)
+		testIntelligenceProbeEditsPreservePause(t, ctx, plans, repo, pelicanID)
+	})
 	t.Run("immutable trigger evidence", func(t *testing.T) {
 		for _, combined := range []bool{false, true} {
 			t.Run(fmt.Sprintf("combined=%t", combined), func(t *testing.T) {

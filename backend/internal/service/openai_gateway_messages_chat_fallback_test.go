@@ -540,7 +540,7 @@ func TestForwardAsAnthropic_ForceChatCompletionsServiceTierReconciliation(t *tes
 			stream:      false,
 		},
 		{
-			name:         "buffered/response_flex_is_diagnostic_only",
+			name:         "buffered/response_flex_uses_official_lower-tier_billing",
 			inboundTier:  "priority",
 			upstreamTier: "flex",
 			stream:       false,
@@ -651,6 +651,13 @@ func TestForwardAsAnthropic_ForceChatCompletionsServiceTierReconciliation(t *tes
 			flexCost, flexErr := usageSvc.billingService.CalculateCostWithServiceTier("gpt-5.4", tokens, rateMultiplier, "flex")
 			require.NoError(t, flexErr)
 
+			if tc.upstreamTier == "flex" {
+				require.NotNil(t, usageRepo.lastLog.ServiceTier)
+				require.Equal(t, "flex", *usageRepo.lastLog.ServiceTier)
+				require.InDelta(t, flexCost.TotalCost, usageRepo.lastLog.TotalCost, 1e-10)
+				require.InDelta(t, flexCost.ActualCost, userRepo.lastAmount, 1e-10)
+				return
+			}
 			require.Nil(t, usageRepo.lastLog.ServiceTier)
 			require.Greater(t, usageRepo.lastLog.TotalCost, flexCost.TotalCost)
 			require.Greater(t, userRepo.lastAmount, flexCost.ActualCost)

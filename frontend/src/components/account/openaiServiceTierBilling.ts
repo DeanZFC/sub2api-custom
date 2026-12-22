@@ -1,3 +1,8 @@
+export interface OpenAIFreeTierCost {
+  openai_free_fast_cost_enabled?: boolean
+  openai_free_ultrafast_cost_enabled?: boolean
+}
+
 export const OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY =
   'openai_ignore_default_service_tier_downgrade' as const
 

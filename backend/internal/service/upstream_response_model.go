@@ -22,8 +22,8 @@ const (
 // (see responseModelBillingDeclaration).
 //
 // The same observer also records the service tier the upstream reports having
-// used (OpenAI service_tier, Anthropic usage.speed). The observed tier stays
-// separate for diagnostics; billing always follows the final outbound request.
+// used (OpenAI service_tier, Anthropic usage.speed). Usage recording resolves
+// the billable tier from the outbound request and this separate observation.
 type upstreamResponseModelObserver struct {
 	first    string
 	terminal string
@@ -140,7 +140,7 @@ func normalizeObservedOpenAIServiceTier(raw string) string {
 	switch value := strings.ToLower(strings.TrimSpace(raw)); value {
 	case "priority", "fast":
 		return OpenAIFastTierPriority
-	case "default", "flex", "scale":
+	case "default", "standard", "flex", "scale", "ultrafast":
 		return value
 	default:
 		return ""
@@ -217,9 +217,8 @@ func observedUpstreamResponseServiceTier(c *gin.Context) string {
 }
 
 // resolvedOpenAIUpstreamServiceTierFromObserver preserves the final outbound
-// request tier. The observed response tier remains separate on
-// OpenAIForwardResult.UpstreamResponseServiceTier for diagnostics. All tiers
-// are billed from the outbound request, regardless of a different response tier.
+// request tier. Usage recording applies the account's downgrade policy to
+// OpenAIForwardResult.UpstreamResponseServiceTier.
 func resolvedOpenAIUpstreamServiceTierFromObserver(_ *upstreamResponseModelObserver, outboundBodyTier *string) *string {
 	return outboundBodyTier
 }

@@ -699,8 +699,8 @@ export default {
         noFieldsSelected: 'Select at least one field to update',
         rateSyncWarning: 'Accounts with upstream rate sync enabled cannot be changed in bulk. Disable sync in the account editor first.',
         rateSyncConflict: 'Cannot change account rates: {count} target account(s) have upstream rate sync enabled.',
-        longContextShadowHint: 'Long-context billing belongs to the parent account. Selected shadow accounts keep following their parent, including when targets come from a filter.',
-        longContextParentRequired: 'All selected accounts are shadows. Select the parent account to change long-context billing.',
+        longContextShadowHint: 'Shadow accounts inherit long-context billing and free tiers from their parent, including when selected by a filter.',
+        longContextParentRequired: 'All selected accounts are shadows. Select their parent accounts to change upstream billing settings.',
         mixedPlatformWarning: 'Selected accounts span multiple platforms ({platforms}). Model mapping presets shown are combined — ensure mappings are appropriate for each platform.'
       },
       bulkDeleteTitle: 'Bulk Delete Accounts',
@@ -815,11 +815,14 @@ export default {
         longContextBilling: 'API long-context pricing',
         longContextBillingDesc:
           'Disabled by default. Enable only when this account\'s upstream charges OpenAI API long-context rates above the model threshold.',
-        ignoreDefaultServiceTierDowngrade: 'Ignore upstream default tier downgrade (compatibility setting)',
+        freeFastCost: 'No upstream Fast surcharge',
+        freeUltrafastCost: 'No upstream UltraFast surcharge',
+        freeTierCostDesc: 'Use Standard rates for the selected tiers when recording upstream costs. Group and user pricing stay unchanged.',
+        ignoreDefaultServiceTierDowngrade: 'Ignore upstream default service tier downgrade',
         ignoreDefaultServiceTierDowngradeDesc:
-          'This fork always bills the final outbound request tier. An upstream default or flex response does not change billing.',
+          'Off by default. Only applies to custom URLs. For Codex relays that always return service_tier=default, retain outbound Fast / Ultrafast billing. Explicit flex downgrades and no-promotion rules still apply. Direct OpenAI API requests always honor actual downgrades.',
         ignoreDefaultServiceTierDowngradeCustomBaseUrlHint:
-          'This switch stores the relay setting for compatibility with upstream Sub2API. It has no effect on billing in this fork.',
+          'Custom Base URL detected: if this upstream is backed by a self-hosted or third-party Codex pool, enable this option to prevent Fast / Ultrafast requests from being billed as Standard.',
         responsesWebsocketsV2: 'Responses WebSocket v2',
         responsesWebsocketsV2Desc:
           'Disabled by default. Enable to allow responses_websockets_v2 capability (still gated by global and account-type switches).',

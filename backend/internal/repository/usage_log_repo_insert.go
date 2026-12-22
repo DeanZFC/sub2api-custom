@@ -93,6 +93,7 @@ var usageLogInsertArgTypes = [...]string{
 	"timestamptz", // created_at
 	"smallint",    // http_status
 	"jsonb",       // group_price
+	"integer",     // request_duration_ms
 	"bigint",      // channel_tag_id
 	"jsonb",       // service_tier_waiver
 	"jsonb",       // cache_diagnostics
@@ -312,6 +313,7 @@ func (r *usageLogRepository) createSingle(ctx context.Context, sqlq sqlExecutor,
 			created_at,
 			http_status,
 			group_price,
+			request_duration_ms,
 			channel_tag_id,
 			service_tier_waiver,
 			cache_diagnostics
@@ -321,7 +323,7 @@ func (r *usageLogRepository) createSingle(ctx context.Context, sqlq sqlExecutor,
 			$12, $13, $14, $15,
 			$16, $17, $18, $19,
 			$20, $21, $22, $23, $24, $25,
-			$26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65, $66, $67, $68, $69, $70
+			$26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65, $66, $67, $68, $69, $70, $71
 		)
 		ON CONFLICT ` + conflictTarget + ` DO NOTHING
 		RETURNING id, created_at
@@ -785,6 +787,7 @@ func buildUsageLogBatchInsertQuery(keys []string, preparedByKey map[string]usage
 			created_at,
 			http_status,
 			group_price,
+			request_duration_ms,
 			channel_tag_id,
 			service_tier_waiver,
 			cache_diagnostics
@@ -887,6 +890,7 @@ func buildUsageLogBatchInsertQuery(keys []string, preparedByKey map[string]usage
 				created_at,
 				http_status,
 				group_price,
+				request_duration_ms,
 				channel_tag_id,
 				service_tier_waiver,
 				cache_diagnostics
@@ -959,6 +963,7 @@ func buildUsageLogBatchInsertQuery(keys []string, preparedByKey map[string]usage
 				created_at,
 				http_status,
 				group_price,
+				request_duration_ms,
 				channel_tag_id,
 				service_tier_waiver,
 				cache_diagnostics
@@ -1071,6 +1076,7 @@ func buildUsageLogBestEffortInsertQuery(preparedList []usageLogInsertPrepared) (
 			created_at,
 			http_status,
 			group_price,
+			request_duration_ms,
 			channel_tag_id,
 			service_tier_waiver,
 			cache_diagnostics
@@ -1169,6 +1175,7 @@ func buildUsageLogBestEffortInsertQuery(preparedList []usageLogInsertPrepared) (
 			created_at,
 			http_status,
 			group_price,
+			request_duration_ms,
 			channel_tag_id,
 			service_tier_waiver,
 			cache_diagnostics
@@ -1241,6 +1248,7 @@ func buildUsageLogBestEffortInsertQuery(preparedList []usageLogInsertPrepared) (
 			created_at,
 			http_status,
 			group_price,
+			request_duration_ms,
 			channel_tag_id,
 			service_tier_waiver,
 			cache_diagnostics
@@ -1321,6 +1329,7 @@ func execUsageLogInsertNoResult(ctx context.Context, sqlq sqlExecutor, prepared 
 			created_at,
 			http_status,
 			group_price,
+			request_duration_ms,
 			channel_tag_id,
 			service_tier_waiver,
 			cache_diagnostics
@@ -1330,7 +1339,7 @@ func execUsageLogInsertNoResult(ctx context.Context, sqlq sqlExecutor, prepared 
 			$12, $13, $14, $15,
 			$16, $17, $18, $19,
 			$20, $21, $22, $23, $24, $25,
-			$26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65, $66, $67, $68, $69, $70
+			$26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, $63, $64, $65, $66, $67, $68, $69, $70, $71
 		)
 		ON CONFLICT (request_id, api_key_id) DO NOTHING
 	`, prepared.args...)
@@ -1486,6 +1495,7 @@ func prepareUsageLogInsert(log *service.UsageLog) usageLogInsertPrepared {
 			createdAt,
 			log.HTTPStatus,
 			(*storedGroupPrice)(log.GroupPrice),
+			nullInt(log.RequestDurationMs),
 			nullInt64(log.ChannelTagID),
 			optionalUsageJSON(log.ServiceTierWaiver),
 			optionalUsageJSON(log.CacheDiagnostics),

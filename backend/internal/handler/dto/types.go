@@ -713,9 +713,10 @@ type UsageLog struct {
 
 // AdminUsageLog 是管理员接口使用的 usage log DTO（包含管理员字段）。
 type AdminUsageLog struct {
-	AccountID    int64               `json:"account_id"`
-	ChannelTagID *int64              `json:"channel_tag_id,omitempty"`
-	GroupPrice   *service.GroupPrice `json:"group_price,omitempty"`
+	RequestDurationMs *int                `json:"request_duration_ms"`
+	AccountID         int64               `json:"account_id"`
+	ChannelTagID      *int64              `json:"channel_tag_id,omitempty"`
+	GroupPrice        *service.GroupPrice `json:"group_price,omitempty"`
 	UsageLog
 
 	QualityUsage *service.ScheduledTestTokenUsage `json:"quality_usage,omitempty"`

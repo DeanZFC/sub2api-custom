@@ -9,6 +9,7 @@ import * as api from '@/api/intelligence'
 vi.mock('@/api/intelligence', () => ({
   intelligenceRounds: vi.fn(),
   intelligenceRound: vi.fn(),
+  intelligenceProbes: vi.fn(),
 }))
 
 const round: api.IntelligenceRound = {
@@ -33,6 +34,10 @@ const sample: api.IntelligenceSample = {
   output_html: '<svg><title>First pelican</title></svg>',
 }
 const group: api.IntelligenceGroup = { id: 7, name: 'Pro', models: ['m1', 'm2'] }
+const fingerprint: api.IntelligenceProbe = {
+  kind: 'fingerprint', status: 'pass', started_at: '2026-10-27T12:00:00Z', finished_at: '2026-10-27T12:00:10Z',
+  pass_count: 3, fail_count: 0, unknown_count: 0,
+}
 const rowSelector = '[data-testid=intelligence-round-row]'
 const sampleSelector = '[data-testid=intelligence-sample]'
 const onIntersect = new Map<Element, () => void>()
@@ -51,6 +56,7 @@ enableAutoUnmount(afterEach)
 beforeEach(() => {
   vi.resetAllMocks()
   vi.mocked(api.intelligenceRounds).mockResolvedValue([round])
+  vi.mocked(api.intelligenceProbes).mockResolvedValue([])
   vi.mocked(api.intelligenceRound).mockResolvedValue({ samples: [sample] })
   onIntersect.clear()
   vi.stubGlobal('IntersectionObserver', class {
@@ -153,6 +159,92 @@ describe('intelligence history', () => {
     expect(wrapper.find('dialog').exists()).toBe(false)
   })
 
+  it('shows independent fingerprint and capability tabs with aggregate-only unknown status', async () => {
+    vi.mocked(api.intelligenceProbes).mockResolvedValue([
+      { kind: 'fingerprint', status: 'unknown', started_at: '2026-10-27T12:00:00Z', finished_at: '2026-10-27T12:00:10Z', pass_count: 0, fail_count: 0, unknown_count: 1 },
+      { kind: 'capability', status: 'pass', started_at: '2026-10-27T13:00:00Z', finished_at: '2026-10-27T13:00:10Z', pass_count: 3, fail_count: 0, unknown_count: 0 },
+    ])
+    const wrapper = render()
+    await flushPromises()
+    await wrapper.get('[data-testid="intelligence-details"]').trigger('click')
+    await flushPromises()
+    const dialog = wrapper.get('dialog')
+    const tabs = dialog.findAll('[role="tab"]')
+    expect(tabs.map(tab => tab.text())).toContain('模型行为指纹')
+    expect(tabs.map(tab => tab.text())).toContain('随机能力检测')
+    await wrapper.get('[data-testid="intelligence-probe-history"] .round-cell').trigger('click')
+    expect(dialog.get('[role="tab"][aria-selected="true"]').text()).toContain('模型行为指纹')
+    expect(dialog.get('[role="tabpanel"]').text()).toContain('1 条未知记录')
+    await tabs.find(tab => tab.text().includes('模型行为指纹'))!.trigger('click')
+    expect(dialog.text()).toContain('样本不足或无法判定')
+    expect(dialog.text()).toContain('1 条未知记录')
+    expect(dialog.text()).not.toContain('account_id')
+    await tabs.find(tab => tab.text().includes('随机能力检测'))!.trigger('click')
+    expect(dialog.text()).toContain('样本通过')
+  })
+
+  it.each([
+    ['pass', 'pass', '正常', '3 条正常'],
+    ['fail', 'degraded', '发现偏差', '1 条异常'],
+  ] as const)('labels a %s fingerprint by its verdict independently of the strip color', async (status, state, label, summary) => {
+    vi.mocked(api.intelligenceProbes).mockResolvedValue([{
+      ...fingerprint, status, pass_count: status === 'pass' ? 3 : 2, fail_count: status === 'pass' ? 0 : 1,
+    }])
+    const wrapper = render()
+    await flushPromises()
+    const history = wrapper.get('[data-testid=intelligence-probe-history]')
+    expect(history.text()).toContain('模型行为指纹')
+    expect(history.text()).toContain('随机能力检测')
+    const cell = history.get('.round-cell')
+    expect(cell.attributes('data-state')).toBe(state)
+    expect(cell.attributes('aria-label')).toContain(label)
+    await cell.trigger('click')
+    const panel = wrapper.get('[role=tabpanel]')
+    expect(panel.get('article span').text()).toBe(label)
+    expect(panel.get('article').text()).toContain(summary)
+    expect(panel.text()).toContain('75%')
+    expect(panel.text()).toContain('检测出错、无结果')
+  })
+
+  it('keeps a privacy-limited fingerprint unknown and hides all counts', async () => {
+    vi.mocked(api.intelligenceProbes).mockResolvedValue([{ ...fingerprint, status: 'unknown', pass_count: 0 }])
+    const wrapper = render()
+    await flushPromises()
+    const cell = wrapper.get('[data-testid=intelligence-probe-history] .round-cell')
+    expect(cell.attributes('data-state')).toBe('unknown')
+    await cell.trigger('click')
+    const article = wrapper.get('[role=tabpanel] article')
+    expect(article.text()).toContain('样本量未达到匿名展示要求')
+    expect(article.text()).not.toContain('0 条')
+    expect(article.text()).not.toContain('正常')
+  })
+
+  it('keeps regular history when the independent endpoint fails and offers a retry', async () => {
+    vi.mocked(api.intelligenceProbes).mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce([fingerprint])
+    const wrapper = render()
+    await flushPromises()
+    expect(wrapper.get('.round-cell').attributes('data-state')).toBe('pass')
+    expect(wrapper.text()).toContain('独立检测记录暂时无法读取')
+    expect(wrapper.find('[data-testid=intelligence-probe-history]').exists()).toBe(false)
+    await wrapper.get('p button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('暂时无法读取')
+    expect(wrapper.find('[data-testid=intelligence-probe-history]').exists()).toBe(true)
+  })
+
+  it('keeps independent history when regular checks fail and does not invent missing results', async () => {
+    vi.mocked(api.intelligenceRounds).mockRejectedValueOnce(new Error('unavailable'))
+    vi.mocked(api.intelligenceProbes).mockResolvedValue([{ ...fingerprint, kind: 'capability' }])
+    const wrapper = render()
+    await flushPromises()
+    expect(wrapper.text()).toContain('检测记录暂时无法读取')
+    await wrapper.get('[data-testid=intelligence-details]').trigger('click')
+    expect(wrapper.get('[role=tabpanel]').text()).toContain('样本通过')
+    await wrapper.get('[role=tab]').trigger('click')
+    expect(wrapper.get('[role=tabpanel]').text()).toContain('暂无此类检测记录')
+    expect(wrapper.find('[role=tabpanel] article').exists()).toBe(false)
+  })
+
   it('previews both pelicans for the same test in adjacent columns with their model labels', async () => {
     vi.mocked(api.intelligenceRound).mockResolvedValue({ samples: [sample, {
       ...sample, model: 'm2', output_html: '<svg><title>Second pelican</title></svg>',
@@ -210,16 +302,16 @@ describe('intelligence history', () => {
     expect(dialog.get('iframe').attributes('srcdoc')).toContain('First pelican')
     const tabs = dialog.findAll('[role="tab"]')
     expect(tabs.map(tab => tab.text())).toEqual(historical
-      ? ['鹈鹕', '行为指纹', 'Codex 状态探针', '糖果题', '连续三轮 HTTP 429']
-      : ['鹈鹕', '糖果题', '连续三轮 HTTP 429'])
+      ? ['鹈鹕', '模型行为指纹', 'Codex 状态探针', '糖果题', '连续三轮 HTTP 429', '随机能力检测']
+      : ['鹈鹕', '糖果题', '连续三轮 HTTP 429', '模型行为指纹', '随机能力检测'])
     expect(tabs[0].attributes('aria-selected')).toBe('true')
-    await tabs[tabs.length - 2].trigger('click')
+    await tabs.find(tab => tab.text().includes('糖果题'))!.trigger('click')
     expect(dialog.get('[role="tabpanel"]').text()).toContain('21')
     expect(dialog.find('iframe').exists()).toBe(false)
     expect(dialog.get('[role="tabpanel"]').text()).not.toContain('0/3')
-    await tabs[tabs.length - 2].trigger('keydown', { key: 'End' })
+    await tabs.find(tab => tab.text().includes('连续三轮 HTTP 429'))!.trigger('click')
     expect(dialog.get('[role="tabpanel"]').text()).toContain('0/3')
-    expect(tabs.at(-1)?.attributes('aria-selected')).toBe('true')
+    expect(tabs.find(tab => tab.text().includes('连续三轮 HTTP 429'))?.attributes('aria-selected')).toBe('true')
     expect(api.intelligenceRound).toHaveBeenCalledTimes(1)
   })
 
@@ -239,7 +331,7 @@ describe('intelligence history', () => {
     await wrapper.get('[data-testid=intelligence-details]').trigger('click')
     await flushPromises()
     const tabs = wrapper.findAll('[role="tab"]')
-    expect(tabs.map(tab => tab.text())).toEqual(['鹈鹕', '糖果题', sketch.name])
+    expect(tabs.map(tab => tab.text())).toEqual(['鹈鹕', '糖果题', sketch.name, '模型行为指纹', '随机能力检测'])
     expect(api.intelligenceRound).toHaveBeenCalledTimes(1)
     await tabs[2].trigger('click')
     await flushPromises()
@@ -250,7 +342,7 @@ describe('intelligence history', () => {
     await wrapper.get('dialog button').trigger('click')
     await wrapper.findAll('.round-cell')[1].trigger('click')
     await flushPromises()
-    expect(wrapper.findAll('[role="tab"]').map(tab => tab.text())).toEqual(['鹈鹕', '糖果题'])
+    expect(wrapper.findAll('[role="tab"]').map(tab => tab.text())).toEqual(['鹈鹕', '糖果题', '模型行为指纹', '随机能力检测'])
     expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toBe('鹈鹕')
   })
 
@@ -264,7 +356,7 @@ describe('intelligence history', () => {
     await flushPromises()
     await wrapper.get('.round-cell').trigger('click')
     await flushPromises()
-    expect(wrapper.findAll('[role="tab"]').map(tab => tab.text())).toEqual(['计数'])
+    expect(wrapper.findAll('[role="tab"]').map(tab => tab.text())).toEqual(['计数', '模型行为指纹', '随机能力检测'])
     expect(wrapper.get('[role="tabpanel"]').text()).toContain(check.detail)
     expect(wrapper.find('iframe').exists()).toBe(false)
   })

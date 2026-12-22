@@ -30,9 +30,13 @@ func TestGroupSmartWSHonorsTransportSwitches(t *testing.T) {
 		{"v2_disabled", func(s *OpenAIGatewayService, _ *Account) { s.cfg.Gateway.OpenAIWS.ResponsesWebsocketsV2 = false }, 0},
 		{"global_force_http", func(s *OpenAIGatewayService, _ *Account) { s.cfg.Gateway.OpenAIWS.ForceHTTP = true }, 0},
 		{"account_force_http", func(_ *OpenAIGatewayService, a *Account) { a.Extra["openai_ws_force_http"] = true }, 0},
-		{"account_v2_disabled", func(_ *OpenAIGatewayService, a *Account) {
+		{"account_mode_off_is_independent", func(_ *OpenAIGatewayService, a *Account) {
+			a.Extra["openai_oauth_responses_websockets_v2_mode"] = "off"
 			a.Extra["openai_oauth_responses_websockets_v2_enabled"] = false
-		}, 0},
+		}, 1},
+		{"account_v2_disabled_is_independent", func(_ *OpenAIGatewayService, a *Account) {
+			a.Extra["openai_oauth_responses_websockets_v2_enabled"] = false
+		}, 1},
 		{"retired_vm_route_excluded", func(_ *OpenAIGatewayService, a *Account) { a.Extra["openai_vm_bound"] = true }, 0},
 		{"group_disabled", func(s *OpenAIGatewayService, _ *Account) {
 			s.settingService.groupSmartWSCache[1] = groupSmartWSCacheEntry{enabled: false, expires: time.Now().Add(time.Minute)}

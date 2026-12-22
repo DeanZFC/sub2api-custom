@@ -1570,21 +1570,29 @@
           <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
             {{ t("admin.groups.openaiFast.title") }}
           </h4>
-          <div>
-            <label class="input-label" for="create-force-openai-service-tier">
+          <div class="flex items-center justify-between gap-4">
+            <label class="text-sm text-gray-600 dark:text-gray-400">
               {{ t("admin.groups.openaiFast.force") }}
             </label>
-            <Select
-              id="create-force-openai-service-tier"
-              data-testid="create-force-openai-service-tier"
+            <Toggle
+              data-testid="create-force-openai-fast"
               :aria-label="t('admin.groups.openaiFast.force')"
-              v-model="createForm.force_openai_service_tier"
-              :options="openAIServiceTierOptions"
+              v-model="createForm.force_openai_fast"
             />
           </div>
           <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
             {{ t("admin.groups.openaiFast.hint") }}
           </p>
+          <div class="flex items-center justify-between gap-4 mt-4">
+            <label class="text-sm text-gray-600 dark:text-gray-400">
+              {{ t("admin.groups.openaiFast.forceUltrafast") }}
+            </label>
+            <Toggle
+              data-testid="create-force-openai-ultrafast"
+              :aria-label="t('admin.groups.openaiFast.forceUltrafast')"
+              v-model="createForm.force_openai_ultrafast"
+            />
+          </div>
           <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
             {{ t("admin.groups.openaiFast.ultrafastHint") }}
           </p>
@@ -3224,21 +3232,29 @@
           <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
             {{ t("admin.groups.openaiFast.title") }}
           </h4>
-          <div>
-            <label class="input-label" for="edit-force-openai-service-tier">
+          <div class="flex items-center justify-between gap-4">
+            <label class="text-sm text-gray-600 dark:text-gray-400">
               {{ t("admin.groups.openaiFast.force") }}
             </label>
-            <Select
-              id="edit-force-openai-service-tier"
-              data-testid="edit-force-openai-service-tier"
+            <Toggle
+              data-testid="edit-force-openai-fast"
               :aria-label="t('admin.groups.openaiFast.force')"
-              v-model="editForm.force_openai_service_tier"
-              :options="openAIServiceTierOptions"
+              v-model="editForm.force_openai_fast"
             />
           </div>
           <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
             {{ t("admin.groups.openaiFast.hint") }}
           </p>
+          <div class="flex items-center justify-between gap-4 mt-4">
+            <label class="text-sm text-gray-600 dark:text-gray-400">
+              {{ t("admin.groups.openaiFast.forceUltrafast") }}
+            </label>
+            <Toggle
+              data-testid="edit-force-openai-ultrafast"
+              :aria-label="t('admin.groups.openaiFast.forceUltrafast')"
+              v-model="editForm.force_openai_ultrafast"
+            />
+          </div>
           <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
             {{ t("admin.groups.openaiFast.ultrafastHint") }}
           </p>
@@ -4379,11 +4395,10 @@ import {
   type MessagesDispatchMappingRow,
 } from "./groupsMessagesDispatch";
 import {
-  type GroupOpenAIServiceTierSelection,
-  getGroupOpenAIServiceTier,
-  groupOpenAIServiceTierToAPI,
+  getGroupForcedOpenAIFast,
+  getGroupForcedOpenAIUltrafast,
+  groupOpenAIFastFlagsToAPI,
   normalizeGroupOpenAIFast,
-  normalizeGroupOpenAIServiceTier,
   supportsGroupOpenAIFast,
 } from "./groupsOpenAIFast";
 import {
@@ -4673,14 +4688,6 @@ const platformOptions = computed(() =>
     (option) => !authStore.isSimpleMode || option.value !== "composite",
   ),
 );
-
-const openAIServiceTierOptions = computed(() => [
-  { value: "", label: t("admin.groups.openaiFast.noForce") },
-  { value: "priority", label: t("admin.groups.openaiFast.priority") },
-  { value: "ultrafast", label: t("admin.groups.openaiFast.ultrafast") },
-  { value: "supported_ultrafast", label: t("admin.groups.openaiFast.supportedUltrafast") },
-  { value: "ultrafast_with_fast_fallback", label: t("admin.groups.openaiFast.ultrafastWithFastFallback") },
-]);
 
 const compositeRoutePlatformOptions = computed(() => [
   ...CONCRETE_PLATFORM_OPTIONS,
@@ -5033,7 +5040,8 @@ const createForm = reactive({
   weekly_limit_usd: null as number | null,
   monthly_limit_usd: null as number | null,
   long_context_pricing_enabled: true,
-  force_openai_service_tier: "" as GroupOpenAIServiceTierSelection,
+  force_openai_fast: false,
+  force_openai_ultrafast: false,
   free_openai_fast: false,
   free_openai_ultrafast: false,
   model_pricing: [] as PricingFormEntry[],
@@ -5404,7 +5412,8 @@ const editForm = reactive({
   weekly_limit_usd: null as number | null,
   monthly_limit_usd: null as number | null,
   long_context_pricing_enabled: true,
-  force_openai_service_tier: "" as GroupOpenAIServiceTierSelection,
+  force_openai_fast: false,
+  force_openai_ultrafast: false,
   free_openai_fast: false,
   free_openai_ultrafast: false,
   model_pricing: [] as PricingFormEntry[],
@@ -5933,7 +5942,8 @@ const closeCreateModal = () => {
   createForm.video_price_1080p = null;
   createForm.video_model_prices = createVideoModelPricesForm();
   createForm.long_context_pricing_enabled = true;
-  createForm.force_openai_service_tier = "";
+  createForm.force_openai_fast = false;
+  createForm.force_openai_ultrafast = false;
   createForm.free_openai_fast = false;
   createForm.free_openai_ultrafast = false;
   createForm.model_pricing = [];
@@ -6054,7 +6064,6 @@ const handleCreateGroup = async () => {
   try {
     const {
       video_model_prices: _createFormVideoModelPrices,
-      force_openai_service_tier: _createFormServiceTier,
       ...createGroupForm
     } = createForm;
     const videoModelPrices = serializeVideoModelPrices(
@@ -6064,9 +6073,10 @@ const handleCreateGroup = async () => {
     const requestData = {
       ...createGroupForm,
       ...cacheControl,
-      ...groupOpenAIServiceTierToAPI(
+      ...groupOpenAIFastFlagsToAPI(
         createForm.platform,
-        createForm.force_openai_service_tier,
+        createForm.force_openai_fast,
+        createForm.force_openai_ultrafast,
       ),
       free_openai_fast: normalizeGroupOpenAIFast(
         createForm.platform,
@@ -6221,7 +6231,8 @@ const handleEdit = async (group: AdminGroup) => {
   editForm.monthly_limit_usd = group.monthly_limit_usd;
   editForm.long_context_pricing_enabled =
     group.long_context_pricing_enabled ?? true;
-  editForm.force_openai_service_tier = getGroupOpenAIServiceTier(group);
+  editForm.force_openai_fast = getGroupForcedOpenAIFast(group);
+  editForm.force_openai_ultrafast = getGroupForcedOpenAIUltrafast(group);
   editForm.free_openai_fast = group.free_openai_fast ?? false;
   editForm.free_openai_ultrafast = group.free_openai_ultrafast ?? false;
   editForm.model_pricing = groupPricingFromAPI(group.model_pricing);
@@ -6368,7 +6379,8 @@ const closeEditModal = () => {
   editForm.video_price_1080p = null;
   editForm.video_model_prices = createVideoModelPricesForm();
   editForm.long_context_pricing_enabled = true;
-  editForm.force_openai_service_tier = "";
+  editForm.force_openai_fast = false;
+  editForm.force_openai_ultrafast = false;
   editForm.free_openai_fast = false;
   editForm.free_openai_ultrafast = false;
   editForm.model_pricing = [];
@@ -6428,15 +6440,15 @@ const handleUpdateGroup = async () => {
 
   submitting.value = true;
   try {
-    // The UI selection includes a combined policy that is serialized as legacy flags.
-    const { force_openai_service_tier: _editFormServiceTier, ...editGroupForm } = editForm;
+    const editGroupForm = { ...editForm };
     // 转换 fallback_group_id: null -> 0 (后端使用 0 表示清除)
     const payload = {
       ...editGroupForm,
       ...cacheControl,
-      ...groupOpenAIServiceTierToAPI(
+      ...groupOpenAIFastFlagsToAPI(
         editForm.platform,
-        editForm.force_openai_service_tier,
+        editForm.force_openai_fast,
+        editForm.force_openai_ultrafast,
       ),
       free_openai_fast: normalizeGroupOpenAIFast(
         editForm.platform,
@@ -6906,10 +6918,8 @@ watch(
     if (newVal !== "openai") {
       createCacheControl.value = defaultCacheControl();
     }
-    createForm.force_openai_service_tier = normalizeGroupOpenAIServiceTier(
-      newVal,
-      createForm.force_openai_service_tier,
-    );
+    createForm.force_openai_fast = normalizeGroupOpenAIFast(newVal, createForm.force_openai_fast);
+    createForm.force_openai_ultrafast = normalizeGroupOpenAIFast(newVal, createForm.force_openai_ultrafast);
     if (!isProfitControlPlatform(newVal)) {
       createForm.profit_control_enabled = false;
       createForm.profit_min_margin_percent = 0;
@@ -6968,10 +6978,8 @@ watch(
     if (!supportsLivePlatform(newVal)) {
       editForm.allow_live = false;
     }
-    editForm.force_openai_service_tier = normalizeGroupOpenAIServiceTier(
-      newVal,
-      editForm.force_openai_service_tier,
-    );
+    editForm.force_openai_fast = normalizeGroupOpenAIFast(newVal, editForm.force_openai_fast);
+    editForm.force_openai_ultrafast = normalizeGroupOpenAIFast(newVal, editForm.force_openai_ultrafast);
     if (!isProfitControlPlatform(newVal)) {
       editForm.profit_control_enabled = false;
       editForm.profit_min_margin_percent = 0;

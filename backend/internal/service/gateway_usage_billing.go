@@ -792,6 +792,7 @@ func writeUsageLogBestEffort(ctx context.Context, repo UsageLogRepository, usage
 		return
 	}
 	usageLog.HTTPStatus = UsageHTTPStatus(ctx)
+	usageLog.RequestDurationMs = UsageRequestDurationMs(ctx)
 	usageCtx, cancel := detachedBillingContext(ctx)
 	defer cancel()
 

@@ -795,7 +795,13 @@ func recordGrokMediaUsage(
 	// This path only submits generated images and claimed video completions.
 	// Seedance bills completion tokens with VideoCount == 0, so the generic
 	// media-count check would silently drop a claimed task on queue overflow.
-	h.submitMandatoryUsageRecordTask(usageHTTPContext(c), func(ctx context.Context) {
+	// A completed async video is billed on a later poll. Its poll latency
+	// cannot describe the original generation request.
+	usageCtx := usageHTTPStatusContext(c)
+	if videoTaskID == "" {
+		usageCtx = withUsageResponseTiming(usageCtx, c)
+	}
+	h.submitMandatoryUsageRecordTask(usageCtx, func(ctx context.Context) {
 		if err := h.gatewayService.RecordUsage(ctx, &service.OpenAIRecordUsageInput{
 			Result:             result,
 			APIKey:             apiKey,

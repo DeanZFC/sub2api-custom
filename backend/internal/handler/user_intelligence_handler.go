@@ -86,6 +86,18 @@ func (h *UserHandler) IntelligenceRounds(c *gin.Context) {
 	v, err := q.repo.PublicIntelligenceRounds(c.Request.Context(), q.userID, q.groupID, q.model)
 	intelligenceResponse(c, gin.H{"rounds": v}, err)
 }
+
+// IntelligenceProbes exposes aggregate-safe diagnostic history. The repository
+// applies the same user entitlement and global visibility checks as rounds.
+func (h *UserHandler) IntelligenceProbes(c *gin.Context) {
+	q, ok := h.intelligenceQuery(c)
+	if !ok {
+		return
+	}
+	v, err := q.repo.PublicIntelligenceProbes(c.Request.Context(), q.userID, q.groupID, q.model)
+	intelligenceResponse(c, gin.H{"probes": v}, err)
+}
+
 func (h *UserHandler) IntelligenceRoundDetail(c *gin.Context) {
 	q, ok := h.intelligenceQuery(c)
 	if !ok {

@@ -390,10 +390,12 @@ describe('EditAccountModal', () => {
     expect(wrapper.find('[data-testid="edit-openai-passthrough-toggle"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="codex-video-read-bridge-enabled"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="edit-openai-ws-mode-select"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="openai-free-fast-cost-toggle"]').trigger('click')
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
     await flushPromises()
     const payload = updateAccountMock.mock.calls[0]?.[1]
     expect(payload.extra.openai_oauth_responses_websockets_v2_mode).toBe('passthrough')
+    expect(payload.extra.openai_free_fast_cost_enabled).toBe(true)
     expect(payload.extra.auto_reset_credit_enabled).toBeUndefined()
     expect(payload.credentials.oauth_client).toBe('siwc')
     wrapper.unmount()
@@ -1127,6 +1129,31 @@ describe('EditAccountModal', () => {
     expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.openai_long_context_billing_enabled).toBe(false)
   })
 
+  it('loads and saves independent upstream free Fast and UltraFast cost switches', async () => {
+    const account = buildAccount()
+    account.extra = {
+      openai_free_fast_cost_enabled: true,
+      openai_free_ultrafast_cost_enabled: false
+    }
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset()
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    updateAccountMock.mockResolvedValue(account)
+
+    const wrapper = mountModal(account)
+    const fast = wrapper.get('[data-testid="openai-free-fast-cost-toggle"]')
+    const ultrafast = wrapper.get('[data-testid="openai-free-ultrafast-cost-toggle"]')
+    expect(fast.attributes('aria-checked')).toBe('true')
+    expect(ultrafast.attributes('aria-checked')).toBe('false')
+
+    await fast.trigger('click')
+    await ultrafast.trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.openai_free_fast_cost_enabled).toBe(false)
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.openai_free_ultrafast_cost_enabled).toBe(true)
+  })
+
   it('loads and clears the OAuth-only Codex namespace flatten toggle', async () => {
     const account = buildAccount()
     account.type = 'oauth'
@@ -1369,9 +1396,11 @@ describe('EditAccountModal', () => {
     expect(updateAccountMock.mock.calls[0]?.[1]?.extra ?? {}).not.toHaveProperty('codex_quota_overdraft_enabled')
   })
 
-  it('does not render or submit the long-context billing toggle for Spark shadow accounts', async () => {
+  it('does not render or submit inherited billing settings for Spark shadow accounts', async () => {
     const account = buildOpenAISparkShadowAccount()
     account.extra = {
+      openai_free_fast_cost_enabled: true,
+      openai_free_ultrafast_cost_enabled: true,
       openai_long_context_billing_enabled: false
     }
     updateAccountMock.mockReset()
@@ -1381,10 +1410,14 @@ describe('EditAccountModal', () => {
     const wrapper = mountModal(account)
 
     expect(wrapper.find('[data-testid="openai-long-context-billing-toggle"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="openai-free-fast-cost-toggle"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="openai-free-ultrafast-cost-toggle"]').exists()).toBe(false)
 
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
 
     expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra).not.toHaveProperty('openai_free_fast_cost_enabled')
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra).not.toHaveProperty('openai_free_ultrafast_cost_enabled')
     expect(updateAccountMock.mock.calls[0]?.[1]?.extra).not.toHaveProperty(
       'openai_long_context_billing_enabled'
     )
