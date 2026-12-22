@@ -75,7 +75,7 @@ func TestSIWCAccountGrantAndEdit(t *testing.T) {
 func TestSIWCProbes(t *testing.T) {
 	ctx := context.WithValue(context.Background(), ctxkey.UserID, int64(42))
 	a := siwcTransportTestAccount()
-	upstream := &httpUpstreamRecorder{resp: &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader("data: {\"type\":\"response.completed\",\"response\":{\"output\":[]}}\n\n"))}}
+	upstream := &httpUpstreamRecorder{resp: &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader("data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"OK\"}]}]}}\n\n"))}}
 	svc := &AccountTestService{httpUpstream: upstream}
 	// Model sync and account probes are administrator operations, not owner-only.
 	req, err := svc.buildOpenAIOAuthUpstreamModelsRequest(context.Background(), a)

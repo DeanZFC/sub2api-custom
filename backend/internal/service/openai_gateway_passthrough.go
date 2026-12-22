@@ -380,8 +380,10 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 	for {
 		actualModel := strings.TrimSpace(gjson.GetBytes(body, "model").String())
 		if actualModel == "" {
-			actualModel = reqModel
+			actualModel = strings.TrimSpace(reqModel)
 		}
+		upstreamPassthroughModel = actualModel
+		beginUpstreamResponseModelObservation(c)
 		SetOpsUpstreamModel(c, actualModel)
 		upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx, streamTiming.idle)
 		var headerGuard *openAIFirstOutputHeaderGuard

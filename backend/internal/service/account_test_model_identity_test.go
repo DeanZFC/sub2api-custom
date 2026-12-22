@@ -133,7 +133,7 @@ func TestAccountTestModelIdentity_OAuthCapturesNormalizedWireModel(t *testing.T)
 		ID: 5, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Concurrency: 1,
 		Credentials: map[string]any{"access_token": "test-token"},
 	}
-	upstream := &modelIdentityHTTPUpstream{body: "data: {\"type\":\"response.completed\",\"response\":{\"model\":\"gpt-5.6-sol\"}}\n\n"}
+	upstream := &modelIdentityHTTPUpstream{body: "data: {\"type\":\"response.completed\",\"response\":{\"model\":\"gpt-5.6-sol\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"OK\"}]}]}}\n\n"}
 	svc := &AccountTestService{accountRepo: &modelIdentityAccountRepo{account: account}, httpUpstream: upstream}
 	result, err := svc.RunTestBackgroundWithPrompt(context.Background(), account.ID, "gpt-5.6", "Reply OK.")
 	require.NoError(t, err)
@@ -153,7 +153,7 @@ func TestAccountTestModelIdentity_RecoveryClearsPriorAttemptEvidence(t *testing.
 		ID: 5, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Concurrency: 1,
 		Credentials: map[string]any{"access_token": "test-token"},
 	}
-	upstream := &modelIdentityHTTPUpstream{body: "data: {\"type\":\"response.completed\",\"response\":{\"model\":\"gpt-5.6-sol\"}}\n\n"}
+	upstream := &modelIdentityHTTPUpstream{body: "data: {\"type\":\"response.completed\",\"response\":{\"model\":\"gpt-5.6-sol\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"OK\"}]}]}}\n\n"}
 	svc := &AccountTestService{accountRepo: &modelIdentityAccountRepo{account: account}, httpUpstream: upstream}
 	require.NoError(t, svc.testOpenAIAccountConnection(c, account, "gpt-5.6", "Reply OK.", ""))
 	model, returned, invalid := identity.snapshot()
@@ -178,7 +178,7 @@ func TestAccountTestModelIdentity_CompatibilityRetryClearsPriorAttemptEvidence(t
 	upstream := &modelIdentityHTTPUpstream{
 		responses: []*http.Response{
 			{StatusCode: http.StatusBadRequest, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"error":{"message":"Unsupported parameter: max_output_tokens"}}`))},
-			{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("data: {\"type\":\"response.completed\",\"response\":{\"model\":\"actual-model\"}}\n\n"))},
+			{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("data: {\"type\":\"response.completed\",\"response\":{\"model\":\"actual-model\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"OK\"}]}]}}\n\n"))},
 		},
 		beforeReturn: func(_ *http.Request, attempt int) {
 			if attempt == 1 {
@@ -200,7 +200,7 @@ func TestAccountTestModelIdentity_MalformedUTF8CannotBecomeEvidence(t *testing.T
 	for _, body := range []string{
 		"{\"model\":\"bad-\xff-model\",\"status\":\"completed\"}",
 		`{"model":"bad-\ud800-model","status":"completed"}`,
-		"data: {\"type\":\"response.completed\",\"response\":{\"model\":\"bad-\xff-model\"}}\n\n",
+		"data: {\"type\":\"response.completed\",\"response\":{\"model\":\"bad-\xff-model\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"OK\"}]}]}}\n\n",
 	} {
 		c, identity := modelIdentityContext(t)
 		require.NoError(t, svc.processOpenAIStream(c, strings.NewReader(body)))
@@ -265,7 +265,7 @@ func TestAccountTestModelIdentity_NoPrivateEventsInInteractiveOutput(t *testing.
 	c.Request = httptest.NewRequest(http.MethodPost, "/test", nil)
 	svc := &AccountTestService{}
 	svc.sendEvent(c, TestEvent{Type: "test_start", Model: "requested-model"})
-	require.NoError(t, svc.processOpenAIStream(c, strings.NewReader("data: {\"type\":\"response.completed\",\"response\":{\"model\":\"returned-model\"}}\n\n")))
+	require.NoError(t, svc.processOpenAIStream(c, strings.NewReader("data: {\"type\":\"response.completed\",\"response\":{\"model\":\"returned-model\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"OK\"}]}]}}\n\n")))
 	require.Nil(t, accountTestIdentity(c))
 	require.NotContains(t, recorder.Body.String(), "returned-model")
 	require.NotContains(t, recorder.Body.String(), "upstream_model")

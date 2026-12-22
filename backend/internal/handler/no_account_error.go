@@ -39,6 +39,23 @@ type noAccountErrorClassification struct {
 	RetryAfterSeconds int
 }
 
+func customizeCompositeNoAccountResponse(c *gin.Context, apiKey *service.APIKey, selectionErr error, classification noAccountErrorClassification) noAccountErrorClassification {
+	if apiKey == nil || apiKey.Group == nil || apiKey.Group.Platform != service.PlatformComposite || classification.Status != http.StatusServiceUnavailable {
+		return classification
+	}
+	if selectionErr != nil && !errors.Is(selectionErr, service.ErrNoAvailableAccounts) {
+		return classification
+	}
+
+	previousStatus := classification.Status
+	classification.Status, classification.Message = service.ApplyCompositeAccountSelectionErrorRule(c, previousStatus, classification.Message)
+	if classification.Status != previousStatus && classification.RetryAfterSeconds > 0 {
+		c.Writer.Header().Del("Retry-After")
+		classification.applyRetryAfter(c)
+	}
+	return classification
+}
+
 var selectionModelRateLimitedPattern = regexp.MustCompile(`(?:model_rate_limited|rate_limited)=(\d+)`)
 
 // classifySelectionFailureError preserves the scheduler's compact reason when

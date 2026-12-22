@@ -159,7 +159,7 @@ func TestScheduledTestCostCompatibilityResendKeepsBothRequests(t *testing.T) {
 }
 func TestScheduledTestCostUsageRequestOption(t *testing.T) {
 	account := &Account{ID: 42, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "test", "base_url": "https://upstream.example.com"}, Extra: map[string]any{openai_compat.ExtraKeyResponsesSupported: false}}
-	upstream := &modelIdentityHTTPUpstream{body: "data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1}}\n\ndata: [DONE]\n", beforeReturn: func(req *http.Request, _ int) {
+	upstream := &modelIdentityHTTPUpstream{body: "data: {\"choices\":[{\"delta\":{\"content\":\"OK\"},\"finish_reason\":null}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1}}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n", beforeReturn: func(req *http.Request, _ int) {
 		body, err := req.GetBody()
 		require.NoError(t, err)
 		defer func() { _ = body.Close() }()

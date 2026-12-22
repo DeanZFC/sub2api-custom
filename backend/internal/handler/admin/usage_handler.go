@@ -119,7 +119,9 @@ func (h *UsageHandler) List(c *gin.Context) {
 	}
 
 	c.Header("Cache-Control", "private, no-store")
-	response.Paginated(c, adminUsageLogResponses(c, records), result.Total, page, pageSize)
+	data := response.NewPaginatedData(adminUsageLogResponses(c, records), result.Total, page, pageSize)
+	data.TotalIsLowerBound = result.TotalIsLowerBound
+	response.Success(c, data)
 }
 
 // Stats handles getting usage statistics with filters
