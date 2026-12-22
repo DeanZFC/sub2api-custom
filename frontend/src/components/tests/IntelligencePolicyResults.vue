@@ -55,7 +55,7 @@
               </div>
               <div class="flex items-start gap-2 text-xs sm:flex-col sm:items-end">
                 <span :class="['badge', probe.status === 'pass' || probe.status === 'match' ? 'badge-success' : probe.status === 'fail' || probe.status === 'deviation' ? 'badge-danger' : 'badge-gray']">
-                  {{ tr(probe.kind === 'fingerprint' && probe.status === 'pass' ? 'probeStates.fingerprint.pass' : 'probeStatus.' + probe.status) }}
+                  {{ probeLabel(probe) }}
                 </span>
                 <time class="metadata" :datetime="probe.finished_at">{{ time(probe.finished_at) }}</time>
               </div>
@@ -194,6 +194,7 @@ import {
   reviewPolicyArtwork,
   type IntelligenceObservation,
   type IntelligenceOverview,
+  type IntelligenceProbeObservation,
 } from '@/api/admin/intelligence'
 import { adminAPI } from '@/api/admin'
 import type { TestPlan, TestResult } from '@/types'
@@ -223,6 +224,11 @@ watch(issuesOnly, () => { page.value = 1 })
 watch(pageCount, count => { page.value = Math.min(page.value, Math.max(count, 1)) })
 const verdictClass = { pass: 'badge-success', confirmed: 'badge-danger', suspect: 'badge-warning', unknown: 'badge-gray' }
 const verdict = (v: IntelligenceObservation['verdict']) => tr('states.' + (v === 'confirmed' ? 'degraded' : v))
+function probeLabel(probe: IntelligenceProbeObservation) {
+  if (probe.detail?.execution_failed === true) return tr('probeStatus.requestFailed')
+  if (probe.kind === 'fingerprint' && probe.status === 'pass') return tr('probeStates.fingerprint.pass')
+  return tr('probeStatus.' + probe.status)
+}
 const artStatus = (r: IntelligenceObservation) =>
   tr('art.' + (r.reviewed === 'pass' ? 'approved' : r.reviewed === 'fail' ? 'veto' : r.artwork))
 const releaseTarget = ref<IntelligenceAccountState>(),

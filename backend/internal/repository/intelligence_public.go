@@ -63,6 +63,11 @@ const publicIntelligenceWindow = `WITH entitled AS (` + intelligenceEntitledGrou
  results AS (
  SELECT b.run_id,t.alias,t.model,t.effort,r.id AS result_id,r.status,
  r.execution_info->'intelligence'->>'auto_verdict' AS auto_verdict,
+ -- A diagnostics-only run would disclose the probe verdict even if the
+ -- public diagnostic summary suppressed it for lack of distinct accounts.
+ r.execution_info->'intelligence'->>'ordered'='true' AND NOT jsonb_path_exists(
+   r.execution_info->'intelligence', '$.checks[*] ? (@.key != "fingerprint" && @.key != "capability")'
+ ) AS probes_only,
  CASE WHEN rv.verdict='fail' AND r.execution_info->'intelligence'->>'artwork'='default' AND r.output_kind='html' AND octet_length(r.output_html)>0 THEN 'veto'
  WHEN r.execution_info->'intelligence'->>'auto_verdict' IS DISTINCT FROM 'pass' THEN 'skipped'
  WHEN r.execution_info->'intelligence'->>'artwork'='not_selected' THEN 'not_selected'
@@ -74,7 +79,8 @@ const publicIntelligenceWindow = `WITH entitled AS (` + intelligenceEntitledGrou
  LEFT JOIN intelligence_artwork_reviews rv ON rv.result_id=t.result_id),
  targets AS (
  SELECT results.*,
- CASE WHEN artwork='veto' THEN 3
+ CASE WHEN probes_only THEN 1
+ WHEN artwork='veto' THEN 3
  WHEN status IN ('failed','error') THEN 1
  WHEN auto_verdict='confirmed' THEN 3
  WHEN auto_verdict='suspect' THEN 2
@@ -150,7 +156,15 @@ type publicIntelligenceEvidence struct {
 
 func (data *publicIntelligenceEvidence) checksForDisplay() []service.PublicIntelligenceCheck {
 	if data.Ordered {
-		return data.Checks
+		// Only PublicIntelligenceProbes may publish these diagnostics after
+		// aggregating distinct accounts. Legacy fingerprint checks predate it.
+		out := make([]service.PublicIntelligenceCheck, 0, len(data.Checks))
+		for _, check := range data.Checks {
+			if check.Key != "fingerprint" && check.Key != "capability" {
+				out = append(out, check)
+			}
+		}
+		return out
 	}
 	recorded := make(map[string]service.PublicIntelligenceCheck, len(data.Checks))
 	for _, check := range data.Checks {
@@ -208,9 +222,12 @@ func (r *scheduledTestResultRepository) PublicIntelligenceRoundDetails(ctx conte
 			return nil, err
 		}
 		sample.Checks = evidence.checksForDisplay()
+		if evidence.Ordered && len(sample.Checks) == 0 {
+			continue // A probe-only round has no individual public sample.
+		}
 		// Every passed numeric question records a response under its key.
-		// The other ordered checks produced the artworks, in execution order.
-		for _, check := range evidence.Checks {
+		// The remaining visible ordered checks produced the artworks, in execution order.
+		for _, check := range sample.Checks {
 			i := len(sample.Artworks)
 			if i >= len(evidence.ArtworkNames) || i >= len(evidence.ArtworkHTML) {
 				break

@@ -28,6 +28,23 @@ func readIntelligenceWorkflow(ctx context.Context, db sqlQueryer) (*service.Inte
 	if err = json.Unmarshal(raw, &w); err != nil {
 		return nil, err
 	}
+	// Older API clients could use the new built-in IDs for ordinary questions.
+	// Give those questions stable, non-conflicting IDs before exposing the editor.
+	ids := make(map[string]bool, len(w.Questions))
+	for _, q := range w.Questions {
+		ids[q.ID] = true
+	}
+	for i := range w.Questions {
+		q := &w.Questions[i]
+		if (q.Kind == "number" || q.Kind == "html") && (q.ID == "fingerprint" || q.ID == "capability") {
+			base := "q-" + q.ID
+			q.ID = base
+			for n := 2; ids[q.ID]; n++ {
+				q.ID = fmt.Sprintf("%s-%d", base, n)
+			}
+			ids[q.ID] = true
+		}
+	}
 	return &w, w.Validate()
 }
 

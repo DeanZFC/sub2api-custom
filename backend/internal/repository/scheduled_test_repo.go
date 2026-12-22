@@ -112,10 +112,14 @@ const intelligenceProbeDuePlan = `EXISTS (
  CROSS JOIN LATERAL unnest(CASE WHEN cardinality(p.model_ids)>0 THEN p.model_ids ELSE ARRAY[p.model_id] END) m(model)
  WHERE a.deleted_at IS NULL AND a.schedulable AND a.status IN ('active','quality_paused') AND NOT(a.id=ANY(p.excluded_account_ids))
  AND (
-  ((p.protection->'intelligence'->>'fingerprint_probe_enabled')::boolean IS TRUE AND NOT EXISTS (
+  ((p.protection->'intelligence'->>'fingerprint_probe_enabled')::boolean IS TRUE
+   AND NOT (p.protection->'intelligence' @> '{"questions":[{"kind":"fingerprint"}]}')
+   AND NOT EXISTS (
    SELECT 1 FROM intelligence_probe_results x WHERE x.plan_id=p.id AND x.account_id=a.id AND x.group_id=ag.group_id AND x.model=m.model AND x.kind='fingerprint'
     AND x.finished_at > $1::timestamptz - make_interval(hours => COALESCE(NULLIF(p.protection->'intelligence'->>'fingerprint_interval_hours','')::int,24))))
-  OR ((p.protection->'intelligence'->>'capability_probe_enabled')::boolean IS TRUE AND NOT EXISTS (
+  OR ((p.protection->'intelligence'->>'capability_probe_enabled')::boolean IS TRUE
+   AND NOT (p.protection->'intelligence' @> '{"questions":[{"kind":"capability"}]}')
+   AND NOT EXISTS (
    SELECT 1 FROM intelligence_probe_results x WHERE x.plan_id=p.id AND x.account_id=a.id AND x.group_id=ag.group_id AND x.model=m.model AND x.kind='capability'
     AND x.finished_at > $1::timestamptz - make_interval(hours => COALESCE(NULLIF(p.protection->'intelligence'->>'capability_interval_hours','')::int,168))))
  )

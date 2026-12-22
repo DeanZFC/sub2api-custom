@@ -2850,7 +2850,7 @@ export interface TestAllPassProgress {
 export interface IntelligenceQuestion {
   id: string
   name: string
-  kind: 'number' | 'html'
+  kind: 'number' | 'html' | 'fingerprint' | 'capability'
   prompt: string
   answer?: number
   enabled: boolean

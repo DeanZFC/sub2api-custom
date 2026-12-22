@@ -25,7 +25,7 @@ type IntelligencePolicy struct {
 	IntervalMinutes        int                    `json:"interval_minutes"`
 	CooldownMinutes        int                    `json:"cooldown_minutes"`
 	RecoveryPasses         int                    `json:"recovery_passes"`
-	// Probe diagnostics use their own per-account schedule and never affect isolation.
+	// Independent timers are suspended while the matching workflow step is active.
 	FingerprintProbeEnabled  bool `json:"fingerprint_probe_enabled,omitempty"`
 	FingerprintIntervalHours int  `json:"fingerprint_interval_hours,omitempty"`
 	CapabilityProbeEnabled   bool `json:"capability_probe_enabled,omitempty"`

@@ -117,6 +117,22 @@ func TestPublicIntelligenceProbeHistoryUsesEntitlementAndVisibility(t *testing.T
 	require.Equal(t, 3, rows[0].UnknownCount)
 	require.Equal(t, "pass", rows[1].Status)
 	require.Equal(t, 3, rows[1].PassCount)
+	// Exhaustion is a failed execution for admins but not a scored deviation.
+	require.NoError(t, r.RecordIntelligenceProbe(ctx, service.IntelligenceProbeRecord{
+		PlanID: plan.ID, AccountID: accountIDs[0], GroupID: group, Model: "probe-model",
+		Kind: "fingerprint", Status: "fail", Detail: []byte(`{"execution_failed":true}`),
+		StartedAt: now.Add(10 * time.Minute), FinishedAt: now.Add(11 * time.Minute),
+	}))
+	admin, err = r.IntelligenceProbeResults(ctx, plan.ID)
+	require.NoError(t, err)
+	require.Equal(t, "fail", admin[0].Status)
+	rows, err = r.PublicIntelligenceProbes(ctx, user, group, "probe-model")
+	require.NoError(t, err)
+	require.Equal(t, "fingerprint", rows[0].Kind)
+	require.Equal(t, "unknown", rows[0].Status)
+	require.Equal(t, 2, rows[0].PassCount)
+	require.Equal(t, 1, rows[0].UnknownCount)
+	require.Zero(t, rows[0].FailCount)
 	require.NoError(t, settings.SetIntelligenceRoundsVisible(ctx, false))
 	rows, err = r.PublicIntelligenceProbes(ctx, user, group, "probe-model")
 	require.NoError(t, err)

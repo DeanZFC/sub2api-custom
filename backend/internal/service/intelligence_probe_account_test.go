@@ -35,12 +35,12 @@ data: {"type":"response.completed","response":{"status":"completed","usage":{"in
 		httpStatus, calls               int
 		want                            string
 	}{
-		{"unauthorized", "fingerprint", AccountTypeAPIKey, "", 401, 1, "pass"},
-		{"rate limited", "fingerprint", AccountTypeAPIKey, "", 429, 1, "pass"},
-		{"OAuth quota", "fingerprint", AccountTypeOAuth, "", 429, 1, "pass"},
-		{"SIWC cooldown", "fingerprint", AccountTypeOAuth, "siwc", 429, 1, "pass"},
+		{"unauthorized", "fingerprint", AccountTypeAPIKey, "", 401, 4, "fail"},
+		{"rate limited", "fingerprint", AccountTypeAPIKey, "", 429, 4, "fail"},
+		{"OAuth quota", "fingerprint", AccountTypeOAuth, "", 429, 4, "fail"},
+		{"SIWC cooldown", "fingerprint", AccountTypeOAuth, "siwc", 429, 4, "fail"},
 		{"inconclusive samples", "fingerprint", AccountTypeAPIKey, "", 200, 3, "pass"},
-		{"capability still inconclusive", "capability", AccountTypeAPIKey, "", 401, 1, "unknown"},
+		{"capability retries exhausted", "capability", AccountTypeAPIKey, "", 401, 4, "fail"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &Account{ID: 42, Platform: PlatformOpenAI, Type: tc.accountType, Status: StatusActive, Schedulable: true, GroupIDs: []int64{7, 8},
@@ -72,7 +72,7 @@ data: {"type":"response.completed","response":{"status":"completed","usage":{"in
 				return &QualityProbeReservation{ID: reservations, AccountID: accountID}, nil
 			}}
 			cfg := &config.Config{}
-			runner := &ScheduledTestRunnerService{accountTestSvc: &AccountTestService{
+			runner := &ScheduledTestRunnerService{automaticRetryBaseDelay: time.Nanosecond, accountTestSvc: &AccountTestService{
 				accountRepo: accounts, httpUpstream: up, cfg: cfg, qualityOperations: ops,
 				qualityPricing: NewModelPricingResolver(nil, NewBillingService(cfg, nil)),
 			}}
@@ -109,21 +109,21 @@ data: {"type":"response.completed","response":{"status":"completed","usage":{"in
 	}
 }
 
-func TestIndependentIntelligenceFingerprintMissingEvidenceIsNormal(t *testing.T) {
+func TestIndependentIntelligenceFingerprintExecutionFailures(t *testing.T) {
 	plan := &ScheduledTestPlan{ID: 3, GroupIDs: []int64{7}, Protection: ScheduledTestProtectionConfig{
 		Intelligence: &IntelligencePolicy{FingerprintProbeEnabled: true},
 	}}
 	a := &Account{ID: 42, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true,
 		GroupIDs: []int64{7}, Credentials: map[string]any{"access_token": "test"}}
 	for _, tc := range []struct {
-		name, target string
-		calls        int
+		name, target, want string
+		calls              int
 	}{
-		{"unsupported model", "", 0},
-		{"no reference", "custom-unknown-model", 0},
-		{"expired deadline", "gpt-5.4", 0},
-		{"transport error", "gpt-5.4", 1},
-		{"empty response", "gpt-5.4", 1},
+		{"unsupported model", "", "pass", 0},
+		{"no reference", "custom-unknown-model", "pass", 0},
+		{"expired deadline", "gpt-5.4", "unknown", 0},
+		{"transport error", "gpt-5.4", "fail", 4},
+		{"empty response", "gpt-5.4", "fail", 4},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -134,13 +134,16 @@ func TestIndependentIntelligenceFingerprintMissingEvidenceIsNormal(t *testing.T)
 			}
 			up := &queuedHTTPUpstream{}
 			if tc.name == "empty response" {
-				up.responses = []*http.Response{newJSONResponse(200, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")}
+				for range tc.calls {
+					up.responses = append(up.responses, newJSONResponse(200, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"))
+				}
 			}
-			runner := &ScheduledTestRunnerService{accountTestSvc: &AccountTestService{
+			runner := &ScheduledTestRunnerService{automaticRetryBaseDelay: time.Nanosecond, accountTestSvc: &AccountTestService{
 				accountRepo: &independentProbeAccounts{account: a}, httpUpstream: up, cfg: &config.Config{},
 			}}
 			got := runner.runIndependentProbe(ctx, plan, a.ID, 7, "gpt-5.4", tc.target, "fingerprint")
-			require.Equal(t, "pass", got.Status)
+			require.Equal(t, tc.want, got.Status)
+			require.Equal(t, tc.want == "fail", gjson.GetBytes(got.Detail, "execution_failed").Bool())
 			require.NotEmpty(t, got.Reason)
 			require.Len(t, up.requests, tc.calls)
 		})

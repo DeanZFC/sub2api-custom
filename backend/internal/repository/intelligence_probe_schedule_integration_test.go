@@ -97,15 +97,38 @@ func testIntelligenceProbeSchedule(t *testing.T, ctx context.Context, plans *sch
 			Kind: kind, Status: "pass", StartedAt: now.Add(-time.Second), FinishedAt: now,
 		}))
 	}
+	fingerprint := service.IntelligenceQuestion{ID: "fingerprint", Kind: "fingerprint", Name: "Fingerprint", Enabled: true}
+	capability := service.IntelligenceQuestion{ID: "capability", Kind: "capability", Name: "Capability", Enabled: true}
+	setSteps := func(steps ...service.IntelligenceQuestion) {
+		t.Helper()
+		answer := 21.0
+		questions := []service.IntelligenceQuestion{{ID: "candy", Kind: "number", Name: "Candy", Prompt: "count", Answer: &answer, Enabled: true}}
+		questions = append(questions, steps...)
+		plan.Protection.Intelligence.Questions = append(questions, service.IntelligenceQuestion{ID: "pelican", Kind: "html", Name: "Pelican", Prompt: "draw", Enabled: true})
+		updated, err := plans.Update(ctx, plan)
+		require.NoError(t, err)
+		plan = updated
+	}
 
 	checkDue(now, true)
+	// A short-circuited round has no probe history. Neither inline step may
+	// bypass the preceding question by winning an independent execution lease.
+	setSteps(fingerprint, capability)
+	checkDue(now, false)
+	plan.IntelligenceProbeOnly, plan.IntelligenceProbesDue = true, true
+	claim(plan, "inline probes only", false)
+	setSteps(capability)
+	checkDue(now, true) // Only fingerprint can run independently.
 	claim(plan, "early regular inspection", false)
 	plan.IntelligenceProbeOnly, plan.IntelligenceProbesDue = true, true
 	claim(plan, "first", true)
 	claim(plan, "concurrent", false)
 	record("fingerprint")
 	require.NoError(t, plans.ReleaseExecution(ctx, plan.ID, "plan", "first"))
+	checkDue(now, false)
+	setSteps(fingerprint)
 	checkDue(now, true) // Capability is still due.
+	plan.IntelligenceProbeOnly, plan.IntelligenceProbesDue = true, true
 	edited, err := plans.GetByID(ctx, plan.ID)
 	require.NoError(t, err)
 	edited.Protection.Intelligence.FingerprintIntervalHours = 12
@@ -117,6 +140,12 @@ func testIntelligenceProbeSchedule(t *testing.T, ctx context.Context, plans *sch
 	record("capability")
 	require.NoError(t, plans.ReleaseExecution(ctx, plan.ID, "plan", "second"))
 	claim(edited, "stale discovery after completion", false)
+	checkDue(now.Add(12*time.Hour), false) // Fingerprint is inline even after its interval expires.
+	checkDue(now.Add(24*time.Hour), true)
+	plan = edited
+	setSteps(fingerprint, capability)
+	checkDue(now.Add(24*time.Hour), false)
+	setSteps()
 	checkDue(now.Add(12*time.Hour-time.Microsecond), false)
 	checkDue(now.Add(12*time.Hour), true)
 	current, err := plans.GetByID(ctx, plan.ID)

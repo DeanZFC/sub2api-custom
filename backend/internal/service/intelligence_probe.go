@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// IntelligenceProbeRecord is one independent diagnostic observation. Detail
+// IntelligenceProbeRecord is one workflow or independent diagnostic observation. Detail
 // may contain safe admin evidence. Public projectors must explicitly redact it.
 type IntelligenceProbeRecord struct {
 	PlanID     int64           `json:"plan_id"`

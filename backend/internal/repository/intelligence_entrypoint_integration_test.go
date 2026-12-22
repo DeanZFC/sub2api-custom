@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -295,8 +296,8 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 		accountIDs = append(accountIDs, shared, unauthorized, throttled)
 		exec(`INSERT INTO account_groups(account_id,group_id) VALUES($1,$4),($1,$5),($2,$4),($3,$4)`, shared, unauthorized, throttled, first, second)
 		up.replies[shared] = []intelligenceTestReply{correct, correct, correct}
-		up.replies[unauthorized] = []intelligenceTestReply{{http.StatusUnauthorized, `{"error":{"message":"unauthorized"}}`}}
-		up.replies[throttled] = []intelligenceTestReply{limited}
+		up.replies[unauthorized] = slices.Repeat([]intelligenceTestReply{{http.StatusUnauthorized, `{"error":{"message":"unauthorized"}}`}}, 4)
+		up.replies[throttled] = slices.Repeat([]intelligenceTestReply{limited}, 4)
 		probe, err := svc.CreatePlan(ctx, &service.ScheduledTestPlan{
 			GroupIDs: []int64{first, second}, ModelIDs: []string{"gpt-5.4"}, Enabled: true,
 			Protection: service.ScheduledTestProtectionConfig{Intelligence: &service.IntelligencePolicy{
@@ -309,12 +310,12 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 		runner.RunPlanNow(ctx, probe)
 		runner.RunPlanNow(ctx, probe) // No duplicate requests during this interval.
 		require.Equal(t, 3, up.calls[shared])
-		require.Equal(t, 1, up.calls[unauthorized])
-		require.Equal(t, 1, up.calls[throttled])
+		require.Equal(t, 4, up.calls[unauthorized])
+		require.Equal(t, 4, up.calls[throttled])
 		ids := pq.Array([]int64{shared, unauthorized, throttled})
 		require.EqualValues(t, 3, id(`SELECT count(*) FROM accounts WHERE id=ANY($1) AND status='active' AND rate_limit_reset_at IS NULL`, ids))
-		require.EqualValues(t, 5, id(`SELECT count(*) FROM quality_probe_attempts WHERE intelligence_probe AND account_id=ANY($1)`, ids))
-		require.EqualValues(t, 5, id(`SELECT count(*) FROM usage_logs WHERE account_id=ANY($1) AND actual_cost=0 AND user_id IS NULL AND api_key_id IS NULL`, ids))
+		require.EqualValues(t, 11, id(`SELECT count(*) FROM quality_probe_attempts WHERE intelligence_probe AND account_id=ANY($1)`, ids))
+		require.EqualValues(t, 11, id(`SELECT count(*) FROM usage_logs WHERE account_id=ANY($1) AND actual_cost=0 AND user_id IS NULL AND api_key_id IS NULL`, ids))
 		require.EqualValues(t, 3, id(`SELECT count(*) FROM usage_logs WHERE account_id=$1 AND group_id=$2 AND input_tokens=20 AND output_tokens=10 AND total_cost>0`, shared, first))
 		got, err := svc.IntelligenceOverview(ctx, probe.ID)
 		require.NoError(t, err)
@@ -322,8 +323,17 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 		require.Empty(t, got.States)
 		require.Len(t, got.Probes, 4) // One observation for each account/group binding.
 		for _, observation := range got.Probes {
-			require.Equal(t, "pass", observation.Status)
 			require.NotEmpty(t, observation.Reason)
+			if observation.AccountID == shared {
+				require.Equal(t, "pass", observation.Status)
+				continue
+			}
+			require.Equal(t, "fail", observation.Status)
+			var detail struct {
+				ExecutionFailed bool `json:"execution_failed"`
+			}
+			require.NoError(t, json.Unmarshal(observation.Detail, &detail))
+			require.True(t, detail.ExecutionFailed)
 		}
 	})
 	for _, tc := range []struct{ platform, model, path string }{
@@ -470,6 +480,19 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 	answer := float64(7)
 	custom := service.IntelligenceQuestion{ID: "custom", Name: "Seven", Kind: "number", Prompt: "3 + 4?", Answer: &answer, Enabled: true}
 	otherArt := service.IntelligenceQuestion{ID: "second-art", Name: "Second picture", Kind: "html", Prompt: "画一只猫", Enabled: true}
+	t.Run("ordered workflow preserves old custom questions with built-in IDs", func(t *testing.T) {
+		legacy := service.IntelligenceWorkflow{Revision: "legacy", Questions: []service.IntelligenceQuestion{custom, otherArt, number}}
+		legacy.Questions[0].ID = "fingerprint"
+		legacy.Questions[1].ID = "capability"
+		legacy.Questions[2].ID = "q-fingerprint"
+		raw, err := json.Marshal(legacy)
+		require.NoError(t, err)
+		exec(`INSERT INTO settings(key,value) VALUES('intelligence_monitoring_workflow',$1)`, string(raw))
+		t.Cleanup(func() { exec(`DELETE FROM settings WHERE key='intelligence_monitoring_workflow'`) })
+		legacy.Questions[0].ID = "q-fingerprint-2"
+		legacy.Questions[1].ID = "q-capability"
+		require.Equal(t, legacy, workflowRequest(http.MethodGet, nil, http.StatusOK))
+	})
 	flow := initial
 	seven := intelligenceTestReply{200, "7"}
 	for _, tc := range []struct {
@@ -542,6 +565,97 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 			}
 		})
 	}
+	t.Run("ordered probes retry only a failed request and gate artwork", func(t *testing.T) {
+		fp := service.IntelligenceQuestion{ID: "fingerprint", Kind: "fingerprint", Name: "模型行为指纹", Enabled: true}
+		capability := service.IntelligenceQuestion{ID: "capability", Kind: "capability", Name: "随机能力检测", Enabled: true}
+		flow.Questions = []service.IntelligenceQuestion{number, fp, capability, picture}
+		flow = workflowRequest(http.MethodPut, flow, http.StatusOK)
+		require.Equal(t, flow, workflowRequest(http.MethodGet, nil, http.StatusOK))
+		current, err := svc.GetPlan(ctx, plan.ID)
+		require.NoError(t, err)
+		require.Equal(t, flow.Questions, current.Protection.Intelligence.Questions)
+
+		// The second fingerprint request needs one retry. Nonempty wrong
+		// answers to the random questions are graded once, never retried.
+		temporary := intelligenceTestReply{http.StatusBadGateway, `{"error":{"message":"temporarily unavailable"}}`}
+		incorrect := intelligenceTestReply{http.StatusOK, "incorrect"}
+		up.calls[both], up.calls[private] = 0, 0
+		up.replies[both] = []intelligenceTestReply{correct, correct, temporary, correct, correct, incorrect, incorrect, incorrect}
+		up.replies[private] = []intelligenceTestReply{wrong}
+		runner.RunPlanNow(ctx, current)
+		require.Equal(t, 8, up.calls[both])
+		require.Equal(t, 1, up.calls[private], "failed candy must skip both diagnostics and the artwork")
+		admin, err := svc.IntelligenceOverview(ctx, plan.ID)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, len(admin.Results), 2)
+		for _, res := range admin.Results[:2] {
+			require.Equal(t, "confirmed", res.Verdict)
+			require.Equal(t, "skipped", res.Artwork)
+			require.NotNil(t, res.Evidence)
+			require.Len(t, res.Evidence.Checks, 4)
+			want := []string{"pass", "pass", "fail", "skipped"}
+			if res.AccountID == private {
+				want = []string{"fail", "skipped", "skipped", "skipped"}
+			}
+			for i, check := range res.Evidence.Checks {
+				require.Equal(t, flow.Questions[i].ID, check.Key)
+				require.Equal(t, want[i], check.Status)
+			}
+		}
+		require.Equal(t, "fail", activeHold(both).HoldRound.Checks[2].Status)
+		require.Equal(t, "fail", activeHold(private).HoldRound.Checks[0].Status)
+		// The one shared account generated one observation per probe per
+		// group. It is below the public threshold in each group.
+		require.Len(t, admin.Probes, 4)
+		for _, observation := range admin.Probes {
+			require.Equal(t, both, observation.AccountID)
+			require.Equal(t, map[string]string{"fingerprint": "pass", "capability": "fail"}[observation.Kind], observation.Status)
+		}
+		for _, gid := range []int64{g1, g2} {
+			require.EqualValues(t, 2, id(`SELECT count(DISTINCT kind) FROM intelligence_probe_results WHERE plan_id=$1 AND group_id=$2`, plan.ID, gid))
+		}
+		probes, err := pub.PublicIntelligenceProbes(ctx, user, g1, plan.ModelID)
+		require.NoError(t, err)
+		require.Len(t, probes, 2)
+		for _, probe := range probes {
+			require.Equal(t, "unknown", probe.Status)
+			require.Zero(t, probe.PassCount+probe.FailCount+probe.UnknownCount)
+		}
+	})
+	t.Run("diagnostic only workflow keeps execution failure separate from isolation", func(t *testing.T) {
+		for _, account := range []int64{both, private} {
+			require.NoError(t, svc.ReleaseIntelligenceHold(ctx, plan.ID, account, plan.ModelID, user))
+			up.calls[account] = 0
+		}
+		flow.Questions = []service.IntelligenceQuestion{{ID: "fingerprint", Kind: "fingerprint", Name: "模型行为指纹", Enabled: true}}
+		flow = workflowRequest(http.MethodPut, flow, http.StatusOK)
+		current, err := svc.GetPlan(ctx, plan.ID)
+		require.NoError(t, err)
+		require.True(t, current.Protection.Intelligence.AutoIsolate)
+		// A supported alias without a reference stays inconclusive. No diagnostic
+		// prompt should be sent, and a missing detail must still be persistable.
+		exec(`UPDATE accounts SET credentials=credentials || '{"model_mapping":{"gpt-6.2-astra":"unlisted-text-model"}}'::jsonb WHERE id=$1`, private)
+		up.replies[both] = slices.Repeat([]intelligenceTestReply{{http.StatusBadGateway, "temporary failure"}}, 4)
+		up.replies[private] = nil
+		runner.RunPlanNow(ctx, current)
+		require.Equal(t, 4, up.calls[both])
+		require.Zero(t, up.calls[private])
+		admin, err := svc.IntelligenceOverview(ctx, plan.ID)
+		require.NoError(t, err)
+		require.Empty(t, admin.States)
+		require.GreaterOrEqual(t, len(admin.Results), 2)
+		for _, res := range admin.Results[:2] {
+			require.Len(t, res.Evidence.Checks, 1)
+			require.Equal(t, "fingerprint", res.Evidence.Checks[0].Key)
+			if res.AccountID == both {
+				require.Equal(t, "unknown", res.Verdict)
+				require.Equal(t, "fail", res.Evidence.Checks[0].Status)
+				require.Contains(t, res.ErrorMessage, "重试 3 次")
+			} else {
+				require.Equal(t, "pass", res.Verdict)
+			}
+		}
+	})
 	workflowRequest(http.MethodPut, initial, 400) // stale revision
 	invalid := flow
 	invalid.Questions = nil

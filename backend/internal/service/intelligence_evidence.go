@@ -17,6 +17,10 @@ type IntelligenceCheck struct {
 }
 
 type IntelligenceEvidence struct {
+	// Written to the diagnostic history in the same transaction as this round.
+	// Never serialize private answers into the round or replay them on artwork retry.
+	Probes []IntelligenceProbeRecord `json:"-"`
+
 	Ordered         bool                `json:"ordered,omitempty"`
 	NextQuestion    int                 `json:"next_question,omitempty"`
 	ArtworkNames    []string            `json:"artwork_names,omitempty"`
@@ -121,7 +125,12 @@ func (s *ScheduledTestRunnerService) runIntelligence(ctx context.Context, plan *
 		if c.Err() != nil || info.FailureKind == "quality_deferred" {
 			return nil
 		}
-		r := execute(c, prompt, kind, tokens)
+		var r *ScheduledTestResult
+		if isIntelligenceProbeRequest(kind) {
+			r = s.runProbeRequest(c, plan, execute, prompt, kind, tokens)
+		} else {
+			r = execute(c, prompt, kind, tokens)
+		}
 		if plan.ReasoningEffort != "" && intelligenceEffortRejected(r) {
 			effortError = fmt.Sprintf("上游拒绝推理强度 %q，请更换档位或使用模型默认档位", plan.ReasoningEffort)
 			r.ErrorMessage = effortError
@@ -134,6 +143,7 @@ func (s *ScheduledTestRunnerService) runIntelligence(ctx context.Context, plan *
 	retry := retryableIntelligenceArtwork(pending, e.PolicyVersion)
 	if retry {
 		prev := *pending.ExecutionInfo.Intelligence
+		prev.Probes = nil
 		prev.Checks = slices.Clone(prev.Checks)
 		prev.ArtworkNames, prev.ArtworkHTML = slices.Clone(prev.ArtworkNames), slices.Clone(prev.ArtworkHTML)
 		prev.Responses = maps.Clone(prev.Responses)
@@ -289,6 +299,23 @@ func (s *ScheduledTestRunnerService) runOrderedQuestions(ctx context.Context, pl
 		q := questions[i]
 		check := &e.Checks[i]
 		e.NextQuestion = i
+		if isIntelligenceProbe(q.Kind) {
+			probe := s.runOrderedProbe(ctx, plan, pending, q.Kind, request)
+			if ctx.Err() != nil {
+				return
+			}
+			e.AutoVerdict = probe.applyToStep(check)
+			if !probe.StartedAt.IsZero() {
+				e.Probes = append(e.Probes, probe.IntelligenceProbeRecord)
+			}
+			if e.AutoVerdict == "unknown" {
+				out.Status, out.ErrorMessage = "failed", q.Name+" · "+check.Detail
+			}
+			if e.AutoVerdict != "pass" {
+				return
+			}
+			continue
+		}
 		if q.Kind == "html" {
 			artwork(q.Prompt, q.MaxOutputTokens)
 			if e.Artwork != "default" {

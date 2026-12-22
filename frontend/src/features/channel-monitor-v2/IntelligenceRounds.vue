@@ -42,19 +42,6 @@
       {{ tr(loadError ? 'loadError' : 'probeLoadError') }} <button type="button" class="underline" @click="reload++">{{ t('common.retry') }}</button>
     </p>
     <p v-else-if="!rounds.length && !probeHistory.length" class="mt-1 text-xs text-gray-400">{{ emptyMessage }}</p>
-    <div v-if="probeHistory.length" class="mt-2 space-y-2" data-testid="intelligence-probe-history">
-      <div v-for="kind in probeKinds" :key="kind" class="flex items-center gap-2">
-        <span class="w-28 shrink-0 text-[11px] text-gray-500 dark:text-gray-400">{{ tr('probeKind.' + kind) }}</span>
-        <div class="monitor-status-strip monitor-status-strip-compact min-w-0 flex-1" :aria-label="tr('probeKind.' + kind)">
-          <span v-for="n in MONITOR_HISTORY_SLOTS - probesOf(kind).length" :key="'probe-blank-' + kind + n"
-            class="monitor-status-slot" data-state="unknown" aria-hidden="true"><span class="monitor-status-mark" :class="colors.unknown" /></span>
-          <button v-for="probe in probesOf(kind)" :key="kind + probe.finished_at" type="button" class="monitor-status-slot round-cell"
-            :data-state="probe.state || 'unknown'" :aria-label="probeLabel(probe)" aria-haspopup="dialog" @click="details = { kind: 'probe', probeKind: kind }">
-            <span class="monitor-status-mark" :class="colors[probe.state || 'unknown']" aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-    </div>
     <IntelligenceRoundDialog
       v-if="details && group"
       :group="group"
@@ -107,9 +94,6 @@ const dialogRounds = computed(() => {
   if (selection.kind === 'round') return rounds.value.filter(round => round.id === selection.id)
   return [...rounds.value].reverse().sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at))
 })
-const probeKinds = ['fingerprint', 'capability'] as const
-const probesOf = (kind: typeof probeKinds[number]) => probeHistory.value.filter(probe => probe.kind === kind).slice(0, MONITOR_HISTORY_SLOTS).reverse()
-const probeLabel = (probe: IntelligenceProbe) => `${time(probe.started_at)} · ${tr('probeStates.' + probe.kind + '.' + probe.status)}`
 function probeState(probe: IntelligenceProbe): IntelligenceRound['state'] {
   if (probe.status === 'fail') return 'degraded'
   if (probe.status === 'pass') return 'pass'

@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,12 +16,13 @@ import (
 )
 
 func policyHasIndependentProbes(cfg *IntelligencePolicy) bool {
-	return cfg != nil && (cfg.FingerprintProbeEnabled || cfg.CapabilityProbeEnabled)
+	fingerprintEnabled, _ := intelligenceProbeSettings(cfg, "fingerprint")
+	capabilityEnabled, _ := intelligenceProbeSettings(cfg, "capability")
+	return fingerprintEnabled || capabilityEnabled
 }
 
 // runIndependentIntelligenceProbes handles diagnostics whose schedules and
-// results are separate from the regular isolation workflow. Only a confirmed
-// reference deviation counts as a failed fingerprint.
+// results are separate from the regular isolation workflow.
 func (s *ScheduledTestRunnerService) runIndependentIntelligenceProbes(ctx context.Context, plan *ScheduledTestPlan) {
 	if plan == nil || !policyHasIndependentProbes(plan.Protection.Intelligence) || (plan.IntelligenceRetest && !plan.IntelligenceProbesDue) || s.scheduledSvc == nil {
 		return
@@ -137,7 +139,10 @@ func intelligenceProbeSettings(cfg *IntelligencePolicy, kind string) (bool, time
 	if hours <= 0 {
 		hours = fallback
 	}
-	return enabled, time.Duration(hours) * time.Hour
+	// Questions contains only enabled workflow steps. Never bypass an earlier
+	// workflow failure by running an inline step on its independent timer.
+	inline := slices.ContainsFunc(cfg.Questions, func(q IntelligenceQuestion) bool { return q.Kind == kind })
+	return enabled && !inline, time.Duration(hours) * time.Hour
 }
 
 func intelligenceProbeGroupID(account *Account, plan *ScheduledTestPlan) int64 {
@@ -188,47 +193,141 @@ func containsAccountGroup(account *Account, groupID int64) bool {
 	return false
 }
 
-func (s *ScheduledTestRunnerService) runIndependentProbe(ctx context.Context, plan *ScheduledTestPlan, accountID, groupID int64, model, targetModel, kind string) (record IntelligenceProbeRecord) {
-	started := time.Now().UTC()
-	record = IntelligenceProbeRecord{PlanID: plan.ID, AccountID: accountID, GroupID: groupID, Model: model, Kind: kind, Status: "unknown", StartedAt: started, FinishedAt: started}
-	defer func() { record.FinishedAt = time.Now().UTC() }()
-	if kind == "fingerprint" {
-		// Keep the reason and raw detector verdict for administrators even
-		// when a request failed or the evidence was inconclusive.
-		record.Status = "pass"
-	}
-	if targetModel == "" {
-		record.Reason = "account or mapped model does not support text diagnostics"
-		return record
-	}
-	if s.accountTestSvc == nil {
-		record.Reason = "account test service unavailable"
-		return record
-	}
-	// Even when attached to a regular round, probes need the intelligence
-	// account guards, usage attribution and a separate non-retest budget ID.
+func (s *ScheduledTestRunnerService) runIndependentProbe(ctx context.Context, plan *ScheduledTestPlan, accountID, groupID int64, model, targetModel, kind string) IntelligenceProbeRecord {
+	// The independent schedule owns its own budget session and account lock.
 	probePlan := *plan
 	probePlan.IntelligenceProbeOnly = true
 	ctx = context.WithValue(ctx, scheduledTestPlanContextKey{}, &probePlan)
 	ctx = context.WithValue(ctx, qualityRunKey{}, "intelligence:probe:"+uuid.NewString())
-	run := func(prompt, outputKind string, maxTokens int) (*ScheduledTestResult, error) {
-		accountRelease, acquired := s.acquireAccountExecution(ctx, accountID)
+	execute := func(c context.Context, prompt, outputKind string, maxTokens int) *ScheduledTestResult {
+		started := time.Now()
+		accountRelease, acquired := s.acquireAccountExecution(c, accountID)
 		if !acquired {
-			return nil, ctx.Err()
+			return scheduledTestFailedAttempt(started, c.Err())
 		}
 		defer accountRelease()
-		if !s.acquireWorker(ctx) {
-			return nil, ctx.Err()
+		if !s.acquireWorker(c) {
+			return scheduledTestFailedAttempt(started, c.Err())
 		}
 		defer s.releaseWorker()
 		timeout := s.executionTimeout
 		if timeout <= 0 {
 			timeout = scheduledTestExecutionTimeout
 		}
-		testCtx, cancel := context.WithTimeout(ctx, timeout)
+		testCtx, cancel := context.WithTimeout(c, timeout)
 		defer cancel()
 		testCtx = withAccountTestMaxOutputTokens(withScheduledTestOutputKind(testCtx, outputKind), maxTokens)
-		return s.accountTestSvc.RunTestBackgroundWithPromptAndReasoning(testCtx, accountID, model, prompt, plan.ReasoningEffort)
+		if s.accountTestSvc == nil {
+			return scheduledTestFailedAttempt(started, fmt.Errorf("account test service unavailable"))
+		}
+		r, err := s.accountTestSvc.RunTestBackgroundWithPromptAndReasoning(testCtx, accountID, model, prompt, plan.ReasoningEffort)
+		if err != nil {
+			return scheduledTestFailedAttempt(started, err)
+		}
+		return r
+	}
+	request := func(c context.Context, prompt, outputKind string, tokens int) *ScheduledTestResult {
+		return s.runProbeRequest(c, plan, execute, prompt, outputKind, tokens)
+	}
+	record := runIntelligenceProbe(ctx, targetModel, kind, request).IntelligenceProbeRecord
+	record.PlanID, record.AccountID, record.GroupID, record.Model = plan.ID, accountID, groupID, model
+	return record
+}
+
+// Within an intelligence round the other request kinds are number and html.
+func isIntelligenceProbeRequest(kind string) bool {
+	return kind == "text" || kind == "capability"
+}
+
+// Retry the same prompt only. A complete answer is graded exactly once, even
+// if it is wrong. Budget admission and cancellation stop the retry loop.
+func (s *ScheduledTestRunnerService) runProbeRequest(ctx context.Context, plan *ScheduledTestPlan, execute intelligenceRequest, prompt, kind string, tokens int) *ScheduledTestResult {
+	return s.runWithAutomaticRetries(ctx, plan, nil, func(c context.Context) *ScheduledTestResult {
+		r := execute(c, prompt, kind, tokens)
+		if r != nil && (r.Status == "success" || r.Status == "passed") && strings.TrimSpace(r.ResponseText) == "" {
+			r.Status, r.ErrorMessage = "failed", "empty diagnostic response"
+		}
+		return r
+	})
+}
+
+type intelligenceProbeOutcome struct {
+	IntelligenceProbeRecord
+	// Only a scored deviation or an insufficient number of correct answers
+	// can trigger the same policy actions as an incorrect numeric answer.
+	confirmed bool
+	summary   string
+}
+
+func (s *ScheduledTestRunnerService) runOrderedProbe(ctx context.Context, plan *ScheduledTestPlan, pending *ScheduledTestResult, kind string, request intelligenceRequest) intelligenceProbeOutcome {
+	target := plan.ModelID
+	if kind == "fingerprint" && s.accountRepo != nil {
+		// Request the public alias but score against the account's mapped model.
+		if pending == nil || pending.AccountID == nil {
+			return intelligenceProbeOutcome{IntelligenceProbeRecord: IntelligenceProbeRecord{Status: "unknown", Reason: "未找到检测账号"}}
+		}
+		lookup, cancel := context.WithTimeout(ctx, scheduledTestPersistenceTimeout)
+		account, err := s.accountRepo.GetByID(lookup, *pending.AccountID)
+		cancel()
+		if err != nil || account == nil {
+			return intelligenceProbeOutcome{IntelligenceProbeRecord: IntelligenceProbeRecord{Status: "unknown", Reason: "读取检测账号失败"}}
+		}
+		target = account.intelligenceTargetModel(plan.ModelID)
+	}
+	return runIntelligenceProbe(ctx, target, kind, request)
+}
+
+func (p intelligenceProbeOutcome) applyToStep(check *IntelligenceCheck) string {
+	check.Status, check.Detail = p.Status, p.summary
+	if check.Detail == "" {
+		check.Detail = p.Reason
+	}
+	if p.confirmed {
+		return "confirmed"
+	}
+	if p.Status == "pass" {
+		return "pass"
+	}
+	return "unknown"
+}
+
+func (p *intelligenceProbeOutcome) applyFingerprint(analysis fingerprint.Result) {
+	p.Status = "pass"
+	p.confirmed = analysis.Status == "deviation"
+	if p.confirmed {
+		p.Status = "fail"
+		p.summary = "3 份回答的行为指纹指向其他模型，参考库相对置信度达到 75%"
+	}
+	p.Reason = analysis.Reason
+	p.Detail, _ = json.Marshal(analysis)
+}
+
+func runIntelligenceProbe(ctx context.Context, targetModel, kind string, request intelligenceRequest) (record intelligenceProbeOutcome) {
+	record.Kind, record.Status, record.StartedAt = kind, "unknown", time.Now().UTC()
+	defer func() { record.FinishedAt = time.Now().UTC() }()
+	if kind == "fingerprint" {
+		// An inconclusive comparison does not establish a deviation.
+		record.Status = "pass"
+	}
+	if targetModel == "" {
+		record.Reason = "account or mapped model does not support text diagnostics"
+		return record
+	}
+	run := func(prompt, outputKind string) *ScheduledTestResult {
+		r := request(ctx, prompt, outputKind, 4096)
+		if ctx.Err() != nil || QualityResultDeferred(r) {
+			record.Status = "unknown"
+			record.Reason = "检测已取消或因预算限制推迟"
+			record.Detail = json.RawMessage(`{"deferred":true}`)
+			return nil
+		}
+		if r == nil || (r.Status != "success" && r.Status != "passed") {
+			record.Status = "fail"
+			record.Reason = fmt.Sprintf("请求失败或回答为空，重试 %d 次后仍未取得回答", scheduledTestAutomaticRetries)
+			record.Detail = json.RawMessage(`{"execution_failed":true}`)
+			return nil
+		}
+		return r
 	}
 	if kind == "fingerprint" {
 		if !fingerprint.KnownReferenceModel(targetModel) {
@@ -242,13 +341,8 @@ func (s *ScheduledTestRunnerService) runIndependentProbe(ctx context.Context, pl
 		}
 		samples := make([]fingerprint.Sample, 0, len(challenges))
 		for _, challenge := range challenges {
-			result, err := run(challenge.Prompt, "text", 4096)
-			if err != nil || result == nil || result.Status != "success" {
-				record.Reason = "one or more fingerprint challenge requests failed"
-				return record
-			}
-			if strings.TrimSpace(result.ResponseText) == "" {
-				record.Reason = "one or more fingerprint challenge requests returned an empty answer"
+			result := run(challenge.Prompt, "text")
+			if result == nil {
 				return record
 			}
 			samples = append(samples, fingerprint.Sample{Text: result.ResponseText, ExpectedCount: challenge.ExpectedCount})
@@ -258,11 +352,7 @@ func (s *ScheduledTestRunnerService) runIndependentProbe(ctx context.Context, pl
 			record.Reason = "reference analysis failed"
 			return record
 		}
-		if analysis.Status == "deviation" {
-			record.Status = "fail"
-		}
-		record.Reason = analysis.Reason
-		record.Detail, _ = json.Marshal(analysis)
+		record.applyFingerprint(analysis)
 		return record
 	}
 
@@ -278,35 +368,23 @@ func (s *ScheduledTestRunnerService) runIndependentProbe(ctx context.Context, pl
 	questions := qualityCapabilityQuestions(parsed, seed)
 	result := &QualityCapabilityResult{Version: parsed.Version, Seed: fmt.Sprintf("%016x", uint64(seed)), Samples: parsed.Samples, RequiredPasses: parsed.RequiredPasses, Verdict: "pending", Answers: []QualityCapabilityAnswer{}}
 	for _, q := range questions {
-		answerResult, err := run(q.Prompt, "capability", 4096)
-		answer := QualityCapabilityAnswer{QualityCapabilityQuestion: q, Verdict: "unknown"}
-		if err != nil || answerResult == nil || answerResult.Status != "success" {
-			result.Answers = append(result.Answers, answer)
-			record.Reason = "one or more capability challenge requests failed"
-			break
+		answerResult := run(q.Prompt, "capability")
+		if answerResult == nil {
+			return record
 		}
-		answer.Answer = answerResult.ResponseText
-		if strings.TrimSpace(answer.Answer) == "" {
-			result.Answers = append(result.Answers, answer)
-			record.Reason = "one or more capability challenge requests returned an empty answer"
-			break
-		}
-		answer.Verdict = "fail"
+		answer := QualityCapabilityAnswer{QualityCapabilityQuestion: q, Answer: answerResult.ResponseText, Verdict: "fail"}
 		if qualityCapabilityAnswerMatches(q, answer.Answer) {
 			answer.Verdict = "pass"
 			result.Passed++
 		}
 		result.Answers = append(result.Answers, answer)
 	}
-	if record.Reason == "" {
-		if result.Passed >= result.RequiredPasses {
-			result.Verdict, record.Status = "pass", "pass"
-		} else {
-			result.Verdict, record.Status = "fail", "fail"
-		}
+	record.summary = fmt.Sprintf("%d 道题答对 %d 道，至少答对 %d 道通过", result.Samples, result.Passed, result.RequiredPasses)
+	record.Status = "pass"
+	if result.Passed < result.RequiredPasses {
+		record.Status, record.confirmed = "fail", true
 	}
-	if detail, err := json.Marshal(result); err == nil {
-		record.Detail = detail
-	}
+	result.Verdict = record.Status
+	record.Detail, _ = json.Marshal(result)
 	return record
 }

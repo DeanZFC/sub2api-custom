@@ -33,11 +33,13 @@ func (w *IntelligenceWorkflow) Selected() []IntelligenceQuestion {
 	return selected
 }
 
+func isIntelligenceProbe(kind string) bool {
+	return kind == "fingerprint" || kind == "capability"
+}
+
 func (w *IntelligenceWorkflow) Validate() error {
-	if len(w.Questions) > 100 {
-		return fmt.Errorf("题库最多保存 100 道题")
-	}
 	ids := make(map[string]bool)
+	ordinary := 0
 	for i := range w.Questions {
 		q := &w.Questions[i]
 		q.Name = strings.TrimSpace(q.Name)
@@ -45,8 +47,23 @@ func (w *IntelligenceWorkflow) Validate() error {
 			return fmt.Errorf("题目标识无效或重复")
 		}
 		ids[q.ID] = true
-		if q.Name == "" || utf8.RuneCountInString(q.Name) > 100 || strings.TrimSpace(q.Prompt) == "" || utf8.RuneCountInString(q.Prompt) > 32000 {
-			return fmt.Errorf("请填写题名（最多 100 字）和提示词（最多 32000 字）")
+		if q.Name == "" || utf8.RuneCountInString(q.Name) > 100 {
+			return fmt.Errorf("请填写题名（最多 100 字）")
+		}
+		if isIntelligenceProbe(q.Kind) || isIntelligenceProbe(q.ID) {
+			if q.ID != q.Kind {
+				return fmt.Errorf("内置检测步骤标识无效")
+			}
+			// The built-in generator owns the prompts, answers and token budget.
+			q.Prompt, q.Answer, q.MaxOutputTokens = "", nil, 0
+			continue
+		}
+		ordinary++
+		if ordinary > 100 {
+			return fmt.Errorf("题库最多保存 100 道题")
+		}
+		if strings.TrimSpace(q.Prompt) == "" || utf8.RuneCountInString(q.Prompt) > 32000 {
+			return fmt.Errorf("请填写提示词（最多 32000 字）")
 		}
 		if q.MaxOutputTokens < 0 || q.MaxOutputTokens > 131072 {
 			return fmt.Errorf("输出预算无效")
@@ -70,12 +87,17 @@ func (w *IntelligenceWorkflow) Validate() error {
 
 // Results have one historical definition anchor even when the round has several steps.
 func (p *IntelligencePolicy) resultQuestion() IntelligenceQuestion {
+	// A diagnostics-only round produces structured evidence, no numeric or HTML output.
+	result := IntelligenceQuestion{Kind: "text"}
 	for _, q := range p.Questions {
 		if q.Kind == "html" {
 			return q
 		}
+		if q.Kind == "number" && result.Kind == "text" {
+			result = q
+		}
 	}
-	return p.Questions[0]
+	return result
 }
 func (p *IntelligencePolicy) WorkflowAnchorKey() string {
 	if p.resultQuestion().Kind == "html" {

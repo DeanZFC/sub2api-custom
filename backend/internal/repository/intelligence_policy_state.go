@@ -63,6 +63,18 @@ func (r *scheduledTestResultRepository) finishIntelligence(ctx context.Context, 
 	if !eligible {
 		return tx.Commit()
 	}
+	// A shared account runs each step once. Project it only to groups in the
+	// original round, after the lease, policy version and eligibility checks.
+	for _, probe := range ev.Probes {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO intelligence_probe_results
+ (plan_id,account_id,group_id,model,kind,status,reason,started_at,finished_at,detail)
+ SELECT $1,$2,t.group_id,t.model,$3,$4,$5,$6,$7,COALESCE(NULLIF($8,'')::jsonb,'{}'::jsonb)
+ FROM intelligence_round_targets t
+ WHERE t.result_id=$9 AND t.run_id=$10`, res.PlanID, account, probe.Kind, probe.Status, probe.Reason,
+			probe.StartedAt, probe.FinishedAt, string(probe.Detail), res.ID, res.RunID); err != nil {
+			return err
+		}
+	}
 	verdict := ev.FinalVerdict("")
 	if verdict == "pass" && ev.Artwork == "default" && res.OutputHTML == "" {
 		verdict = "unknown"

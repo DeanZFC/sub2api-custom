@@ -325,6 +325,40 @@ describe('intelligence monitoring policy', () => {
     }))
     w.unmount()
   })
+  it('counts workflow probes once while preserving their paused independent schedules', async () => {
+    const schedules = {
+      fingerprint_probe_enabled: true, fingerprint_interval_hours: 48,
+      capability_probe_enabled: true, capability_interval_hours: 72,
+    }
+    const inline: TestPlan = {
+      ...plan,
+      protection: { ...plan.protection!, intelligence: {
+        ...plan.protection!.intelligence!, ...schedules,
+        questions: [
+          { id: 'candy', kind: 'number', name: '糖果', prompt: '糖果题', answer: 21, enabled: true },
+          { id: 'fingerprint', kind: 'fingerprint', name: '指纹', prompt: '', enabled: true },
+          { id: 'capability', kind: 'capability', name: '随机题', prompt: '', enabled: true },
+          { id: 'pelican', kind: 'html', name: '鹈鹕', prompt: '鹈鹕题', enabled: true },
+        ],
+      } },
+    }
+    const w = mountPanel([inline])
+    await w.get('[data-edit-policy]').trigger('click')
+    await flushPromises()
+    for (const kind of ['fingerprint', 'capability']) {
+      expect(w.get(`#intelligence-${kind}-probe`).attributes('disabled')).toBeDefined()
+      expect(w.get(`[data-${kind}-interval]`).attributes('disabled')).toBeDefined()
+    }
+    expect(w.text()).toContain('独立定时暂停')
+    expect(w.text()).toContain('糖果 → 指纹 → 随机题 → 鹈鹕')
+    expect(w.text()).toContain('预计每天约 768 次请求')
+    expect(w.text()).not.toContain('新增诊断请求约')
+    api.update.mockResolvedValueOnce(inline)
+    await w.get('[data-save-policy]').trigger('click')
+    await flushPromises()
+    expect(api.update.mock.calls[0][1].protection.intelligence).toMatchObject(schedules)
+    w.unmount()
+  })
   it('keeps a failed edit in the dialog and updates the list only after a successful retry', async () => {
     const w = mountPanel([plan])
     await w.get('[data-edit-policy]').trigger('click')
@@ -547,6 +581,7 @@ describe('intelligence monitoring policy', () => {
       { ...probe, reason: 'reference analysis failed', detail: { status: 'unknown' } },
       { ...probe, id: 2, status: 'fail' },
       { ...probe, id: 3, kind: 'capability' },
+      { ...probe, id: 4, status: 'fail', detail: { execution_failed: true } },
     ] })
     const w = mount(IntelligencePolicyResults, {
       props: { plan, refreshKey: 0 },
@@ -554,7 +589,7 @@ describe('intelligence monitoring policy', () => {
     })
     await flushPromises()
     const rows = w.get('[data-testid=intelligence-probe-results]').findAll('li')
-    expect(rows.map(row => row.get('.badge').text())).toEqual(['正常', '异常', '通过'])
+    expect(rows.map(row => row.get('.badge').text())).toEqual(['正常', '异常', '通过', '请求失败'])
     expect(rows[0].text()).toContain('reference analysis failed')
     expect(rows[0].get('pre').text()).toContain('"status": "unknown"')
     w.unmount()

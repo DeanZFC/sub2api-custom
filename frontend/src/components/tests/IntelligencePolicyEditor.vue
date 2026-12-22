@@ -73,6 +73,7 @@
         <details class="rounded-xl border border-gray-200 p-3 dark:border-dark-700">
           <summary class="cursor-pointer text-sm font-medium">{{ tr('advanced') }}</summary>
           <p class="input-hint mt-2">{{ flowQuestions?.length ? flowQuestions.map(q => q.name).join(' → ') : tr(flowLoaded ? 'rules' : 'workflowPreviewUnavailable') }}</p>
+          <p v-if="inlineFingerprint || inlineCapability" class="input-hint mt-1">{{ tr('workflowProbeHint') }}</p>
           <label v-if="settings.auto_isolate && modelIds.length > 1" class="mt-3 flex items-center gap-2 text-sm">
             <input v-model="settings.pause_on_any" type="checkbox" data-pause-on-any :disabled="busy" />{{ tr('pauseOnAny') }}
           </label>
@@ -99,31 +100,34 @@
           <fieldset class="mt-4 space-y-3 border-t pt-3 dark:border-dark-700">
             <legend class="input-label">{{ tr('diagnosticChecks') }}</legend>
             <p class="input-hint">{{ tr('diagnosticChecksHint') }}</p>
+            <p class="input-hint">{{ tr('probeRetryHint') }}</p>
             <div class="rounded-lg border border-gray-200 p-3 dark:border-dark-700">
               <div class="flex items-center justify-between gap-3">
                 <label for="intelligence-fingerprint-probe" class="text-sm font-medium">{{ tr('fingerprintProbe') }}</label>
-                <Toggle id="intelligence-fingerprint-probe" v-model="settings.fingerprint_probe_enabled" :disabled="busy" />
+                <Toggle id="intelligence-fingerprint-probe" v-model="settings.fingerprint_probe_enabled" :disabled="busy || inlineFingerprint" />
               </div>
+              <p v-if="inlineFingerprint" class="mt-1 text-xs text-primary-700 dark:text-primary-300">{{ tr('workflowProbeSchedule') }}</p>
               <p class="input-hint mt-1">{{ tr('fingerprintProbeHint') }}</p>
               <label class="input-label mt-2 block">
                 {{ tr('probeIntervalHours') }}
                 <input v-model.number="settings.fingerprint_interval_hours" type="number" min="1" max="720"
-                  class="input mt-1 w-full" data-fingerprint-interval :disabled="busy || !settings.fingerprint_probe_enabled" />
+                  class="input mt-1 w-full" data-fingerprint-interval :disabled="busy || !independentFingerprint" />
               </label>
             </div>
             <div class="rounded-lg border border-gray-200 p-3 dark:border-dark-700">
               <div class="flex items-center justify-between gap-3">
                 <label for="intelligence-capability-probe" class="text-sm font-medium">{{ tr('capabilityProbe') }}</label>
-                <Toggle id="intelligence-capability-probe" v-model="settings.capability_probe_enabled" :disabled="busy" />
+                <Toggle id="intelligence-capability-probe" v-model="settings.capability_probe_enabled" :disabled="busy || inlineCapability" />
               </div>
+              <p v-if="inlineCapability" class="mt-1 text-xs text-primary-700 dark:text-primary-300">{{ tr('workflowProbeSchedule') }}</p>
               <p class="input-hint mt-1">{{ tr('capabilityProbeHint') }}</p>
               <label class="input-label mt-2 block">
                 {{ tr('probeIntervalHours') }}
                 <input v-model.number="settings.capability_interval_hours" type="number" min="1" max="720"
-                  class="input mt-1 w-full" data-capability-interval :disabled="busy || !settings.capability_probe_enabled" />
+                  class="input mt-1 w-full" data-capability-interval :disabled="busy || !independentCapability" />
               </label>
             </div>
-            <p v-if="coverage && (settings.fingerprint_probe_enabled || settings.capability_probe_enabled)" class="input-hint">
+            <p v-if="coverage && (independentFingerprint || independentCapability)" class="input-hint">
               {{ tr('probeEstimate', { count: probeDailyEstimate }) }}
             </p>
           </fieldset>
@@ -281,7 +285,13 @@ const overlap = computed(() =>
 const targets = computed(() => coverage.value?.targets || 0)
 const flowQuestions = ref<IntelligenceQuestion[] | undefined>(settings.value.questions)
 const flowLoaded = ref(!!props.plan)
-const requestsPerRound = computed(() => flowQuestions.value?.length ?? 2)
+const inlineFingerprint = computed(() => flowQuestions.value?.some(q => q.kind === 'fingerprint') ?? false)
+const inlineCapability = computed(() => flowQuestions.value?.some(q => q.kind === 'capability') ?? false)
+const independentFingerprint = computed(() => !inlineFingerprint.value && settings.value.fingerprint_probe_enabled)
+const independentCapability = computed(() => !inlineCapability.value && settings.value.capability_probe_enabled)
+const requestsPerRound = computed(() => flowQuestions.value?.reduce(
+  (total, q) => total + (q.kind === 'fingerprint' || q.kind === 'capability' ? 3 : 1), 0,
+) ?? 2)
 const dailyEstimate = computed(() =>
   settings.value.interval_minutes > 0 ? Math.ceil(1440 / settings.value.interval_minutes) * targets.value * requestsPerRound.value : '—',
 )
@@ -289,10 +299,10 @@ const dailyEstimate = computed(() =>
 // additive and displayed beside the existing regular-check estimate.
 const probeDailyEstimate = computed(() => {
   let requests = 0
-  if (settings.value.fingerprint_probe_enabled && settings.value.fingerprint_interval_hours > 0) {
+  if (independentFingerprint.value && settings.value.fingerprint_interval_hours > 0) {
     requests += (24 / settings.value.fingerprint_interval_hours) * targets.value * 3
   }
-  if (settings.value.capability_probe_enabled && settings.value.capability_interval_hours > 0) {
+  if (independentCapability.value && settings.value.capability_interval_hours > 0) {
     requests += (24 / settings.value.capability_interval_hours) * targets.value * 3
   }
   return requests.toLocaleString(locale.value, { maximumFractionDigits: 1 })

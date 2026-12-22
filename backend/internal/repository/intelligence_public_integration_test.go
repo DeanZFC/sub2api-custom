@@ -131,11 +131,13 @@ func TestPublicIntelligenceFrozenRounds(t *testing.T) {
 	setVisibility(false)
 	checkHidden()
 	setVisibility(true)
-	// Artwork and numeric questions can share a name. Only the question keys
-	// and names enter the timeline, and each preview keeps its own question key.
+	// A diagnostic can share an artwork's name. It must neither leak into
+	// public samples nor consume that artwork's slot.
 	exec(`UPDATE scheduled_test_results SET execution_info='{"intelligence":{"ordered":true,
 	"auto_verdict":"pass","artwork":"default","artwork_names":["同名题","同名题"],"artwork_html":["<svg>1</svg>","<svg>2</svg>"],
 	"responses":{"number-q":"private response"},"checks":[{"key":"number-q","name":"同名题","status":"pass","detail":"答案为 21"},
+	{"key":"fingerprint","name":"同名题","status":"pass","detail":"private analysis"},
+	{"key":"capability","name":"同名题","status":"pass","detail":"private answers"},
 	{"key":"art-q","name":"同名题","status":"pass"},{"key":"pelican","name":"同名题","status":"pass"}]}}'
 	WHERE id=ANY($1)`, pq.Array([]int64{rows[0].ID, rows[1].ID}))
 	ordered := recent(g1)
@@ -144,7 +146,24 @@ func TestPublicIntelligenceFrozenRounds(t *testing.T) {
 	d, err = r.PublicIntelligenceRoundDetails(ctx, u, g1, "", run1)
 	require.NoError(t, err)
 	require.Len(t, d.Samples, 1)
+	require.Equal(t, []service.PublicIntelligenceCheck{
+		{Key: "number-q", Name: "同名题", Status: "pass", Detail: "答案为 21"},
+		{Key: "art-q", Name: "同名题", Status: "pass"},
+		{Key: "pelican", Name: "同名题", Status: "pass"},
+	}, d.Samples[0].Checks)
 	require.Equal(t, []service.PublicIntelligenceArtwork{{Key: "art-q", Name: "同名题", HTML: "<svg>1</svg>"}, {Key: "pelican", Name: "同名题", HTML: "<svg>2</svg>"}}, d.Samples[0].Artworks)
+	exec(`UPDATE scheduled_test_results SET execution_info='{"intelligence":{"ordered":true,
+	"auto_verdict":"pass","artwork":"not_selected","checks":[{"key":"fingerprint","status":"pass","detail":"private analysis"}]}}',
+	output_html='' WHERE id=ANY($1)`, pq.Array([]int64{rows[0].ID, rows[1].ID}))
+	probeRound := recent(g1)[0]
+	require.Empty(t, probeRound.Types)
+	require.Equal(t, "unknown", probeRound.State)
+	exec(`UPDATE scheduled_test_results SET execution_info=jsonb_set(execution_info,'{intelligence,auto_verdict}','"confirmed"')
+	WHERE id=ANY($1)`, pq.Array([]int64{rows[0].ID, rows[1].ID}))
+	require.Equal(t, "unknown", recent(g1)[0].State)
+	d, err = r.PublicIntelligenceRoundDetails(ctx, u, g1, "", run1)
+	require.NoError(t, err)
+	require.Empty(t, d.Samples)
 	finish(rows[0])
 	finish(rows[1])
 	// Earlier rounds keep their recorded fingerprint and Codex checks.

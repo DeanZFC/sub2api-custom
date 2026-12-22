@@ -159,22 +159,20 @@ describe('intelligence history', () => {
     expect(wrapper.find('dialog').exists()).toBe(false)
   })
 
-  it('shows independent fingerprint and capability tabs with aggregate-only unknown status', async () => {
+  it('keeps fingerprint and capability details available without inline history rows', async () => {
     vi.mocked(api.intelligenceProbes).mockResolvedValue([
       { kind: 'fingerprint', status: 'unknown', started_at: '2026-10-27T12:00:00Z', finished_at: '2026-10-27T12:00:10Z', pass_count: 0, fail_count: 0, unknown_count: 1 },
       { kind: 'capability', status: 'pass', started_at: '2026-10-27T13:00:00Z', finished_at: '2026-10-27T13:00:10Z', pass_count: 3, fail_count: 0, unknown_count: 0 },
     ])
     const wrapper = render()
     await flushPromises()
+    expect(wrapper.find('[data-testid=intelligence-probe-history]').exists()).toBe(false)
     await wrapper.get('[data-testid="intelligence-details"]').trigger('click')
     await flushPromises()
     const dialog = wrapper.get('dialog')
     const tabs = dialog.findAll('[role="tab"]')
     expect(tabs.map(tab => tab.text())).toContain('模型行为指纹')
     expect(tabs.map(tab => tab.text())).toContain('随机能力检测')
-    await wrapper.get('[data-testid="intelligence-probe-history"] .round-cell').trigger('click')
-    expect(dialog.get('[role="tab"][aria-selected="true"]').text()).toContain('模型行为指纹')
-    expect(dialog.get('[role="tabpanel"]').text()).toContain('1 条未知记录')
     await tabs.find(tab => tab.text().includes('模型行为指纹'))!.trigger('click')
     expect(dialog.text()).toContain('样本不足或无法判定')
     expect(dialog.text()).toContain('1 条未知记录')
@@ -192,13 +190,11 @@ describe('intelligence history', () => {
     }])
     const wrapper = render()
     await flushPromises()
-    const history = wrapper.get('[data-testid=intelligence-probe-history]')
-    expect(history.text()).toContain('模型行为指纹')
-    expect(history.text()).toContain('随机能力检测')
-    const cell = history.get('.round-cell')
-    expect(cell.attributes('data-state')).toBe(state)
-    expect(cell.attributes('aria-label')).toContain(label)
-    await cell.trigger('click')
+    expect(wrapper.find('[data-testid=intelligence-probe-history]').exists()).toBe(false)
+    await wrapper.get('[data-testid=intelligence-details]').trigger('click')
+    await flushPromises()
+    const fingerprintTab = wrapper.findAll('[role="tab"]').find(tab => tab.text().includes('模型行为指纹'))!
+    await fingerprintTab.trigger('click')
     const panel = wrapper.get('[role=tabpanel]')
     expect(panel.get('article span').text()).toBe(label)
     expect(panel.get('article').text()).toContain(summary)
@@ -210,9 +206,10 @@ describe('intelligence history', () => {
     vi.mocked(api.intelligenceProbes).mockResolvedValue([{ ...fingerprint, status: 'unknown', pass_count: 0 }])
     const wrapper = render()
     await flushPromises()
-    const cell = wrapper.get('[data-testid=intelligence-probe-history] .round-cell')
-    expect(cell.attributes('data-state')).toBe('unknown')
-    await cell.trigger('click')
+    await wrapper.get('[data-testid=intelligence-details]').trigger('click')
+    await flushPromises()
+    const tab = wrapper.findAll('[role="tab"]').find(item => item.text().includes('模型行为指纹'))!
+    await tab.trigger('click')
     const article = wrapper.get('[role=tabpanel] article')
     expect(article.text()).toContain('样本量未达到匿名展示要求')
     expect(article.text()).not.toContain('0 条')
@@ -229,7 +226,9 @@ describe('intelligence history', () => {
     await wrapper.get('p button').trigger('click')
     await flushPromises()
     expect(wrapper.text()).not.toContain('暂时无法读取')
-    expect(wrapper.find('[data-testid=intelligence-probe-history]').exists()).toBe(true)
+    await wrapper.get('[data-testid=intelligence-details]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[role="tab"]').some(tab => tab.text().includes('模型行为指纹'))).toBe(true)
   })
 
   it('keeps independent history when regular checks fail and does not invent missing results', async () => {
@@ -239,8 +238,11 @@ describe('intelligence history', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('检测记录暂时无法读取')
     await wrapper.get('[data-testid=intelligence-details]').trigger('click')
+    const capabilityTab = wrapper.findAll('[role=tab]').find(tab => tab.text().includes('随机能力检测'))!
+    await capabilityTab.trigger('click')
     expect(wrapper.get('[role=tabpanel]').text()).toContain('样本通过')
-    await wrapper.get('[role=tab]').trigger('click')
+    const fingerprintTab = wrapper.findAll('[role=tab]').find(tab => tab.text().includes('模型行为指纹'))!
+    await fingerprintTab.trigger('click')
     expect(wrapper.get('[role=tabpanel]').text()).toContain('暂无此类检测记录')
     expect(wrapper.find('[role=tabpanel] article').exists()).toBe(false)
   })

@@ -73,7 +73,7 @@ func hasDueIntelligenceProbes(ctx context.Context, q qualityQuery, plan int64, a
 
 // Apply the same verdict to historical samples without rewriting raw evidence.
 const intelligenceProbeStatusSQL = `CASE
- WHEN x.kind='fingerprint' AND x.status='unknown' THEN 'pass'
+ WHEN x.kind='fingerprint' AND x.status='unknown' AND NOT (x.detail @> '{"deferred":true}') THEN 'pass'
  WHEN x.status='match' THEN 'pass'
  WHEN x.status='deviation' THEN 'fail'
  ELSE x.status END`
@@ -102,7 +102,9 @@ func (r *scheduledTestResultRepository) IntelligenceProbeResults(ctx context.Con
 func (r *scheduledTestResultRepository) PublicIntelligenceProbes(ctx context.Context, user, group int64, model string) ([]service.PublicIntelligenceProbe, error) {
 	rows, err := r.db.QueryContext(ctx, `WITH entitled AS (`+intelligenceEntitledGroups+`),
  visible AS (
-  SELECT x.id,x.account_id,x.kind,`+intelligenceProbeStatusSQL+` AS status,x.started_at,x.finished_at,
+  SELECT x.id,x.account_id,x.kind,
+   CASE WHEN x.detail @> '{"execution_failed":true}' THEN 'unknown'
+        ELSE `+intelligenceProbeStatusSQL+` END AS status,x.started_at,x.finished_at,
    date_trunc('day',x.finished_at) AS at,CASE WHEN x.kind='fingerprint' THEN x.model END AS fingerprint_model
   FROM intelligence_probe_results x JOIN entitled e ON e.id=x.group_id
   JOIN scheduled_test_plans p ON p.id=x.plan_id AND e.id=ANY(p.group_ids)

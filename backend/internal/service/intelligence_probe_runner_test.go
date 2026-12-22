@@ -21,6 +21,31 @@ func TestIntelligenceProbeSettingsAreIndependent(t *testing.T) {
 	require.Equal(t, 168*time.Hour, capabilityDefault)
 }
 
+func TestIntelligenceWorkflowSuppressesOnlyMatchingIndependentProbes(t *testing.T) {
+	fingerprint := IntelligenceQuestion{ID: "fingerprint", Kind: "fingerprint", Enabled: true}
+	capability := IntelligenceQuestion{ID: "capability", Kind: "capability", Enabled: true}
+	cfg := &IntelligencePolicy{FingerprintProbeEnabled: true, CapabilityProbeEnabled: true}
+	check := func(wantFingerprint, wantCapability bool) {
+		t.Helper()
+		gotFingerprint, _ := intelligenceProbeSettings(cfg, "fingerprint")
+		gotCapability, _ := intelligenceProbeSettings(cfg, "capability")
+		require.Equal(t, wantFingerprint, gotFingerprint)
+		require.Equal(t, wantCapability, gotCapability)
+		require.Equal(t, wantFingerprint || wantCapability, policyHasIndependentProbes(cfg))
+	}
+	cfg.Questions = []IntelligenceQuestion{{ID: "candy", Kind: "number", Enabled: true}, fingerprint, capability}
+	check(false, false)
+	cfg.Questions = []IntelligenceQuestion{fingerprint}
+	check(false, true)
+	cfg.CapabilityProbeEnabled = false
+	check(false, false)
+	cfg.CapabilityProbeEnabled = true
+	cfg.Questions = []IntelligenceQuestion{capability}
+	check(true, false)
+	cfg.Questions = nil
+	check(true, true)
+}
+
 func TestIntelligenceProbeGroupRequiresPlanMembership(t *testing.T) {
 	account := &Account{GroupIDs: []int64{11}}
 	require.Equal(t, int64(11), intelligenceProbeGroupID(account, &ScheduledTestPlan{GroupIDs: []int64{11}}))

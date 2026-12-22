@@ -103,7 +103,9 @@ describe('intelligence management navigation', () => {
     const { wrapper } = await render('/admin/tests?tab=workflow')
     const save = wrapper.get('[data-save-workflow]')
     expect(save.attributes('disabled')).toBeDefined()
-    await wrapper.get('[data-question="pelican"] button[aria-label*="moveUp"]').trigger('click')
+    for (let i = 0; i < 3; i++) {
+      await wrapper.get('[data-question="pelican"] button[aria-label*="moveUp"]').trigger('click')
+    }
     await wrapper.get('[data-question="pelican"] button:last-child').trigger('click')
     await wrapper.get('#question-form textarea').setValue('Draw a motorcycle')
     await wrapper.get('#question-form').trigger('submit')
@@ -122,10 +124,13 @@ describe('intelligence management navigation', () => {
     await flushPromises()
     const config = api.setFlow.mock.lastCall?.[0]
     expect(config.revision).toBe('old')
-    expect(config.questions.map((q: { name: string }) => q.name)).toEqual(['Pelican', 'Candy', 'Count'])
-    expect(config.questions[0].prompt).toBe('Draw a motorcycle')
-    expect(config.questions[1].enabled).toBe(false)
-    expect(config.questions[2].answer).toBe(42)
+    expect(config.questions).toMatchObject([
+      { id: 'pelican', name: 'Pelican', prompt: 'Draw a motorcycle' },
+      { id: 'candy', name: 'Candy', enabled: false },
+      { id: 'fingerprint', enabled: false },
+      { id: 'capability', enabled: false },
+      { name: 'Count', answer: 42 },
+    ])
     expect(save.attributes('disabled')).toBeDefined()
     for (const checkbox of wrapper.findAll('section li input')) await checkbox.setValue(false)
     expect(save.attributes('disabled')).toBeDefined()
