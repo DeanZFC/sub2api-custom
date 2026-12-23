@@ -58,34 +58,21 @@ type IntelligenceProbeAdminResult struct {
 	Detail       json.RawMessage `json:"detail,omitempty"`
 }
 
+// PublicIntelligenceProbe is a reporting day, not a histogram of the pool.
+// Only selected observations contribute timestamps, verdicts or evidence.
 type PublicIntelligenceProbe struct {
-	Day          string                         `json:"day"`
-	Kind         string                         `json:"kind"`
-	Status       string                         `json:"status"`
-	StartedAt    time.Time                      `json:"started_at"`
-	FinishedAt   time.Time                      `json:"finished_at"`
-	PassCount    int                            `json:"pass_count"`
-	FailCount    int                            `json:"fail_count"`
-	UnknownCount int                            `json:"unknown_count"`
-	Fingerprint  *PublicIntelligenceFingerprint `json:"fingerprint,omitempty"`
-	Capability   *PublicIntelligenceCapability  `json:"capability,omitempty"`
+	Day     string                          `json:"day"`
+	Kind    string                          `json:"kind"`
+	Samples []PublicIntelligenceProbeSample `json:"samples"`
 }
 
-// PublicIntelligenceFingerprint contains only anonymous, thresholded evidence
-// behind the public pass count. It never exposes the reference-bank candidate.
-type PublicIntelligenceFingerprint struct {
-	MatchedCount      int `json:"matched_count"`
-	InconclusiveCount int `json:"inconclusive_count"`
-}
-
-// PublicIntelligenceCapability contains anonymous question-family outcomes.
-// It is emitted only after three complete, distinct-account samples exist.
-type PublicIntelligenceCapability struct {
-	GradedCount         int `json:"graded_count"`
-	CandyCorrect        int `json:"candy_correct"`
-	StateCorrect        int `json:"state_correct"`
-	InstructionsCorrect int `json:"instructions_correct"`
-	PerfectCount        int `json:"perfect_count"`
+type PublicIntelligenceProbeSample struct {
+	Model       string                         `json:"model"`
+	Status      string                         `json:"status"`
+	StartedAt   time.Time                      `json:"started_at"`
+	FinishedAt  time.Time                      `json:"finished_at"`
+	Fingerprint *PublicIntelligenceFingerprint `json:"fingerprint,omitempty"`
+	Capability  *PublicIntelligenceCapability  `json:"capability,omitempty"`
 }
 
 type IntelligenceProbeResultsRepository interface {

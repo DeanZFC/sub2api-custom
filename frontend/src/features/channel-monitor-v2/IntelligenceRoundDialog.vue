@@ -28,13 +28,16 @@
       </nav>
       <div :id="panelId" ref="history" :role="activeType ? 'tabpanel' : undefined" :aria-labelledby="activeType ? tabId(activeType) : undefined"
         class="min-h-0 flex-1 divide-y divide-gray-200 overflow-y-auto overscroll-contain dark:divide-dark-700">
+        <p v-if="probeLoading" class="p-6 text-center text-sm text-gray-500" role="status">{{ t('common.loading') }}</p>
+        <p v-else-if="probeError" class="p-6 text-center text-sm text-gray-500" role="alert">
+          {{ t('channelMonitorV2.intelligence.probeLoadError') }}
+          <button type="button" class="underline" @click="retry++">{{ t('common.retry') }}</button>
+        </p>
         <IntelligenceProbeHistory
-          v-if="isProbeType(activeType)"
+          v-else-if="isProbeType(activeType)"
           :key="activeType"
           :kind="activeType"
           :probes="visibleProbes"
-          :model="model"
-          :load-error="probeLoadError"
         />
         <IntelligenceRoundRow
           v-for="(round, index) in visibleRounds"
@@ -54,7 +57,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { IntelligenceGroup, IntelligenceProbe, IntelligenceRound } from '@/api/intelligence'
+import { intelligenceProbes, type IntelligenceGroup, type IntelligenceProbe, type IntelligenceRound } from '@/api/intelligence'
 import { MONITOR_HISTORY_SLOTS } from './monitorCards'
 import Icon from '@/components/icons/Icon.vue'
 import IntelligenceProbeHistory from './IntelligenceProbeHistory.vue'
@@ -63,9 +66,8 @@ import IntelligenceRoundRow from './IntelligenceRoundRow.vue'
 const props = defineProps<{
   group: IntelligenceGroup
   rounds: IntelligenceRound[]
-  probes: IntelligenceProbe[]
-  probeLoadError?: boolean
-  initialType?: string
+  roundId?: string
+  probes?: IntelligenceProbe[]
   model?: string
   refreshKey?: number
 }>()
@@ -76,8 +78,7 @@ const dialog = ref<HTMLDialogElement>()
 const history = ref<HTMLElement>()
 const panelId = useId()
 const tabId = (key: string) => panelId + '-' + key
-const chosenType = ref<string>(props.initialType ?? '')
-const probes = computed(() => props.probes)
+const chosenType = ref('')
 const types = computed(() => {
   const byKey = new Map<string, { key: string; name?: string }>()
   for (const round of props.rounds) {
@@ -92,8 +93,33 @@ const types = computed(() => {
   return combined.sort((a, b) => Number(b.key === 'pelican') - Number(a.key === 'pelican'))
 })
 const activeType = computed(() => types.value.find(type => type.key === chosenType.value)?.key
-  ?? types.value.find(type => !isProbeType(type.key))?.key ?? probes.value[0]?.kind ?? types.value[0]?.key)
-const visibleProbes = computed(() => probes.value.filter(probe => probe.kind === activeType.value).slice(0, MONITOR_HISTORY_SLOTS))
+  ?? types.value.find(type => !isProbeType(type.key))?.key ?? props.probes?.[0]?.kind ?? types.value[0]?.key)
+
+// The two diagnostic tabs share one request. Keep a clicked slot scoped to
+// its round, even when the server has no eligible samples for that round.
+const loadedProbes = ref<IntelligenceProbe[]>([])
+const probeError = ref(false)
+const probeLoading = ref(false)
+const retry = ref(0)
+const needsProbes = computed(() => isProbeType(activeType.value) && !props.probes)
+watch([needsProbes, () => props.roundId, () => props.refreshKey, retry], async ([needed, run], [wasNeeded, previousRun], cleanup) => {
+  if (!needed || !wasNeeded || run !== previousRun) loadedProbes.value = []
+  probeError.value = false
+  probeLoading.value = needed && !loadedProbes.value.length
+  if (!needed) return
+  const request = new AbortController()
+  cleanup(() => request.abort())
+  try {
+    const rows = await intelligenceProbes(props.group.id, props.model, request.signal, run)
+    if (!request.signal.aborted) loadedProbes.value = rows
+  } catch {
+    if (!request.signal.aborted) probeError.value = true
+  } finally {
+    if (!request.signal.aborted) probeLoading.value = false
+  }
+}, { immediate: true })
+const visibleProbes = computed(() => (props.probes ?? loadedProbes.value)
+  .filter(probe => probe.kind === activeType.value && probe.samples?.length).slice(0, MONITOR_HISTORY_SLOTS))
 const visibleRounds = computed(() => props.rounds.filter(round =>
   !isProbeType(activeType.value) && (!round.types?.length || round.types.some(type => type.key === activeType.value))))
 
@@ -126,7 +152,6 @@ onMounted(() => {
   dialog.value?.showModal()
   revealActiveTab()
 })
-watch(() => props.initialType, type => { if (type) chosenType.value = type })
 watch(activeType, () => {
   if (history.value) history.value.scrollTop = 0
   revealActiveTab()

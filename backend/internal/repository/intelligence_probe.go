@@ -103,95 +103,100 @@ func (r *scheduledTestResultRepository) IntelligenceProbeResults(ctx context.Con
 }
 
 func (r *scheduledTestResultRepository) PublicIntelligenceProbes(ctx context.Context, user, group int64, model string) ([]service.PublicIntelligenceProbe, error) {
-	rows, err := r.db.QueryContext(ctx, `WITH entitled AS (`+intelligenceEntitledGroups+`),
- visible AS (
-  SELECT x.id,x.account_id,x.kind,x.finished_at,
-   date_trunc('day',x.finished_at) AS at,CASE WHEN x.kind='fingerprint' THEN x.model END AS fingerprint_model
-  FROM intelligence_probe_results x JOIN entitled e ON e.id=x.group_id
-  JOIN scheduled_test_plans p ON p.id=x.plan_id AND e.id=ANY(p.group_ids)
-  WHERE x.group_id=$2 AND ($3='' OR x.model=$3)
-   AND p.enabled AND jsonb_typeof(p.protection->'intelligence')='object'
-   AND `+intelligenceRoundsVisibleSQL+`
- ), latest AS (
- SELECT DISTINCT ON (kind,at,account_id,fingerprint_model) id,kind,at
- FROM visible
- ORDER BY kind,at DESC,account_id,fingerprint_model,finished_at DESC,id DESC
- ), recent AS (
- -- Keep large evidence out of the sort, and only read it for the last 20
- -- observation days of each kind after de-duplicating per-account retries.
- SELECT *,dense_rank() OVER(PARTITION BY kind ORDER BY at DESC) AS pos FROM latest
- ), scored AS (
- SELECT r.at,x.account_id,x.kind,x.started_at,x.finished_at,
-  CASE WHEN x.detail @> '{"execution_failed":true}' THEN 'unknown'
-       ELSE `+intelligenceProbeStatusSQL+` END AS status,
-  x.kind='fingerprint' AND (x.status='match' OR x.detail @> '{"status":"match"}') AS matched,
-  CASE WHEN x.kind='capability' AND x.status IN ('pass','fail')
-    AND NOT (x.detail @> '{"execution_failed":true}' OR x.detail @> '{"deferred":true}')
-    AND jsonb_typeof(x.detail->'answers')='array' THEN x.detail->'answers' END AS answers
- FROM recent r JOIN intelligence_probe_results x ON x.id=r.id WHERE r.pos<=20
- ), normalized AS (
- -- Count an account once. A different model's inconclusive sample cannot
- -- erase an explicit deviation in the all-model view.
- SELECT account_id,kind,at,min(started_at) AS started_at,max(finished_at) AS finished_at,
-  CASE WHEN bool_or(status='fail') THEN 'fail' WHEN bool_or(status='unknown') THEN 'unknown' ELSE 'pass' END AS status,
-  bool_and(matched) AS matched,
-  bool_or(q.candy) AS candy,bool_or(q.state) AS state,bool_or(q.instructions) AS instructions
- FROM scored
- -- Capability has one latest observation per account. A complete set needs
- -- exactly one scored answer in each family. Missing families yield NULL.
- LEFT JOIN LATERAL (
-  SELECT bool_or(a->>'verdict'='pass') FILTER (WHERE a->>'key' LIKE 'candy-_%') AS candy,
-   bool_or(a->>'verdict'='pass') FILTER (WHERE a->>'key' LIKE 'state-_%') AS state,
-   bool_or(a->>'verdict'='pass') FILTER (WHERE a->>'key' LIKE 'instructions-_%') AS instructions
-  FROM jsonb_array_elements(answers) a
-  HAVING count(*)=3 AND count(*) FILTER (WHERE a->>'verdict' IN ('pass','fail'))=3
- ) q ON true GROUP BY account_id,kind,at
- ), graded AS (
- SELECT *,candy IS NOT NULL AND state IS NOT NULL AND instructions IS NOT NULL AS complete
- FROM normalized
- ), buckets AS (
- SELECT kind,at,
-  min(started_at) AS started_at,max(finished_at) AS finished_at,
-  CASE WHEN count(*)>=3 THEN count(*) FILTER(WHERE status='pass')::int ELSE 0 END AS pass_count,
-  CASE WHEN count(*)>=3 THEN count(*) FILTER(WHERE status='fail')::int ELSE 0 END AS fail_count,
-  CASE WHEN count(*)>=3 THEN count(*) FILTER(WHERE status='unknown')::int ELSE 0 END AS unknown_count,
-  CASE WHEN count(*)<3 THEN 'unknown'
-       WHEN count(*) FILTER(WHERE status='fail')>0 THEN 'fail'
-       WHEN count(*) FILTER(WHERE status='unknown')>0 THEN 'unknown' ELSE 'pass' END AS status,
-  CASE WHEN kind='fingerprint' AND count(*)>=3
-       THEN count(*) FILTER(WHERE status='pass' AND matched) END AS matched_count,
-  CASE WHEN kind='capability' AND count(*) FILTER(WHERE complete)>=3 THEN jsonb_build_object(
-   'graded_count',count(*) FILTER(WHERE complete),
-   'candy_correct',count(*) FILTER(WHERE complete AND candy),
-   'state_correct',count(*) FILTER(WHERE complete AND state),
-   'instructions_correct',count(*) FILTER(WHERE complete AND instructions),
-   'perfect_count',count(*) FILTER(WHERE candy AND state AND instructions)) END AS capability
- FROM graded GROUP BY kind,at
+	return r.publicIntelligenceProbes(ctx, user, group, model, "")
+}
+
+func (r *scheduledTestResultRepository) PublicIntelligenceRoundProbes(ctx context.Context, user, group int64, model, run string) ([]service.PublicIntelligenceProbe, error) {
+	if run == "" {
+		return nil, sql.ErrNoRows
+	}
+	return r.publicIntelligenceProbes(ctx, user, group, model, run)
+}
+
+// Prefer a passing observation, using the artwork selection to break ties.
+// Round requests stay within that round's eligible roster. Daily history also
+// includes independent observations without a corresponding regular round.
+func (r *scheduledTestResultRepository) publicIntelligenceProbes(ctx context.Context, user, group int64, model, run string) ([]service.PublicIntelligenceProbe, error) {
+	rows, err := r.db.QueryContext(ctx, publicIntelligenceWindow+`, published AS MATERIALIZED (
+ SELECT b.run_id,b.plan_id,b.finished_at,s.model,s.result_id,r.account_id
+ FROM recent b `+publicIntelligenceSampleJoins+`
+ WHERE s.result_id IS NOT NULL AND ($4='' OR b.run_id=$4)
+ ), eligible AS (
+ SELECT plan_id,finished_at,model,result_id,account_id,true AS selected FROM published
+ UNION ALL
+ -- An independent diagnostic may have passed on another eligible account.
+ SELECT a.plan_id,a.finished_at,a.model,t.result_id,r.account_id,false
+ FROM published a JOIN targets t ON t.run_id=a.run_id AND t.model=a.model
+ JOIN scheduled_test_results r ON r.id=t.result_id
+ WHERE $4<>'' AND t.result_id<>a.result_id AND `+publicIntelligencePassingTarget+`
+ ), visible AS (
+ SELECT x.id,x.kind,x.model,x.account_id,x.plan_id,x.source_result_id,x.finished_at,
+  date_trunc('day',x.finished_at) AS day
+ FROM intelligence_probe_results x JOIN entitled e ON e.id=x.group_id
+ JOIN scheduled_test_plans p ON p.id=x.plan_id AND e.id=ANY(p.group_ids)
+ WHERE x.group_id=$2 AND ($3='' OR x.model=$3) AND `+intelligencePlanVisible+`
+ -- Do not rotate through a partially finished roster as results arrive.
+ AND NOT EXISTS (
+  SELECT 1 FROM intelligence_round_targets t JOIN intelligence_rounds b USING(run_id)
+  WHERE t.result_id=x.source_result_id AND t.group_id=x.group_id AND b.finished_at IS NULL
  )
- SELECT to_char(at,'YYYY-MM-DD'),kind,status,started_at,finished_at,pass_count,fail_count,unknown_count,matched_count,capability
- FROM buckets
- ORDER BY finished_at DESC,kind`, user, group, model)
+ ), candidates AS (
+ SELECT x.*,CASE WHEN a.selected THEN a.finished_at END AS selected_at,
+  x.source_result_id IS NOT NULL AND a.result_id IS NOT NULL AS exact_result
+ FROM visible x LEFT JOIN eligible a
+   ON a.plan_id=x.plan_id AND a.model=x.model AND a.account_id=x.account_id
+  AND (a.result_id=x.source_result_id OR
+       (x.source_result_id IS NULL AND date_trunc('day',a.finished_at)=x.day))
+ WHERE $4='' OR a.result_id IS NOT NULL
+ ), latest AS (
+ -- Retain the latest retry per source. Independent checks and distinct
+ -- workflow rounds compete on their own merits, even on the same account.
+ SELECT DISTINCT ON (kind,day,model,account_id,plan_id,source_result_id)
+  id,kind,day,model,account_id,exact_result,selected_at,
+  dense_rank() OVER (PARTITION BY kind ORDER BY day DESC) AS recency
+ FROM candidates ORDER BY kind,day DESC,model,account_id,plan_id,source_result_id,
+  finished_at DESC,id DESC,selected_at DESC NULLS LAST
+ ), scored AS (
+ SELECT l.*,CASE WHEN x.detail @> '{"execution_failed":true}' OR x.detail @> '{"deferred":true}'
+  THEN 'unknown' ELSE `+intelligenceProbeStatusSQL+` END AS status
+ FROM latest l JOIN intelligence_probe_results x ON x.id=l.id WHERE l.recency<=20
+ ), chosen AS (
+ SELECT DISTINCT ON (kind,day,model) kind,day,model,id,status
+ FROM scored ORDER BY kind,day,model,
+  CASE status WHEN 'pass' THEN 0 WHEN 'fail' THEN 1 ELSE 2 END,
+  (selected_at IS NOT NULL) DESC,exact_result DESC,selected_at DESC NULLS LAST,
+  md5($2::bigint::text || ':' || to_char(day,'YYYY-MM-DD') || ':' || account_id::text),id DESC
+ ), samples AS (
+ SELECT *,row_number() OVER (PARTITION BY kind,day ORDER BY (status='pass') DESC,model) AS slot FROM chosen
+ )
+ SELECT to_char(s.day,'YYYY-MM-DD'),s.kind,s.model,s.status,x.started_at,x.finished_at,x.status,x.detail
+ FROM samples s JOIN intelligence_probe_results x ON x.id=s.id
+ WHERE s.slot<=2 ORDER BY s.day DESC,s.kind,s.model`, user, group, model, run)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := make([]service.PublicIntelligenceProbe, 0)
 	for rows.Next() {
-		var x service.PublicIntelligenceProbe
-		var matched *int
-		var capability []byte
-		if err = rows.Scan(&x.Day, &x.Kind, &x.Status, &x.StartedAt, &x.FinishedAt, &x.PassCount, &x.FailCount, &x.UnknownCount, &matched, &capability); err != nil {
+		var day, kind, originalStatus string
+		var sample service.PublicIntelligenceProbeSample
+		var detail []byte
+		if err = rows.Scan(&day, &kind, &sample.Model, &sample.Status, &sample.StartedAt, &sample.FinishedAt, &originalStatus, &detail); err != nil {
 			return nil, err
 		}
-		if matched != nil {
-			x.Fingerprint = &service.PublicIntelligenceFingerprint{MatchedCount: *matched, InconclusiveCount: x.PassCount - *matched}
-		}
-		if len(capability) != 0 {
-			if err := json.Unmarshal(capability, &x.Capability); err != nil {
-				return nil, err
+		if sample.Status != "unknown" {
+			switch kind {
+			case "fingerprint":
+				sample.Fingerprint = service.NewPublicIntelligenceFingerprint(originalStatus, detail)
+			case "capability":
+				sample.Capability = service.NewPublicIntelligenceCapability(detail)
 			}
 		}
-		out = append(out, x)
+		if len(out) == 0 || out[len(out)-1].Day != day || out[len(out)-1].Kind != kind {
+			out = append(out, service.PublicIntelligenceProbe{Day: day, Kind: kind})
+		}
+		current := &out[len(out)-1]
+		current.Samples = append(current.Samples, sample)
 	}
 	return out, rows.Err()
 }

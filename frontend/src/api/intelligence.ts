@@ -15,23 +15,28 @@ export interface IntelligenceRound {
 }
 export interface IntelligenceProbe {
   kind: 'fingerprint' | 'capability'
+  day: string
+  samples: IntelligenceProbeSample[]
+}
+export interface IntelligenceProbeSample {
+  model: string
   status: 'pass' | 'fail' | 'unknown'
-  day?: string
   started_at: string
   finished_at: string
-  pass_count: number
-  fail_count: number
-  unknown_count: number
   fingerprint?: {
-    matched_count: number
-    inconclusive_count: number
+    conclusion: 'match' | 'deviation' | 'inconclusive'
+    used?: number
+    confidence?: number
+    sequences?: { expected: number; parsed: number; minimum: number; accepted: boolean }[]
   }
   capability?: {
-    graded_count: number
-    candy_correct: number
-    state_correct: number
-    instructions_correct: number
-    perfect_count: number
+    questions: {
+      family: 'candy' | 'state' | 'instructions'
+      verdict: 'pass' | 'fail'
+      prompt?: string
+      expected?: string
+      answer?: string
+    }[]
   }
 }
 export interface IntelligenceSample {
@@ -56,9 +61,9 @@ export async function intelligenceRounds(group: number, model?: string, signal?:
       .rounds || []
   )
 }
-export async function intelligenceProbes(group: number, model?: string, signal?: AbortSignal) {
+export async function intelligenceProbes(group: number, model?: string, signal?: AbortSignal, run?: string) {
   return (
-    await apiClient.get<{ probes: IntelligenceProbe[] }>(`${base}/${group}/probes`, { params: { model }, signal })
+    await apiClient.get<{ probes: IntelligenceProbe[] }>(`${base}/${group}/probes`, { params: { model, run }, signal })
   ).data.probes || []
 }
 export async function intelligenceRound(group: number, run: string, model?: string, signal?: AbortSignal) {

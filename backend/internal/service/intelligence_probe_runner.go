@@ -346,6 +346,11 @@ func (p *intelligenceProbeOutcome) applyFingerprint(analysis fingerprint.Result)
 	p.Detail, _ = json.Marshal(analysis)
 }
 
+// Public evidence can reconstruct only this built-in, versioned question bank.
+func intelligenceCapabilityConfig() QualityCapabilityConfig {
+	return QualityCapabilityConfig{Version: 1, Samples: 3, RequiredPasses: 2, Families: []string{"candy", "state", "instructions"}}
+}
+
 func runIntelligenceProbe(ctx context.Context, targetModel, kind string, request intelligenceRequest) (record intelligenceProbeOutcome) {
 	record.Kind, record.Status, record.StartedAt = kind, "unknown", time.Now().UTC()
 	if snapshot, _ := ctx.Value(intelligenceProbeSnapshotKey{}).(*intelligenceProbeSnapshot); snapshot != nil {
@@ -428,7 +433,7 @@ func runIntelligenceProbe(ctx context.Context, targetModel, kind string, request
 
 	// Reuse the existing capability generator and family bank. Keep this fixed
 	// configuration independent of user-managed scheduled test definitions.
-	parsed := QualityCapabilityConfig{Version: 1, Samples: 3, RequiredPasses: 2, Families: []string{"candy", "state", "instructions"}}
+	parsed := intelligenceCapabilityConfig()
 	var seed int64
 	if detail.Comparison != nil {
 		seed = detail.Comparison.seed

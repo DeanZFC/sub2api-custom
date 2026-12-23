@@ -1,7 +1,9 @@
 package modelfingerprint
 
 import (
+	"encoding/json"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -78,5 +80,28 @@ func TestAnalyzeUnknownWhenModelIsAbsentFromReference(t *testing.T) {
 	}
 	if result.Status != "unknown" {
 		t.Fatalf("missing reference model should be unknown, got %q", result.Status)
+	}
+}
+
+func TestAnalyzeReportsEachSequenceWithoutRetainingReplies(t *testing.T) {
+	result, err := Analyze("gpt-5.4", []Sample{
+		{Text: strings.Repeat("17 ", 200), ExpectedCount: 300},
+		{Text: "private 10 11 12", ExpectedCount: 320},
+		{Text: strings.Repeat("28 ", 176), ExpectedCount: 319},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Sequence{
+		{Expected: 300, Parsed: 200, Minimum: 165, Accepted: true},
+		{Expected: 320, Parsed: 3, Minimum: 176, Accepted: false},
+		{Expected: 319, Parsed: 176, Minimum: 176, Accepted: true},
+	}
+	if result.Status != "unknown" || result.Used != 2 || !slices.Equal(result.Sequences, want) {
+		t.Fatalf("unexpected sequence evidence: %+v", result)
+	}
+	raw, err := json.Marshal(result)
+	if err != nil || strings.Contains(string(raw), "private") || strings.Contains(string(raw), "17 17") {
+		t.Fatalf("unexpected evidence serialization: %s %v", raw, err)
 	}
 }

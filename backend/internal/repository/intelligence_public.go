@@ -54,7 +54,7 @@ func (r *scheduledTestResultRepository) PublicIntelligenceDirectory(ctx context.
 // Select completed runs before projecting their results so each model filter
 // has its own recent history and cannot expose a partially completed run.
 const publicIntelligenceWindow = `WITH entitled AS (` + intelligenceEntitledGroups + `),
- recent AS MATERIALIZED (SELECT b.run_id,b.started_at,b.finished_at
+ recent AS MATERIALIZED (SELECT b.run_id,b.plan_id,b.started_at,b.finished_at
  FROM intelligence_rounds b JOIN scheduled_test_plans p ON p.id=b.plan_id
  JOIN entitled eg ON eg.id=$2 AND eg.id=ANY(p.group_ids)
  WHERE ` + intelligencePlanVisible + ` AND b.finished_at IS NOT NULL
@@ -63,8 +63,7 @@ const publicIntelligenceWindow = `WITH entitled AS (` + intelligenceEntitledGrou
  results AS (
  SELECT b.run_id,t.alias,t.model,t.effort,r.id AS result_id,r.status,
  r.execution_info->'intelligence'->>'auto_verdict' AS auto_verdict,
- -- A diagnostics-only run would disclose the probe verdict even if the
- -- public diagnostic summary suppressed it for lack of distinct accounts.
+ -- A diagnostics-only run has no regular checks to grade here.
  r.execution_info->'intelligence'->>'ordered'='true' AND NOT jsonb_path_exists(
    r.execution_info->'intelligence', '$.checks[*] ? (@.key != "fingerprint" && @.key != "capability")'
  ) AS probes_only,
@@ -87,11 +86,13 @@ const publicIntelligenceWindow = `WITH entitled AS (` + intelligenceEntitledGrou
  WHEN artwork IN ('approved','default','not_selected') THEN 0 ELSE 1 END AS severity
  FROM results)`
 
+const publicIntelligencePassingTarget = `t.status IN ('success','passed') AND t.severity=0`
+
 // Use the same two public samples for the tab names and the visible results.
 // The run ID seeds the selection so reopening a round keeps the same accounts.
 const publicIntelligenceSampleJoins = ` LEFT JOIN LATERAL (
  SELECT DISTINCT ON (t.model) t.model,t.effort,t.result_id,t.artwork
- FROM targets t WHERE t.run_id=b.run_id AND t.status IN ('success','passed') AND t.severity=0
+ FROM targets t WHERE t.run_id=b.run_id AND ` + publicIntelligencePassingTarget + `
  ORDER BY t.model,md5(t.run_id || ':' || t.result_id::text),t.result_id LIMIT 2
  ) s ON true LEFT JOIN scheduled_test_results r ON r.id=s.result_id `
 
@@ -156,8 +157,8 @@ type publicIntelligenceEvidence struct {
 
 func (data *publicIntelligenceEvidence) checksForDisplay() []service.PublicIntelligenceCheck {
 	if data.Ordered {
-		// Only PublicIntelligenceProbes may publish these diagnostics after
-		// aggregating distinct accounts. Legacy fingerprint checks predate it.
+		// Ordered diagnostics have a separate allowlisted public projection.
+		// Legacy fingerprint checks predate it.
 		out := make([]service.PublicIntelligenceCheck, 0, len(data.Checks))
 		for _, check := range data.Checks {
 			if check.Key != "fingerprint" && check.Key != "capability" {

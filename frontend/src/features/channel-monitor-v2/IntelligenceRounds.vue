@@ -46,9 +46,8 @@
       v-if="details && group"
       :group="group"
       :rounds="dialogRounds"
-      :probes="probeHistory"
-      :probe-load-error="probeLoadError"
-      :initial-type="details.kind === 'probe' ? details.probeKind : undefined"
+      :round-id="details.kind === 'round' ? details.id : undefined"
+      :probes="rounds.length ? undefined : probeHistory"
       :model="model"
       :refresh-key="refreshKey"
       @close="details = null"
@@ -83,7 +82,7 @@ const colors = {
 const time = (stamp: string) => new Date(stamp).toLocaleString(locale.value)
 const rounds = ref<IntelligenceRound[]>([])
 const probeHistory = ref<IntelligenceProbe[]>([])
-const details = ref<{ kind: 'all' } | { kind: 'round'; id: string } | { kind: 'probe'; probeKind: 'fingerprint' | 'capability' } | null>(null)
+const details = ref<{ kind: 'all' } | { kind: 'round'; id: string } | null>(null)
 const busy = ref(false)
 const loadError = ref(false)
 const probeLoadError = ref(false)
@@ -112,16 +111,27 @@ watch(
     if (id === undefined) return
     const request = new AbortController()
     cleanup(() => request.abort())
-    const [rows, probes] = await Promise.allSettled([
-      intelligenceRounds(id, model, request.signal),
-      intelligenceProbes(id, model, request.signal),
-    ])
+    let rows: IntelligenceRound[] = []
+    let probes: IntelligenceProbe[] = []
+    try {
+      rows = await intelligenceRounds(id, model, request.signal)
+    } catch {
+      if (!request.signal.aborted) loadError.value = true
+    }
     if (request.signal.aborted) return
-    loadError.value = rows.status === 'rejected'
-    probeLoadError.value = probes.status === 'rejected'
-    rounds.value = rows.status === 'fulfilled' ? rows.value.slice(-MONITOR_HISTORY_SLOTS) : []
-    probeHistory.value = probes.status === 'fulfilled' ? probes.value : []
-    if (!dialogRounds.value.length && !probeHistory.value.length) details.value = null
+    // Avoid loading full question sets for every card. Only discover probes
+    // here when they might be the sole way to open the details dialog.
+    if (!rows.length) {
+      try {
+        probes = await intelligenceProbes(id, model, request.signal)
+      } catch {
+        if (!request.signal.aborted) probeLoadError.value = true
+      }
+    }
+    if (request.signal.aborted) return
+    rounds.value = rows.slice(-MONITOR_HISTORY_SLOTS)
+    probeHistory.value = probes
+    if (!dialogRounds.value.length && (details.value?.kind === 'round' || !probes.length)) details.value = null
     busy.value = false
   },
   { immediate: true },

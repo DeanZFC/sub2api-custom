@@ -690,9 +690,12 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 		}
 		require.Equal(t, "fail", activeHold(both).HoldRound.Checks[2].Status)
 		require.Equal(t, "fail", activeHold(private).HoldRound.Checks[0].Status)
-		// The one shared account generated one observation per probe per
-		// group. It is below the public threshold in each group.
+		// The shared account generated one observation per probe per group.
+		// Both projections retain the link to the same workflow result.
 		require.Len(t, admin.Probes, 4)
+		require.EqualValues(t, 4, id(`SELECT count(*) FROM intelligence_probe_results x
+ JOIN scheduled_test_results s ON s.id=x.source_result_id AND s.account_id=x.account_id
+ WHERE x.plan_id=$1`, plan.ID))
 		require.Len(t, admin.CapabilityComparisons, 1)
 		require.EqualValues(t, 2, id(`SELECT count(DISTINCT probe_id) FROM intelligence_probe_results WHERE plan_id=$1`, plan.ID))
 		require.EqualValues(t, 2, id(`SELECT count(*) FROM intelligence_probe_results
@@ -718,8 +721,25 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, probes, 2)
 		for _, probe := range probes {
-			require.Equal(t, "unknown", probe.Status)
-			require.Zero(t, probe.PassCount+probe.FailCount+probe.UnknownCount)
+			require.Len(t, probe.Samples, 1)
+			sample := probe.Samples[0]
+			require.Equal(t, plan.ModelID, sample.Model)
+			if probe.Kind == "fingerprint" {
+				require.Equal(t, "pass", sample.Status)
+				require.NotNil(t, sample.Fingerprint)
+				require.Equal(t, "inconclusive", sample.Fingerprint.Conclusion)
+				require.Len(t, sample.Fingerprint.Sequences, 3)
+			} else {
+				require.Equal(t, "fail", sample.Status)
+				require.NotNil(t, sample.Capability)
+				require.Len(t, sample.Capability.Questions, 3)
+				for _, question := range sample.Capability.Questions {
+					require.NotEmpty(t, question.Prompt)
+					require.NotEmpty(t, question.Expected)
+					require.Empty(t, question.Answer, "free-form replies stay private")
+					require.Equal(t, "fail", question.Verdict)
+				}
+			}
 		}
 	})
 	t.Run("diagnostic only workflow keeps execution failure separate from isolation", func(t *testing.T) {

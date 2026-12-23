@@ -31,36 +31,35 @@ func TestRecordIntelligenceProbeValidatesIndependentTypes(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-func TestPublicProbeProjectionOmitsIdentityAndDetail(t *testing.T) {
+func TestPublicProbeProjectionOmitsPoolAndPrivateEvidence(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Second)
 	day := now.Format(time.DateOnly)
-	mock.ExpectQuery(`(?s)WITH entitled AS.*`).WithArgs(int64(7), int64(8), "m").WillReturnRows(
-		sqlmock.NewRows([]string{"day", "kind", "status", "started_at", "finished_at", "pass_count", "fail_count", "unknown_count", "matched_count", "capability"}).
-			AddRow(day, "capability", "unknown", now, now, 2, 0, 1, nil, nil).
-			AddRow(day, "fingerprint", "pass", now, now, 3, 0, 0, 1, nil).
-			AddRow(day, "capability", "pass", now, now, 3, 0, 0, nil, []byte(`{"graded_count":3,"candy_correct":3,"state_correct":2,"instructions_correct":2,"perfect_count":1,"answers":[{"answer":"private"}]}`)),
+	mock.ExpectQuery(`(?s)WITH entitled AS.*`).WithArgs(int64(7), int64(8), "", "").WillReturnRows(
+		sqlmock.NewRows([]string{"day", "kind", "model", "status", "started_at", "finished_at", "original", "detail"}).
+			AddRow(day, "capability", "a", "unknown", now, now, "fail", []byte(`{"execution_failed":true}`)).
+			AddRow(day, "fingerprint", "a", "pass", now, now, "pass", []byte(`{"status":"match","used":3,"candidates":[{"model":"private","probability":0.89}],"account_id":42}`)).
+			AddRow(day, "fingerprint", "b", "unknown", now, now, "fail", []byte(`{"execution_failed":true,"status":"deviation"}`)),
 	)
-	rows, err := (&scheduledTestResultRepository{db: db}).PublicIntelligenceProbes(context.Background(), 7, 8, "m")
+	rows, err := (&scheduledTestResultRepository{db: db}).PublicIntelligenceProbes(context.Background(), 7, 8, "")
 	require.NoError(t, err)
+	used, confidence := 3, 0.89
 	require.Equal(t, []service.PublicIntelligenceProbe{
-		{Day: day, Kind: "capability", Status: "unknown", StartedAt: now, FinishedAt: now, PassCount: 2, UnknownCount: 1},
-		{Day: day, Kind: "fingerprint", Status: "pass", StartedAt: now, FinishedAt: now, PassCount: 3,
-			Fingerprint: &service.PublicIntelligenceFingerprint{MatchedCount: 1, InconclusiveCount: 2}},
-		{Day: day, Kind: "capability", Status: "pass", StartedAt: now, FinishedAt: now, PassCount: 3,
-			Capability: &service.PublicIntelligenceCapability{GradedCount: 3, CandyCorrect: 3, StateCorrect: 2, InstructionsCorrect: 2, PerfectCount: 1}},
+		{Day: day, Kind: "capability", Samples: []service.PublicIntelligenceProbeSample{
+			{Model: "a", Status: "unknown", StartedAt: now, FinishedAt: now},
+		}},
+		{Day: day, Kind: "fingerprint", Samples: []service.PublicIntelligenceProbeSample{
+			{Model: "a", Status: "pass", StartedAt: now, FinishedAt: now,
+				Fingerprint: &service.PublicIntelligenceFingerprint{Conclusion: "match", Used: &used, Confidence: &confidence}},
+			{Model: "b", Status: "unknown", StartedAt: now, FinishedAt: now},
+		}},
 	}, rows)
-	hidden, err := json.Marshal(rows[0])
-	require.NoError(t, err)
-	require.NotContains(t, string(hidden), `"fingerprint":`)
-	require.NotContains(t, string(hidden), `"capability":`)
 	encoded, err := json.Marshal(rows)
 	require.NoError(t, err)
-	require.NotContains(t, string(encoded), "account_id")
-	require.NotContains(t, string(encoded), "detail")
-	require.NotContains(t, string(encoded), "answer")
-	require.NotContains(t, string(encoded), "private")
+	for _, key := range []string{"account", "alias", "detail", "private", "candidates", "_count", "deviation", "execution_failed", "source_result_id"} {
+		require.NotContains(t, string(encoded), key)
+	}
 	require.NoError(t, mock.ExpectationsWereMet())
 }

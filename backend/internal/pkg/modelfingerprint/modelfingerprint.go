@@ -27,10 +27,19 @@ type Candidate struct {
 	Probability *float64 `json:"probability,omitempty"`
 }
 
+// Sequence records the detector's acceptance check without retaining reply text.
+type Sequence struct {
+	Expected int  `json:"expected"`
+	Parsed   int  `json:"parsed"`
+	Minimum  int  `json:"minimum"`
+	Accepted bool `json:"accepted"`
+}
+
 type Result struct {
 	Status     string      `json:"status"` // match, deviation, or unknown
 	Reason     string      `json:"reason,omitempty"`
 	Used       int         `json:"used"`
+	Sequences  []Sequence  `json:"sequences,omitempty"`
 	Candidates []Candidate `json:"candidates,omitempty"`
 	Version    string      `json:"version,omitempty"`
 }
@@ -124,6 +133,17 @@ func Analyze(expectedModel string, samples []Sample) (Result, error) {
 		return result, nil
 	}
 	result.Used = analysis.UsedOutputs
+	for i, d := range analysis.Diagnostics {
+		parsed := d.ParsedNumbers
+		if !d.Accepted {
+			// The SDK clears short replies before scoring, so their diagnostics
+			// otherwise report zero even when some numbers were parsed.
+			parsed = len(lmfpd.ParseNumbers(samples[i].Text))
+		}
+		result.Sequences = append(result.Sequences, Sequence{
+			Expected: samples[i].ExpectedCount, Parsed: parsed, Minimum: d.MinimumNumbers, Accepted: d.Accepted,
+		})
+	}
 	for i, candidate := range analysis.Results {
 		if i == 3 {
 			break
