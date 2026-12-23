@@ -657,6 +657,7 @@ export interface Group {
 }
 
 export type GroupOpenAIServiceTier = '' | 'priority' | 'ultrafast'
+export type GroupOpenAIFastRoutingPolicy = 'preserve' | 'prefer_free' | 'free_only'
 
 export interface AdminGroup extends Group {
   fallback_group_id_on_unavailable?: number | null
@@ -666,6 +667,7 @@ export interface AdminGroup extends Group {
   force_openai_service_tier?: GroupOpenAIServiceTier
   force_openai_ultrafast: boolean
   free_openai_fast: boolean
+  openai_fast_routing_policy?: GroupOpenAIFastRoutingPolicy
   free_openai_ultrafast: boolean
   model_pricing: import('@/api/admin/channels').ChannelModelPricing[]
   cache_control_enabled?: boolean
@@ -860,6 +862,7 @@ export interface CreateGroupRequest {
   force_openai_service_tier?: GroupOpenAIServiceTier
   force_openai_ultrafast?: boolean
   free_openai_fast?: boolean
+  openai_fast_routing_policy?: GroupOpenAIFastRoutingPolicy
   free_openai_ultrafast?: boolean
   model_pricing?: import('@/api/admin/channels').ChannelModelPricing[]
   allow_image_generation?: boolean
@@ -937,6 +940,7 @@ export interface UpdateGroupRequest {
   force_openai_service_tier?: GroupOpenAIServiceTier
   force_openai_ultrafast?: boolean
   free_openai_fast?: boolean
+  openai_fast_routing_policy?: GroupOpenAIFastRoutingPolicy
   free_openai_ultrafast?: boolean
   model_pricing?: import('@/api/admin/channels').ChannelModelPricing[]
   allow_image_generation?: boolean

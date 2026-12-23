@@ -9,6 +9,7 @@ import (
 )
 
 const accountTestBackgroundKey = "account_test_background"
+const accountTestProtocolKey = "account_test_protocol"
 
 // Bind attribution before lookup so missing accounts are identifiable too. The
 // request logger retains HTTP request IDs or the caller's background correlation.

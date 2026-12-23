@@ -1432,6 +1432,7 @@ func TestAdminService_CreateGroup_NormalizesForceOpenAIFastByPlatform(t *testing
 
 			group, err := svc.CreateGroup(context.Background(), &CreateGroupInput{
 				Name: "fast-" + tt.name, Platform: tt.platform, RateMultiplier: 1, ForceOpenAIFast: true, FreeOpenAIFast: true, FreeOpenAIUltrafast: true,
+				OpenAIFastRoutingPolicy: new(OpenAIFastRoutingPreferFree),
 			})
 
 			require.NoError(t, err)
@@ -1439,13 +1440,51 @@ func TestAdminService_CreateGroup_NormalizesForceOpenAIFastByPlatform(t *testing
 			require.Equal(t, tt.want, repo.created.ForceOpenAIFast)
 			require.Equal(t, tt.want, repo.created.FreeOpenAIFast)
 			require.Equal(t, tt.want, repo.created.FreeOpenAIUltrafast)
+			wantPolicy := OpenAIFastRoutingPreserve
+			if tt.want {
+				wantPolicy = OpenAIFastRoutingPreferFree
+			}
+			require.Equal(t, wantPolicy, repo.created.OpenAIFastRoutingPolicy)
 		})
+	}
+}
+
+func TestAdminService_GroupOpenAIFastRoutingPolicy(t *testing.T) {
+	ctx := context.Background()
+	repo := &groupRepoStubForAdmin{createID: 1}
+	invalidator := &authCacheInvalidatorStub{}
+	svc := &adminServiceImpl{groupRepo: repo, authCacheInvalidator: invalidator}
+	input := &CreateGroupInput{Name: "free-fast", Platform: PlatformOpenAI, RateMultiplier: 1, FreeOpenAIFast: true}
+	group, err := svc.CreateGroup(ctx, input)
+	require.NoError(t, err)
+	require.Equal(t, OpenAIFastRoutingPreserve, group.OpenAIFastRoutingPolicy)
+	repo.getByID = group
+	for _, policy := range []string{OpenAIFastRoutingPreferFree, OpenAIFastRoutingPreserve, OpenAIFastRoutingFreeOnly} {
+		updated, err := svc.UpdateGroup(ctx, group.ID, &UpdateGroupInput{OpenAIFastRoutingPolicy: &policy})
+		require.NoError(t, err)
+		require.Equal(t, policy, updated.OpenAIFastRoutingPolicy)
+		require.True(t, updated.FreeOpenAIFast)
+		require.False(t, updated.ForceOpenAIFast)
+		repo.getByID = updated
+	}
+	require.Equal(t, []int64{1, 1, 1}, invalidator.groupIDs)
+	disabled, err := svc.UpdateGroup(ctx, group.ID, &UpdateGroupInput{FreeOpenAIFast: new(false)})
+	require.NoError(t, err)
+	require.False(t, disabled.FreeOpenAIFast)
+	require.Equal(t, OpenAIFastRoutingFreeOnly, disabled.OpenAIFastRoutingPolicy, "omitted policy remains configured while free Fast is off")
+	for _, invalid := range []string{"", "priority", "unknown"} {
+		input.OpenAIFastRoutingPolicy = &invalid
+		_, err = svc.CreateGroup(ctx, input)
+		require.Equal(t, "INVALID_OPENAI_FAST_ROUTING_POLICY", infraerrors.Reason(err))
+		_, err = svc.UpdateGroup(ctx, group.ID, &UpdateGroupInput{OpenAIFastRoutingPolicy: &invalid})
+		require.Equal(t, "INVALID_OPENAI_FAST_ROUTING_POLICY", infraerrors.Reason(err))
 	}
 }
 
 func TestAdminService_UpdateGroup_ClearsForceOpenAIFastWhenPlatformChanges(t *testing.T) {
 	existingGroup := &Group{
 		ID: 1, Name: "existing-fast", Platform: PlatformOpenAI, Status: StatusActive, ForceOpenAIFast: true, FreeOpenAIFast: true, FreeOpenAIUltrafast: true,
+		OpenAIFastRoutingPolicy: OpenAIFastRoutingFreeOnly,
 	}
 	repo := &groupRepoStubForAdmin{getByID: existingGroup}
 	svc := &adminServiceImpl{groupRepo: repo}
@@ -1458,6 +1497,7 @@ func TestAdminService_UpdateGroup_ClearsForceOpenAIFastWhenPlatformChanges(t *te
 	require.NotNil(t, group)
 	require.False(t, repo.updated.ForceOpenAIFast)
 	require.False(t, repo.updated.FreeOpenAIFast)
+	require.Equal(t, OpenAIFastRoutingPreserve, repo.updated.OpenAIFastRoutingPolicy)
 	require.False(t, repo.updated.FreeOpenAIUltrafast)
 }
 

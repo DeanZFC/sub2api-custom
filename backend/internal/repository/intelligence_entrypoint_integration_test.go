@@ -20,6 +20,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/handler/admin"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/Wei-Shaw/sub2api/internal/repository"
+	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -289,6 +290,88 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 	require.EqualValues(t, 3, id(`SELECT count(*) FROM quality_probe_attempts WHERE intelligence_probe AND account_id=ANY($1)`, pq.Array([]int64{both, private, imageOnly})))
 
 	up.paths = map[int64]string{}
+	t.Run("independent capability compares only due accounts without isolating", func(t *testing.T) {
+		first, second := group(false), group(true)
+		groupIDs = append(groupIDs, first, second)
+		shared, other := account(), account()
+		accountIDs = append(accountIDs, shared, other)
+		tag := id(`INSERT INTO account_channel_tags(name,color) VALUES($1,'#123456') RETURNING id`, uuid.NewString())
+		t.Cleanup(func() {
+			exec(`UPDATE accounts SET channel_tag_id=NULL WHERE id=$1`, shared)
+			exec(`DELETE FROM account_channel_tags WHERE id=$1`, tag)
+		})
+		exec(`UPDATE accounts SET channel_tag_id=$1 WHERE id=$2`, tag, shared)
+		exec(`INSERT INTO account_groups(account_id,group_id) VALUES($1,$3),($1,$4),($2,$4)`, shared, other, first, second)
+		for _, aid := range []int64{shared, other} {
+			up.replies[aid] = slices.Repeat([]intelligenceTestReply{{http.StatusOK, "incorrect"}}, 3)
+		}
+		probe, err := svc.CreatePlan(ctx, &service.ScheduledTestPlan{
+			GroupIDs: []int64{first, second}, ModelIDs: []string{"gpt-5.4"}, Enabled: true,
+			Protection: service.ScheduledTestProtectionConfig{Intelligence: &service.IntelligencePolicy{
+				AutoIsolate: true, CapabilityProbeEnabled: true, CapabilityIntervalHours: 24,
+			}},
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { exec(`DELETE FROM scheduled_test_plans WHERE id=$1`, probe.ID) })
+		probe.IntelligenceProbeOnly = true
+		runner.RunPlanNow(ctx, probe)
+		runner.RunPlanNow(ctx, probe)
+		require.Equal(t, 3, up.calls[shared])
+		require.Equal(t, 3, up.calls[other])
+		exec(`UPDATE accounts SET channel_tag_id=NULL WHERE id=$1`, shared)
+		require.EqualValues(t, 2, id(`SELECT count(DISTINCT probe_id) FROM intelligence_probe_results WHERE plan_id=$1`, probe.ID))
+		require.EqualValues(t, 2, id(`SELECT count(*) FROM intelligence_probe_results
+ WHERE plan_id=$1 AND account_id=$2 AND channel_tag_id=$3 AND request_count=3 AND failed_request_count=0`, probe.ID, shared, tag))
+		require.EqualValues(t, 1, id(`SELECT count(*) FROM intelligence_probe_results
+ WHERE plan_id=$1 AND account_id=$2 AND channel_tag_id IS NULL AND probe_id IS NOT NULL`, probe.ID, other))
+		// Read the actual diagnostic payload through the reporting query. The
+		// account is now untagged, but its two group projections still belong to
+		// the same original channel and must charge exactly three requests.
+		usage := service.NewUsageService(repository.NewUsageLogRepository(client, db), nil, nil, nil)
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: user})
+		c.Set(string(middleware.ContextKeyUserRole), service.RoleAdmin)
+		now := time.Now().UTC()
+		c.Request = httptest.NewRequest(http.MethodGet, fmt.Sprintf(
+			"/admin/usage/channel-tag-quality?start_date=%s&end_date=%s&timezone=UTC&model=gpt-5.4&channel_tag_id=%d&breakdown=accounts",
+			now.Add(-time.Hour).Format(time.DateOnly), now.Format(time.DateOnly), tag), nil)
+		admin.NewUsageHandler(usage, nil, nil, nil).ChannelTagQuality(c)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var report struct {
+			Data service.ChannelTagQualityReport
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &report))
+		require.Len(t, report.Data.Items, 1)
+		item := report.Data.Items[0]
+		require.Equal(t, shared, item.AccountID)
+		require.EqualValues(t, 1, item.Graded)
+		require.EqualValues(t, 3, item.Requests)
+		require.Zero(t, item.FailedRequests)
+		require.Zero(t, item.MatchedGraded)
+		got, err := svc.IntelligenceOverview(ctx, probe.ID)
+		require.NoError(t, err)
+		require.Empty(t, got.States)
+		require.Empty(t, got.Results)
+		require.Len(t, got.Probes, 3)
+		require.Len(t, got.CapabilityComparisons, 1)
+		var seed string
+		for _, obs := range got.Probes {
+			var detail service.QualityCapabilityResult
+			require.NoError(t, json.Unmarshal(obs.Detail, &detail))
+			require.NotEmpty(t, detail.Seed)
+			if seed == "" {
+				seed = detail.Seed
+			}
+			require.Equal(t, seed, detail.Seed)
+			c := got.CapabilityComparisons[obs.ComparisonID]
+			require.NotNil(t, c)
+			require.Equal(t, "independent", c.Source)
+			require.Equal(t, service.PlatformOpenAI, c.Platform)
+			require.Equal(t, service.APIProtocolResponses, c.Protocol)
+			require.Equal(t, service.IntelligenceCapabilityCounts{Failed: 2}, c.IntelligenceCapabilityCounts)
+		}
+	})
 	t.Run("independent fingerprint usage and account state", func(t *testing.T) {
 		first, second := group(false), group(true)
 		groupIDs = append(groupIDs, first, second)
@@ -313,6 +396,9 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 		require.Equal(t, 4, up.calls[unauthorized])
 		require.Equal(t, 4, up.calls[throttled])
 		ids := pq.Array([]int64{shared, unauthorized, throttled})
+		require.EqualValues(t, 3, id(`SELECT count(DISTINCT probe_id) FROM intelligence_probe_results WHERE plan_id=$1`, probe.ID))
+		require.EqualValues(t, 2, id(`SELECT count(*) FROM intelligence_probe_results
+ WHERE plan_id=$1 AND account_id<>$2 AND request_count=4 AND failed_request_count=4`, probe.ID, shared))
 		require.EqualValues(t, 3, id(`SELECT count(*) FROM accounts WHERE id=ANY($1) AND status='active' AND rate_limit_reset_at IS NULL`, ids))
 		require.EqualValues(t, 11, id(`SELECT count(*) FROM quality_probe_attempts WHERE intelligence_probe AND account_id=ANY($1)`, ids))
 		require.EqualValues(t, 11, id(`SELECT count(*) FROM usage_logs WHERE account_id=ANY($1) AND actual_cost=0 AND user_id IS NULL AND api_key_id IS NULL`, ids))
@@ -607,9 +693,23 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 		// The one shared account generated one observation per probe per
 		// group. It is below the public threshold in each group.
 		require.Len(t, admin.Probes, 4)
+		require.Len(t, admin.CapabilityComparisons, 1)
+		require.EqualValues(t, 2, id(`SELECT count(DISTINCT probe_id) FROM intelligence_probe_results WHERE plan_id=$1`, plan.ID))
+		require.EqualValues(t, 2, id(`SELECT count(*) FROM intelligence_probe_results
+ WHERE plan_id=$1 AND kind='fingerprint' AND request_count=4 AND failed_request_count=1`, plan.ID))
+		require.EqualValues(t, 2, id(`SELECT count(*) FROM intelligence_probe_results
+ WHERE plan_id=$1 AND kind='capability' AND request_count=3 AND failed_request_count=0`, plan.ID))
 		for _, observation := range admin.Probes {
 			require.Equal(t, both, observation.AccountID)
 			require.Equal(t, map[string]string{"fingerprint": "pass", "capability": "fail"}[observation.Kind], observation.Status)
+			if observation.Kind == "capability" {
+				c := admin.CapabilityComparisons[observation.ComparisonID]
+				require.NotNil(t, c)
+				require.Equal(t, "workflow", c.Source)
+				require.Equal(t, service.IntelligenceCapabilityCounts{Failed: 1}, c.IntelligenceCapabilityCounts)
+			} else {
+				require.Empty(t, observation.ComparisonID)
+			}
 		}
 		for _, gid := range []int64{g1, g2} {
 			require.EqualValues(t, 2, id(`SELECT count(DISTINCT kind) FROM intelligence_probe_results WHERE plan_id=$1 AND group_id=$2`, plan.ID, gid))

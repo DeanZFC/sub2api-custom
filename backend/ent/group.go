@@ -140,6 +140,8 @@ type Group struct {
 	ForceOpenaiUltrafast bool `json:"force_openai_ultrafast,omitempty"`
 	// 是否让此 OpenAI/Composite 分组的 Fast 请求按 Standard 价格计费
 	FreeOpenaiFast bool `json:"free_openai_fast,omitempty"`
+	// 免费 Fast 请求的账号调度策略：preserve、prefer_free 或 free_only
+	OpenaiFastRoutingPolicy string `json:"openai_fast_routing_policy,omitempty"`
 	// 是否让此 OpenAI/Composite 分组的 Ultra Fast 请求按 Standard 价格计费
 	FreeOpenaiUltrafast bool `json:"free_openai_ultrafast,omitempty"`
 	// 仅允许非 apikey 类型账号关联到此分组
@@ -299,7 +301,7 @@ func (*Group) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullFloat64)
 		case group.FieldID, group.FieldDefaultValidityDays, group.FieldFallbackGroupID, group.FieldFallbackGroupIDOnUnavailable, group.FieldFallbackGroupIDOnInvalidRequest, group.FieldSortOrder, group.FieldRpmLimit, group.FieldUserConcurrencyLimit:
 			values[i] = new(sql.NullInt64)
-		case group.FieldName, group.FieldDescription, group.FieldPeakStart, group.FieldPeakEnd, group.FieldStatus, group.FieldDuplicateOperationID, group.FieldPlatform, group.FieldSubscriptionType, group.FieldForceOpenaiServiceTier, group.FieldDefaultMappedModel, group.FieldMaxReasoningEffort, group.FieldMaxReasoningEffortOverLimit:
+		case group.FieldName, group.FieldDescription, group.FieldPeakStart, group.FieldPeakEnd, group.FieldStatus, group.FieldDuplicateOperationID, group.FieldPlatform, group.FieldSubscriptionType, group.FieldForceOpenaiServiceTier, group.FieldOpenaiFastRoutingPolicy, group.FieldDefaultMappedModel, group.FieldMaxReasoningEffort, group.FieldMaxReasoningEffortOverLimit:
 			values[i] = new(sql.NullString)
 		case group.FieldCreatedAt, group.FieldUpdatedAt, group.FieldDeletedAt:
 			values[i] = new(sql.NullTime)
@@ -717,6 +719,12 @@ func (_m *Group) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.FreeOpenaiFast = value.Bool
 			}
+		case group.FieldOpenaiFastRoutingPolicy:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field openai_fast_routing_policy", values[i])
+			} else if value.Valid {
+				_m.OpenaiFastRoutingPolicy = value.String
+			}
 		case group.FieldFreeOpenaiUltrafast:
 			if value, ok := values[i].(*sql.NullBool); !ok {
 				return fmt.Errorf("unexpected type %T for field free_openai_ultrafast", values[i])
@@ -1129,6 +1137,9 @@ func (_m *Group) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("free_openai_fast=")
 	builder.WriteString(fmt.Sprintf("%v", _m.FreeOpenaiFast))
+	builder.WriteString(", ")
+	builder.WriteString("openai_fast_routing_policy=")
+	builder.WriteString(_m.OpenaiFastRoutingPolicy)
 	builder.WriteString(", ")
 	builder.WriteString("free_openai_ultrafast=")
 	builder.WriteString(fmt.Sprintf("%v", _m.FreeOpenaiUltrafast))

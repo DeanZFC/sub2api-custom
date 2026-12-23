@@ -21,6 +21,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 func TestGPT63PublicPersistentReasoning(t *testing.T) {
@@ -309,47 +310,142 @@ func TestGPT63IdentityEffortSamplingAndNoUltrafast(t *testing.T) {
 	}
 }
 
-func TestGPT63CompatHTTPRejectsDisabledReasoning(t *testing.T) {
+func TestGPT63CompatHTTPFallsBackToLow(t *testing.T) {
 	const model = "gpt-6.3-astra"
-	for _, protocol := range []string{"chat", "responses", "messages"} {
+	for _, protocol := range []string{"chat/completions", "responses", "messages"} {
 		for _, effort := range []string{"none", "minimal"} {
 			t.Run(protocol+"_"+effort, func(t *testing.T) {
 				var body string
 				switch protocol {
-				case "chat":
+				case "chat/completions":
 					body = fmt.Sprintf(`{"model":"public","reasoning_effort":%q,"messages":[{"role":"user","content":"hi"}]}`, effort)
 				case "responses":
 					body = fmt.Sprintf(`{"model":"public","reasoning":{"effort":%q},"input":"hi"}`, effort)
 				case "messages":
 					body = fmt.Sprintf(`{"model":"public","output_config":{"effort":%q},"messages":[{"role":"user","content":"hi"}],"max_tokens":100}`, effort)
 				}
-				recorder := httptest.NewRecorder()
-				c, _ := gin.CreateTestContext(recorder)
-				c.Request = httptest.NewRequest(http.MethodPost, "/v1/"+protocol, strings.NewReader(body))
-				account := &Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{"model_mapping": map[string]any{"public": model}}}
-				svc := &OpenAIGatewayService{cfg: &config.Config{}}
+				c := adaptiveProtocolTestContext("/v1/"+protocol, []byte(body))
+				account := rawChatCompletionsTestAccount()
+				account.Credentials["model_mapping"] = map[string]any{"public": model}
+				capture := &httpUpstreamRecorder{resp: chatObservationResponse(t, false, model, false, false, false)}
+				svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: capture}
+				var result *OpenAIForwardResult
 				var err error
 				switch protocol {
-				case "chat":
-					_, err = svc.forwardAsRawChatCompletions(context.Background(), c, account, []byte(body), "")
+				case "chat/completions":
+					result, err = svc.forwardAsRawChatCompletions(context.Background(), c, account, []byte(body), "")
 				case "responses":
-					_, err = svc.forwardResponsesViaRawChatCompletions(context.Background(), c, account, []byte(body), time.Now())
+					result, err = svc.forwardResponsesViaRawChatCompletions(context.Background(), c, account, []byte(body), time.Now())
 				case "messages":
-					_, err = svc.forwardAnthropicViaRawChatCompletions(context.Background(), c, account, []byte(body), "")
+					result, err = svc.forwardAnthropicViaRawChatCompletions(context.Background(), c, account, []byte(body), "")
 				}
-				require.ErrorContains(t, err, "does not support reasoning effort")
-				require.Equal(t, http.StatusBadRequest, recorder.Code)
+				require.NoError(t, err)
+				require.Len(t, capture.requests, 1)
+				require.Equal(t, "/v1/chat/completions", capture.lastReq.URL.Path)
+				require.Equal(t, model, gjson.GetBytes(capture.lastBody, "model").String())
+				require.Equal(t, "low", gjson.GetBytes(capture.lastBody, "reasoning_effort").String())
+				require.NotNil(t, result)
+				require.NotNil(t, result.ReasoningEffort)
+				require.Equal(t, "low", *result.ReasoningEffort)
 			})
 		}
 	}
+}
+
+func TestGPT63ResponsesBridgeEffortPolicy(t *testing.T) {
+	const model = "gpt-6.3-astra"
+	for _, tc := range []struct{ name, path, preference, mapNoneTo, want string }{
+		{"chat", "/v1/chat/completions", `"reasoning_effort":"none"`, "", "low"},
+		{"explicit minimal", "/v1/messages", `"output_config":{"effort":"minimal"}`, "", "low"},
+		{"disabled thinking", "/v1/messages", `"thinking":{"type":"disabled"}`, "", "low"},
+		{"disabled overrides high", "/v1/messages", `"thinking":{"type":"disabled"},"output_config":{"effort":"high"}`, "", "low"},
+		{"mapping wins", "/v1/messages", `"thinking":{"type":"disabled"}`, "high", "high"},
+		{"deny wins", "/v1/messages", `"output_config":{"effort":"none"}`, ReasoningEffortMappingDeny, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"model":"public","max_tokens":100,"messages":[{"role":"user","content":"hi"}],` + tc.preference + `}`)
+			c := adaptiveProtocolTestContext(tc.path, body)
+			account := rawGPT56ResponsesAPIKeyAccount("public", model)
+			capture := &httpUpstreamRecorder{resp: openAICompatSSECompletedResponse("resp_effort", model)}
+			svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: capture}
+			var result *OpenAIForwardResult
+			var err error
+			if tc.path == "/v1/messages" {
+				var mappings []ReasoningEffortMapping
+				if tc.mapNoneTo != "" {
+					mappings = []ReasoningEffortMapping{{From: "none", To: tc.mapNoneTo}}
+				}
+				ctx := WithOpenAIReasoningEffortPolicyForMessages(c.Request.Context(), body, "", mappings, "")
+				result, err = svc.ForwardAsAnthropic(ctx, c, account, body, "", "")
+			} else {
+				result, err = svc.ForwardAsChatCompletions(c.Request.Context(), c, account, body, "", "")
+			}
+			if tc.mapNoneTo == ReasoningEffortMappingDeny {
+				require.True(t, IsReasoningEffortPolicyDenied(err))
+				require.Equal(t, http.StatusForbidden, c.Writer.Status())
+				require.Empty(t, capture.requests)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, capture.requests, 1)
+			require.Equal(t, "/v1/responses", capture.lastReq.URL.Path)
+			require.Equal(t, model, gjson.GetBytes(capture.lastBody, "model").String())
+			require.Equal(t, tc.want, gjson.GetBytes(capture.lastBody, "reasoning.effort").String())
+			require.NotNil(t, result)
+			require.NotNil(t, result.ReasoningEffort)
+			require.Equal(t, tc.want, *result.ReasoningEffort)
+			if gjson.GetBytes(body, "thinking.type").String() == "disabled" {
+				require.Equal(t, "none", optionalStringValue(result.RequestedReasoningEffort))
+			}
+		})
+	}
+}
+
+func TestGPT63EffortFallbackBoundaries(t *testing.T) {
+	const model = "gpt-6.3-astra"
+	for _, body := range []string{
+		`{ "input": "hello" }`,
+		`{"reasoning":{"effort":"disabled"}}`,
+		`{"reasoning":{"effort":"unexpected"}}`,
+		`{"reasoning":{"effort":false}}`,
+		`{"reasoning":{"experimental":{"persistent":{"deadline":"24h"}}}}`,
+	} {
+		got, err := normalizeGPT63ResponsesRequest([]byte(body), model, "")
+		require.NoError(t, err)
+		require.Equal(t, body, string(got))
+	}
+
+	body := []byte(`{"model":"public","reasoning":{"effort":"high"},"input":[{"type":"configuration_update","reasoning":{"effort":"none"}},{"type":"configuration_update","reasoning":{"effort":" Minimal "}}]}`)
+	got, err := normalizeGPT63ResponsesRequest(body, model, "")
+	require.NoError(t, err)
+	require.Equal(t, "high", gjson.GetBytes(got, "reasoning.effort").String())
+	require.Equal(t, "none", gjson.GetBytes(got, "input.0.reasoning.effort").String())
+	require.Equal(t, "low", gjson.GetBytes(got, "input.1.reasoning.effort").String())
+	require.Equal(t, " Minimal ", gjson.GetBytes(body, "input.1.reasoning.effort").String())
+
+	// The same request may fail over to a model with different capabilities.
+	for _, other := range []string{"gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.3-astra-preview"} {
+		unchanged, err := normalizeGPT63ResponsesRequest(body, other, "")
+		require.NoError(t, err)
+		require.Equal(t, body, unchanged)
+	}
+
+	ctx := context.WithValue(context.Background(), ctxkey.Group, &Group{
+		ID: 1, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, MaxReasoningEffort: "minimal",
+	})
+	_, _, err = normalizeGPT61CompatRequest(ctx, []byte(`{"reasoning_effort":"none"}`), model)
+	require.Error(t, err)
+	_, err = enforceOpenAIWSGPT63PersistentCeiling(body, model, &OpenAIWSIngressHooks{MaxReasoningEffort: "minimal"})
+	require.Error(t, err)
 }
 
 func TestGPT63WebSocketResolvedModel(t *testing.T) {
 	const dated = "gpt-6.3-astra-2026-12-11"
 	for _, effort := range []string{"none", "minimal"} {
 		body := []byte(fmt.Sprintf(`{"type":"response.create","reasoning":{"effort":%q}}`, effort))
-		_, err := enforceOpenAIWSGPT63PersistentCeiling(body, dated, nil)
-		require.ErrorContains(t, err, "does not support reasoning effort")
+		got, err := enforceOpenAIWSGPT63PersistentCeiling(body, dated, nil)
+		require.NoError(t, err)
+		require.JSONEq(t, `{"type":"response.create","reasoning":{"effort":"low"}}`, string(got))
 	}
 	body := []byte(`{"type":"response.create","temperature":0.4,"reasoning":{"effort":"disabled"}}`)
 	normalized, err := enforceOpenAIWSGPT63PersistentCeiling(body, dated, nil)
@@ -381,17 +477,16 @@ func TestGPT63NativeResponsesOutbound(t *testing.T) {
 				gateway := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: capture}
 				request := adaptiveProtocolTestContext("/v1/responses", body)
 				_, err := gateway.Forward(context.Background(), request, account, body)
+				require.Error(t, err) // The recorder stops forwarding after capturing the outbound request.
+				wantEffort := effort
 				if effort == "none" || effort == "minimal" {
-					require.Empty(t, capture.requests)
-					require.ErrorContains(t, err, "does not support reasoning effort")
-					require.Equal(t, http.StatusBadRequest, request.Writer.Status())
-					return
+					wantEffort = "low"
 				}
 				require.NotNil(t, capture.lastReq)
 				var outbound map[string]any
 				require.NoError(t, json.Unmarshal(capture.lastBody, &outbound))
 				require.Equal(t, dated, outbound["model"])
-				require.Equal(t, effort, outbound["reasoning"].(map[string]any)["effort"])
+				require.Equal(t, wantEffort, outbound["reasoning"].(map[string]any)["effort"])
 				require.Equal(t, []any{"reasoning.encrypted_content"}, outbound["include"])
 				for _, key := range []string{"temperature", "top_p", "logprobs", "top_logprobs"} {
 					require.NotContains(t, outbound, key)

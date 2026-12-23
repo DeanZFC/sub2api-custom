@@ -136,6 +136,8 @@ const (
 	FieldForceOpenaiUltrafast = "force_openai_ultrafast"
 	// FieldFreeOpenaiFast holds the string denoting the free_openai_fast field in the database.
 	FieldFreeOpenaiFast = "free_openai_fast"
+	// FieldOpenaiFastRoutingPolicy holds the string denoting the openai_fast_routing_policy field in the database.
+	FieldOpenaiFastRoutingPolicy = "openai_fast_routing_policy"
 	// FieldFreeOpenaiUltrafast holds the string denoting the free_openai_ultrafast field in the database.
 	FieldFreeOpenaiUltrafast = "free_openai_ultrafast"
 	// FieldRequireOauthOnly holds the string denoting the require_oauth_only field in the database.
@@ -314,6 +316,7 @@ var Columns = []string{
 	FieldForceOpenaiServiceTier,
 	FieldForceOpenaiUltrafast,
 	FieldFreeOpenaiFast,
+	FieldOpenaiFastRoutingPolicy,
 	FieldFreeOpenaiUltrafast,
 	FieldRequireOauthOnly,
 	FieldRequirePrivacySet,
@@ -456,6 +459,10 @@ var (
 	DefaultForceOpenaiUltrafast bool
 	// DefaultFreeOpenaiFast holds the default value on creation for the "free_openai_fast" field.
 	DefaultFreeOpenaiFast bool
+	// DefaultOpenaiFastRoutingPolicy holds the default value on creation for the "openai_fast_routing_policy" field.
+	DefaultOpenaiFastRoutingPolicy string
+	// OpenaiFastRoutingPolicyValidator is a validator for the "openai_fast_routing_policy" field. It is called by the builders before save.
+	OpenaiFastRoutingPolicyValidator func(string) error
 	// DefaultFreeOpenaiUltrafast holds the default value on creation for the "free_openai_ultrafast" field.
 	DefaultFreeOpenaiUltrafast bool
 	// DefaultRequireOauthOnly holds the default value on creation for the "require_oauth_only" field.
@@ -774,6 +781,11 @@ func ByForceOpenaiUltrafast(opts ...sql.OrderTermOption) OrderOption {
 // ByFreeOpenaiFast orders the results by the free_openai_fast field.
 func ByFreeOpenaiFast(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldFreeOpenaiFast, opts...).ToFunc()
+}
+
+// ByOpenaiFastRoutingPolicy orders the results by the openai_fast_routing_policy field.
+func ByOpenaiFastRoutingPolicy(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldOpenaiFastRoutingPolicy, opts...).ToFunc()
 }
 
 // ByFreeOpenaiUltrafast orders the results by the free_openai_ultrafast field.

@@ -209,6 +209,47 @@ export async function getChannelTagUsage(
   return data
 }
 
+export interface ChannelTagQualityRow {
+  channel_tag_id: number
+  account_id?: number
+  account_name?: string
+  day?: string
+  account_count: number
+  graded: number
+  passed: number
+  perfect: number
+  matched_graded: number
+  matched_passed: number
+  matched_perfect: number
+  matched_batches: number
+  fingerprint_decided: number
+  fingerprint_deviated: number
+  requests: number
+  failed_requests: number
+}
+
+export interface ChannelTagQualityReport {
+  models: string[]
+  items: ChannelTagQualityRow[]
+  trend?: ChannelTagQualityRow[]
+  unattributed: number
+}
+
+export async function getChannelTagQuality(
+  params: {
+    start_date: string
+    end_date: string
+    timezone: string
+    model?: string
+    channel_tag_id?: number
+    breakdown?: 'accounts'
+  },
+  signal?: AbortSignal,
+): Promise<ChannelTagQualityReport> {
+  const { data } = await apiClient.get<ChannelTagQualityReport>('/admin/usage/channel-tag-quality', { params, signal })
+  return data
+}
+
 /**
  * Search users by email keyword (admin only)
  * @param keyword - Email keyword to search
@@ -283,6 +324,7 @@ export const adminUsageAPI = {
   getCacheDiagnostics,
   getStats,
   getChannelTagUsage,
+  getChannelTagQuality,
   searchUsers,
   searchApiKeys,
   listCleanupTasks,

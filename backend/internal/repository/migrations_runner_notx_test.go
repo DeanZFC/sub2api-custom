@@ -7,6 +7,7 @@ import (
 	"testing/fstest"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
+	"github.com/Wei-Shaw/sub2api/migrations"
 	"github.com/stretchr/testify/require"
 )
 
@@ -114,6 +115,55 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_t_b ON t(b);
 	err = applyMigrationsFS(context.Background(), db, fsys)
 	require.NoError(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestApplyMigrationsFS_NonTransactionalMigration_CapabilityComparisonIndexRetry(t *testing.T) {
+	for filename, index := range map[string]string{
+		"405_intelligence_capability_comparisons_notx.sql": "intelligence_probe_comparison_accounts",
+		"407_intelligence_probe_reporting_notx.sql":        "intelligence_probe_report_period",
+	} {
+		t.Run(filename, func(t *testing.T) {
+			testProbeIndexMigrationRetry(t, filename, index)
+		})
+	}
+}
+
+func testProbeIndexMigrationRetry(t *testing.T, filename, index string) {
+	data, err := migrations.FS.ReadFile(filename)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name    string
+		invalid bool
+	}{
+		{"drop invalid index", true},
+		{"preserve valid index", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			require.NoError(t, err)
+			defer func() { _ = db.Close() }()
+
+			prepareMigrationsBootstrapExpectations(mock)
+			mock.ExpectQuery("SELECT checksum FROM schema_migrations WHERE filename = \\$1").
+				WithArgs(filename).WillReturnError(sql.ErrNoRows)
+			mock.ExpectQuery("SELECT EXISTS \\(").
+				WithArgs(index).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(tc.invalid))
+			if tc.invalid {
+				mock.ExpectExec("DROP INDEX CONCURRENTLY IF EXISTS " + index).
+					WillReturnResult(sqlmock.NewResult(0, 0))
+			}
+			mock.ExpectExec("CREATE INDEX CONCURRENTLY IF NOT EXISTS " + index).
+				WillReturnResult(sqlmock.NewResult(0, 0))
+			mock.ExpectExec("INSERT INTO schema_migrations \\(filename, checksum\\) VALUES \\(\\$1, \\$2\\)").
+				WithArgs(filename, sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(1, 1))
+			mock.ExpectExec("SELECT pg_advisory_unlock\\(\\$1\\)").
+				WithArgs(migrationsAdvisoryLockID).WillReturnResult(sqlmock.NewResult(0, 1))
+
+			err = applyMigrationsFS(context.Background(), db, fstest.MapFS{filename: {Data: data}})
+			require.NoError(t, err)
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
 }
 
 func TestApplyMigrationsFS_NonTransactionalMigration_LatestAPIKeyIPIndexDropsInvalidIndexBeforeRetry(t *testing.T) {

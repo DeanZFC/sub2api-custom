@@ -455,3 +455,10 @@ func TestClassifySelectionFailureError_NewReasonBreakdownStillUpgrades(t *testin
 	require.Equal(t, "rate_limit_error", got.ErrType)
 	require.False(t, got.ModelNotFound)
 }
+
+func TestFastOwnerConflict(t *testing.T) {
+	classification := classifySelectionFailureError(service.ErrOpenAIFastOwnerBound, noAccountErrorClassification{})
+	require.Equal(t, http.StatusConflict, classification.Status)
+	require.Equal(t, "fast_owner_bound", classification.ErrType)
+	require.Contains(t, classification.Message, "full conversation context")
+}

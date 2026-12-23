@@ -28,26 +28,14 @@
       </nav>
       <div :id="panelId" ref="history" :role="activeType ? 'tabpanel' : undefined" :aria-labelledby="activeType ? tabId(activeType) : undefined"
         class="min-h-0 flex-1 divide-y divide-gray-200 overflow-y-auto overscroll-contain dark:divide-dark-700">
-        <section v-if="isProbeType(activeType)" class="divide-y divide-gray-200 dark:divide-dark-700" :aria-label="typeLabel(activeType)">
-          <p v-if="activeType === 'fingerprint' && visibleProbes.length" class="px-4 py-3 text-xs text-gray-500 dark:text-dark-400 sm:px-6">
-            {{ t('channelMonitorV2.intelligence.fingerprintProbeHint') }}
-          </p>
-          <article v-for="probe in visibleProbes" :key="probe.kind + probe.finished_at" class="px-4 py-4 text-sm sm:px-6">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <time class="text-xs text-gray-500 dark:text-dark-400" :datetime="probe.finished_at">{{ formatTime(probe.finished_at) }}</time>
-              <span class="rounded-full px-2 py-0.5 text-xs font-medium" :class="probeColor(probe.status)">{{ t('channelMonitorV2.intelligence.probeStates.' + probe.kind + '.' + probe.status) }}</span>
-            </div>
-            <p v-if="probe.status === 'unknown' && !probe.pass_count && !probe.fail_count && !probe.unknown_count" class="mt-2 text-gray-500 dark:text-dark-400">
-              {{ t('channelMonitorV2.intelligence.probePrivacy') }}
-            </p>
-            <p v-else class="mt-2 text-gray-700 dark:text-gray-200">{{ t('channelMonitorV2.intelligence.probeSummary.' + probe.kind, {
-              passed: probe.pass_count, failed: probe.fail_count, unknown: probe.unknown_count,
-            }) }}</p>
-          </article>
-          <p v-if="!visibleProbes.length" class="px-4 py-6 text-sm text-gray-500 sm:px-6">
-            {{ t(probeLoadError ? 'channelMonitorV2.intelligence.probeLoadError' : 'channelMonitorV2.intelligence.noProbeHistory') }}
-          </p>
-        </section>
+        <IntelligenceProbeHistory
+          v-if="isProbeType(activeType)"
+          :key="activeType"
+          :kind="activeType"
+          :probes="visibleProbes"
+          :model="model"
+          :load-error="probeLoadError"
+        />
         <IntelligenceRoundRow
           v-for="(round, index) in visibleRounds"
           :key="round.id"
@@ -69,6 +57,7 @@ import { useI18n } from 'vue-i18n'
 import type { IntelligenceGroup, IntelligenceProbe, IntelligenceRound } from '@/api/intelligence'
 import { MONITOR_HISTORY_SLOTS } from './monitorCards'
 import Icon from '@/components/icons/Icon.vue'
+import IntelligenceProbeHistory from './IntelligenceProbeHistory.vue'
 import IntelligenceRoundRow from './IntelligenceRoundRow.vue'
 
 const props = defineProps<{
@@ -81,7 +70,7 @@ const props = defineProps<{
   refreshKey?: number
 }>()
 const emit = defineEmits<{ close: [] }>()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const title = computed(() => t('channelMonitorV2.intelligence.detailsTitle', { group: props.group.name }))
 const dialog = ref<HTMLDialogElement>()
 const history = ref<HTMLElement>()
@@ -108,19 +97,12 @@ const visibleProbes = computed(() => probes.value.filter(probe => probe.kind ===
 const visibleRounds = computed(() => props.rounds.filter(round =>
   !isProbeType(activeType.value) && (!round.types?.length || round.types.some(type => type.key === activeType.value))))
 
-function isProbeType(key?: string) { return key === 'fingerprint' || key === 'capability' }
+function isProbeType(key?: string): key is IntelligenceProbe['kind'] { return key === 'fingerprint' || key === 'capability' }
 function typeLabel(key: string) {
   if (key === 'fingerprint') return t('channelMonitorV2.intelligence.fingerprintProbe')
   if (key === 'capability') return t('channelMonitorV2.intelligence.capabilityProbe')
   return key === 'pelican' ? t('channelMonitorV2.tests.pelican') : t('channelMonitorV2.intelligence.checks.' + key)
 }
-function formatTime(value: string) { return new Date(value).toLocaleString(locale.value) }
-function probeColor(status: IntelligenceProbe['status']) {
-  return status === 'pass' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200'
-    : status === 'fail' ? 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200'
-      : 'bg-gray-100 text-gray-700 dark:bg-dark-700 dark:text-dark-200'
-}
-
 function onTabKey(event: KeyboardEvent) {
   const tabs = Array.from((event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('[role="tab"]'))
   const index = tabs.indexOf(event.target as HTMLButtonElement)
@@ -137,9 +119,18 @@ function onTabKey(event: KeyboardEvent) {
   tabs[next].focus()
   chosenType.value = types.value[next].key
 }
-onMounted(() => dialog.value?.showModal())
+function revealActiveTab() {
+  dialog.value?.querySelector('[role="tab"][aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+}
+onMounted(() => {
+  dialog.value?.showModal()
+  revealActiveTab()
+})
 watch(() => props.initialType, type => { if (type) chosenType.value = type })
-watch(activeType, () => { if (history.value) history.value.scrollTop = 0 }, { flush: 'post' })
+watch(activeType, () => {
+  if (history.value) history.value.scrollTop = 0
+  revealActiveTab()
+}, { flush: 'post' })
 function onBackdrop(e: MouseEvent) {
   if (!dialog.value || e.target !== dialog.value) return
   const box = dialog.value.getBoundingClientRect()

@@ -82,6 +82,12 @@ data: {"type":"response.completed","response":{"status":"completed","usage":{"in
 			got := runner.runIndependentProbe(context.Background(), plan, a.ID, 7, "gpt-5.4", "gpt-5.4", tc.kind)
 			require.False(t, plan.IntelligenceProbeOnly)
 			require.Equal(t, tc.want, got.Status)
+			require.Equal(t, tc.calls, got.RequestCount)
+			if tc.httpStatus == http.StatusOK {
+				require.Zero(t, got.FailedRequestCount)
+			} else {
+				require.Equal(t, tc.calls, got.FailedRequestCount)
+			}
 			require.NotEmpty(t, got.Reason)
 			require.Len(t, up.requests, tc.calls)
 			require.Zero(t, accounts.setErrorID)

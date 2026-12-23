@@ -168,9 +168,10 @@ type IntelligenceAdminState struct {
 	NextCheck   *time.Time             `json:"next_check,omitempty"`
 }
 type IntelligenceAdminOverview struct {
-	Results []IntelligenceAdminResult      `json:"results"`
-	States  []IntelligenceAdminState       `json:"states"`
-	Probes  []IntelligenceProbeAdminResult `json:"probes,omitempty"`
+	Results               []IntelligenceAdminResult                    `json:"results"`
+	States                []IntelligenceAdminState                     `json:"states"`
+	Probes                []IntelligenceProbeAdminResult               `json:"probes,omitempty"`
+	CapabilityComparisons map[string]*IntelligenceCapabilityComparison `json:"capability_comparisons,omitempty"`
 }
 type intelligenceAdminRepository interface {
 	ReleaseIntelligenceHold(context.Context, int64, int64, string, int64) error

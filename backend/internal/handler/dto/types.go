@@ -182,9 +182,10 @@ type AdminGroup struct {
 	ForceOpenAIFast        bool   `json:"force_openai_fast"`
 	ForceOpenAIServiceTier string `json:"force_openai_service_tier"`
 	ForceOpenAIUltrafast   bool   `json:"force_openai_ultrafast"`
-	// 免费加速档位是管理端计费策略。
-	FreeOpenAIFast      bool `json:"free_openai_fast"`
-	FreeOpenAIUltrafast bool `json:"free_openai_ultrafast"`
+	// 免费加速档位的计费和调度设置仅在管理端展示。
+	OpenAIFastRoutingPolicy string `json:"openai_fast_routing_policy"`
+	FreeOpenAIFast          bool   `json:"free_openai_fast"`
+	FreeOpenAIUltrafast     bool   `json:"free_openai_ultrafast"`
 
 	CacheControlEnabled bool    `json:"cache_control_enabled"`
 	CacheHitRateLimit   float64 `json:"cache_hit_rate_limit"`

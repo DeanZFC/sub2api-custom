@@ -64,7 +64,7 @@ func (s *OpenAIGatewayService) forwardAnthropicViaRawChatCompletions(
 
 	billingModel := resolveOpenAIForwardModel(account, anthropicReq.Model, defaultMappedModel)
 	upstreamModel := normalizeOpenAIModelForUpstream(account, billingModel)
-	if err := validateGPT61RawEffort(body, upstreamModel); err != nil {
+	if err := validateGPT61MessagesEffort(body, upstreamModel); err != nil {
 		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
 	}
@@ -74,6 +74,11 @@ func (s *OpenAIGatewayService) forwardAnthropicViaRawChatCompletions(
 		return nil, err
 	}
 	chatReq.Model = upstreamModel
+	// With free Fast routing the scheduler used the same beta header when
+	// choosing the account. Preserve the old conversion for other groups.
+	if account.IsOpenAI() && openAIFastRoutingPolicy(ctx) != OpenAIFastRoutingPreserve {
+		chatReq.ServiceTier = OpenAIMessagesRequestedServiceTier(c.GetHeader("anthropic-beta"))
+	}
 	if openai.IsGPT61SolModelSpelling(upstreamModel) || openai.GPT62ModelID(upstreamModel) != "" || openai.GPT63ModelID(upstreamModel) != "" {
 		chatReq.Temperature = nil
 		chatReq.TopP = nil
@@ -104,7 +109,8 @@ func (s *OpenAIGatewayService) forwardAnthropicViaRawChatCompletions(
 			chatBody = policyBody
 		}
 	}
-	if err := validateGPT61CompatRequest(chatBody, upstreamModel); err != nil {
+	chatBody, _, err = normalizeGPT61CompatRequest(ctx, chatBody, upstreamModel)
+	if err != nil {
 		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
 	}
@@ -176,6 +182,7 @@ func (s *OpenAIGatewayService) forwardAnthropicViaRawChatCompletions(
 		result, err = s.bufferChatCompletionsAsAnthropic(c, resp, account, originalModel, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime)
 	}
 	if result != nil {
+		recordGPT63MessagesThinkingPreference(result, &anthropicReq, upstreamModel)
 		result.CacheDiagnostics = wire.diagnostics(s, c)
 	}
 	return result, err

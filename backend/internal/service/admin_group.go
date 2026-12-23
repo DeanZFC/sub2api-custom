@@ -432,6 +432,18 @@ func normalizeGroupForcedOpenAIServiceTier(tier *string, fast, ultrafast bool) (
 	}
 }
 
+func resolveGroupOpenAIFastRoutingPolicy(input *string, current string) (string, error) {
+	if input == nil {
+		return current, nil
+	}
+	switch *input {
+	case OpenAIFastRoutingPreserve, OpenAIFastRoutingPreferFree, OpenAIFastRoutingFreeOnly:
+		return *input, nil
+	default:
+		return "", infraerrors.BadRequest("INVALID_OPENAI_FAST_ROUTING_POLICY", "openai_fast_routing_policy must be preserve, prefer_free, or free_only")
+	}
+}
+
 func sanitizeGroupOpenAIFast(group *Group) {
 	if group == nil || !groupSupportsOpenAIFast(group.Platform) {
 		if group != nil {
@@ -439,6 +451,7 @@ func sanitizeGroupOpenAIFast(group *Group) {
 			group.ForceOpenAIServiceTier = ""
 			group.ForceOpenAIUltrafast = false
 			group.FreeOpenAIFast = false
+			group.OpenAIFastRoutingPolicy = OpenAIFastRoutingPreserve
 			group.FreeOpenAIUltrafast = false
 		}
 	}
@@ -484,6 +497,10 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 
 	platform := NormalizeGroupPlatform(input.Platform)
 	forcedOpenAIServiceTier, forceOpenAIFast, forceOpenAIUltrafast, err := normalizeGroupForcedOpenAIServiceTier(input.ForceOpenAIServiceTier, input.ForceOpenAIFast, input.ForceOpenAIUltrafast)
+	if err != nil {
+		return nil, err
+	}
+	fastRoutingPolicy, err := resolveGroupOpenAIFastRoutingPolicy(input.OpenAIFastRoutingPolicy, OpenAIFastRoutingPreserve)
 	if err != nil {
 		return nil, err
 	}
@@ -728,6 +745,7 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 		ForceOpenAIServiceTier:          forcedOpenAIServiceTier,
 		ForceOpenAIUltrafast:            forceOpenAIUltrafast,
 		FreeOpenAIFast:                  input.FreeOpenAIFast,
+		OpenAIFastRoutingPolicy:         fastRoutingPolicy,
 		FreeOpenAIUltrafast:             input.FreeOpenAIUltrafast,
 		RequireOAuthOnly:                input.RequireOAuthOnly,
 		RequirePrivacySet:               input.RequirePrivacySet,
@@ -885,6 +903,10 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 		normalizeUpdateGroupInputForSimpleMode(input)
 	}
 
+	fastRoutingPolicy, err := resolveGroupOpenAIFastRoutingPolicy(input.OpenAIFastRoutingPolicy, group.OpenAIFastRoutingPolicyOrDefault())
+	if err != nil {
+		return nil, err
+	}
 	forcedOpenAIServiceTier := group.ForceOpenAIServiceTier
 	forceOpenAIFast, forceOpenAIUltrafast := group.ForceOpenAIFast, group.ForceOpenAIUltrafast
 	if input.ForceOpenAIServiceTier != nil || input.ForceOpenAIFast != nil || input.ForceOpenAIUltrafast != nil {
@@ -1153,6 +1175,7 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 		group.AllowLive = *input.AllowLive
 	}
 	group.ForceOpenAIServiceTier = forcedOpenAIServiceTier
+	group.OpenAIFastRoutingPolicy = fastRoutingPolicy
 	group.ForceOpenAIFast = forceOpenAIFast
 	group.ForceOpenAIUltrafast = forceOpenAIUltrafast
 

@@ -592,6 +592,101 @@ describe('intelligence monitoring policy', () => {
     expect(rows.map(row => row.get('.badge').text())).toEqual(['正常', '异常', '通过', '请求失败'])
     expect(rows[0].text()).toContain('reference analysis failed')
     expect(rows[0].get('pre').text()).toContain('"status": "unknown"')
+    expect(w.find('[data-testid=capability-comparison]').exists()).toBe(false)
+    w.unmount()
+  })
+  it('uses the full comparison for each probe, excluding unknowns from rates and self from passing peers', async () => {
+    const probe = {
+      account_id: 9, account_name: 'OpenAI', model: 'gpt-a', kind: 'capability',
+      status: 'pass', finished_at: '2026-10-27T12:00:10Z', comparison_id: 'set-a',
+    }
+    api.overview.mockResolvedValueOnce({
+      states: [], results: [],
+      probes: [
+        { ...probe, id: 1 },
+        { ...probe, id: 2, account_id: 10, status: 'fail', detail: { passed: 1, samples: 3 } },
+        { ...probe, id: 3, account_id: 11, status: 'unknown', detail: { execution_failed: true } },
+        { ...probe, id: 4, kind: 'fingerprint' },
+        { ...probe, id: 5, comparison_id: 'missing' },
+        { ...probe, id: 6, comparison_id: undefined },
+      ],
+      capability_comparisons: {
+        'set-a': {
+          source: 'workflow', mapped_model: 'gpt-b', reasoning_effort: 'high', platform: 'openai', protocol: 'chat_completions',
+          passed: 2, failed: 1, unknown: 3,
+          channels: [
+            { channel_tag_id: 7, channel_tag_name: '北区', passed: 1, failed: 0, unknown: 1 },
+            { channel_tag_id: 9, channel_tag_name: '北区', passed: 1, failed: 0, unknown: 0 },
+            { channel_tag_id: 8, passed: 0, failed: 1, unknown: 0 },
+            { passed: 0, failed: 0, unknown: 2 },
+          ],
+        },
+      },
+    })
+    const w = mount(IntelligencePolicyResults, {
+      props: { plan, refreshKey: 0 },
+      global: { plugins: [i18n()], stubs: { BaseDialog: true } },
+    })
+    await flushPromises()
+    const comparisons = w.findAll<HTMLDetailsElement>('[data-testid=capability-comparison]')
+    expect(comparisons).toHaveLength(3)
+    expect(w.text()).toContain('答对 1/3 题')
+    const [passed, failed, unknown] = comparisons
+    expect(passed.text()).toContain('通过率 66.7%（2/3）')
+    expect(passed.text()).toContain('其他通过账号 1 个')
+    expect(failed.text()).toContain('其他通过账号 2 个')
+    expect(unknown.text()).toContain('其他通过账号 2 个')
+    expect(w.find('table').exists()).toBe(false)
+    failed.element.open = true
+    await failed.trigger('toggle')
+    expect(failed.text()).toContain('监测流程 · gpt-b · high')
+    expect(failed.text()).toContain('OpenAI · Chat Completions')
+    expect(failed.text()).toContain('同一轮使用相同题目、平台、公开模型、映射模型、推理强度和请求协议')
+    expect(failed.text()).toContain('统计随本轮结果入库更新')
+    expect(failed.text()).toContain('未完成、请求失败或推迟的检测不计分，也不计入通过率')
+    expect(failed.findAll('tbody tr').map(row => row.findAll('th, td').map(cell => cell.text()))).toEqual([
+      ['全部渠道', '66.7%', '2', '1', '3'],
+      ['北区 #7', '100%', '1', '0', '1'],
+      ['北区 #9', '100%', '1', '0', '0'],
+      ['#8', '0%', '0', '1', '0'],
+      ['未标记', '—', '0', '0', '2'],
+    ])
+    expect(w.findAll('table')).toHaveLength(1)
+    w.unmount()
+  })
+  it('does not imply a passing peer for the only pass or a zero rate for ungraded comparisons', async () => {
+    const probe = {
+      account_id: 9, account_name: 'OpenAI', model: 'gpt-a', kind: 'capability',
+      finished_at: '2026-10-27T12:00:10Z',
+    }
+    const comparison = {
+      source: 'independent', mapped_model: 'gpt-a', reasoning_effort: 'default',
+      failed: 0, unknown: 1, channels: [],
+    }
+    api.overview.mockResolvedValueOnce({
+      states: [], results: [],
+      probes: [
+        { ...probe, id: 1, comparison_id: 'solo', status: 'pass' },
+        { ...probe, id: 2, comparison_id: 'ungraded', status: 'unknown' },
+      ],
+      capability_comparisons: {
+        solo: { ...comparison, passed: 1 },
+        ungraded: { ...comparison, passed: 0 },
+      },
+    })
+    const w = mount(IntelligencePolicyResults, {
+      props: { plan, refreshKey: 0 },
+      global: { plugins: [i18n()], stubs: { BaseDialog: true } },
+    })
+    await flushPromises()
+    const [solo, ungraded] = w.findAll<HTMLDetailsElement>('[data-testid=capability-comparison]')
+    expect(solo.text()).toContain('暂无其他账号通过')
+    solo.element.open = true
+    await solo.trigger('toggle')
+    expect(solo.text()).toContain('独立检测 · gpt-a · 模型默认档位')
+    expect(solo.text()).toContain('无法据此判断整体质量')
+    expect(ungraded.text()).toContain('暂无已判定答卷')
+    expect(ungraded.text()).not.toContain('%')
     w.unmount()
   })
   it('requires confirmation to release only the selected account-model hold in this plan', async () => {

@@ -322,6 +322,10 @@ func prepareNonTransactionalMigration(ctx context.Context, db migrationConnectio
 		return dropInvalidIndexIfPresent(ctx, db, usageLogsAPIKeyCostIndex)
 	case "390_qq_bot_image_usage_index_notx.sql":
 		return dropInvalidIndexIfPresent(ctx, db, "idx_usage_logs_keyless_user_request")
+	case "405_intelligence_capability_comparisons_notx.sql":
+		return dropInvalidIndexIfPresent(ctx, db, "intelligence_probe_comparison_accounts")
+	case "407_intelligence_probe_reporting_notx.sql":
+		return dropInvalidIndexIfPresent(ctx, db, "intelligence_probe_report_period")
 	default:
 		return nil
 	}

@@ -1963,14 +1963,15 @@ func normalizeOpenAIOAuthResponsesCompatibilityBody(body []byte) ([]byte, bool, 
 	return normalized, changed, nil
 }
 
-func normalizeGPT63ResponsesRequest(body []byte, model string) ([]byte, error) {
+func normalizeGPT63ResponsesRequest(body []byte, model, maxEffort string) ([]byte, error) {
 	if openai.GPT63ModelID(model) == "" {
 		return body, nil
 	}
-	if err := validateGPT61RawEffort(body, model); err != nil {
+	normalized, _, err := normalizeGPT63ReasoningEffort(body, model, maxEffort)
+	if err != nil {
 		return body, err
 	}
-	normalized, _, err := normalizeGPT6ResponsesSampling(body, model)
+	normalized, _, err = normalizeGPT6ResponsesSampling(normalized, model)
 	return normalized, err
 }
 
@@ -2863,8 +2864,8 @@ func openAIGroupForcedServiceTier(ctx context.Context, account *Account, model s
 	if ctx == nil || account == nil || account.Platform != PlatformOpenAI {
 		return ""
 	}
-	group, _ := ctx.Value(ctxkey.Group).(*Group)
-	if !IsGroupContextValid(group) || !groupSupportsOpenAIFast(group.Platform) {
+	group := openAIFastGroup(ctx)
+	if group == nil {
 		return ""
 	}
 	switch group.ForceOpenAIServiceTier {
@@ -2916,59 +2917,26 @@ func (s *OpenAIGatewayService) applyOpenAIFastPolicyToBody(ctx context.Context, 
 	if len(body) == 0 {
 		return body, nil
 	}
-	if forcedTier := openAIGroupForcedServiceTier(ctx, account, model); forcedTier != "" {
-		updated, err := sjson.SetBytes(body, "service_tier", forcedTier)
-		if err != nil {
-			return body, fmt.Errorf("force group service_tier %s on body: %w", forcedTier, err)
-		}
-		body = updated
+	raw := gjson.GetBytes(body, "service_tier").String()
+	tier, blocked := s.outboundOpenAIServiceTier(ctx, account, model, raw)
+	if blocked != nil {
+		return body, blocked
 	}
-	rawTier := gjson.GetBytes(body, "service_tier").String()
-	if rawTier == "" {
-		if s.shouldForceOpenAIFastPriorityForMissingTier(ctx, account, model) {
-			updated, err := sjson.SetBytes(body, "service_tier", OpenAIFastTierPriority)
-			if err != nil {
-				return body, fmt.Errorf("force missing service_tier priority on body: %w", err)
-			}
-			return updated, nil
-		}
+	if tier == raw {
 		return body, nil
 	}
-	normTier := normalizedOpenAIServiceTierValue(rawTier)
-	if normTier == "" {
-		return body, nil
-	}
-	action, errMsg := s.evaluateOpenAIFastPolicy(ctx, account, model, normTier)
-	switch action {
-	case BetaPolicyActionBlock:
-		msg := errMsg
-		if msg == "" {
-			msg = fmt.Sprintf("openai service_tier=%s is not allowed for model %s", normTier, model)
-		}
-		return body, &OpenAIFastBlockedError{Message: msg}
-	case BetaPolicyActionFilter:
+	if tier == "" {
 		trimmed, err := sjson.DeleteBytes(body, "service_tier")
 		if err != nil {
 			return body, fmt.Errorf("strip service_tier from body: %w", err)
 		}
 		return trimmed, nil
-	case OpenAIFastPolicyActionForcePriority:
-		updated, err := sjson.SetBytes(body, "service_tier", OpenAIFastTierPriority)
-		if err != nil {
-			return body, fmt.Errorf("force service_tier priority on body: %w", err)
-		}
-		return updated, nil
-	default:
-		// pass：把别名（如 "fast"）写回为规范值（"priority"）。
-		if normTier == rawTier {
-			return body, nil
-		}
-		updated, err := sjson.SetBytes(body, "service_tier", normTier)
-		if err != nil {
-			return body, fmt.Errorf("normalize service_tier on pass: %w", err)
-		}
-		return updated, nil
 	}
+	updated, err := sjson.SetBytes(body, "service_tier", tier)
+	if err != nil {
+		return body, fmt.Errorf("set outbound service_tier: %w", err)
+	}
+	return updated, nil
 }
 
 // writeOpenAIFastPolicyBlockedResponse writes a 403 JSON response for a
@@ -3069,58 +3037,12 @@ func (s *OpenAIGatewayService) applyOpenAIFastPolicyToWSResponseCreate(
 	if frameType != "response.create" {
 		return frame, nil, nil
 	}
-	if forcedTier := openAIGroupForcedServiceTier(ctx, account, model); forcedTier != "" {
-		updated, err := sjson.SetBytes(frame, "service_tier", forcedTier)
-		if err != nil {
-			return frame, nil, fmt.Errorf("force group service_tier %s in ws frame: %w", forcedTier, err)
-		}
-		frame = updated
+	updated, err := s.applyOpenAIFastPolicyToBody(ctx, account, model, frame)
+	var blocked *OpenAIFastBlockedError
+	if errors.As(err, &blocked) {
+		return frame, blocked, nil
 	}
-	rawTier := gjson.GetBytes(frame, "service_tier").String()
-	if rawTier == "" {
-		if s.shouldForceOpenAIFastPriorityForMissingTier(ctx, account, model) {
-			updated, err := sjson.SetBytes(frame, "service_tier", OpenAIFastTierPriority)
-			if err != nil {
-				return frame, nil, fmt.Errorf("force missing service_tier priority in ws frame: %w", err)
-			}
-			return updated, nil, nil
-		}
-		return frame, nil, nil
-	}
-	normTier := normalizedOpenAIServiceTierValue(rawTier)
-	if normTier == "" {
-		return frame, nil, nil
-	}
-	action, errMsg := s.evaluateOpenAIFastPolicy(ctx, account, model, normTier)
-	switch action {
-	case BetaPolicyActionBlock:
-		msg := errMsg
-		if msg == "" {
-			msg = fmt.Sprintf("openai service_tier=%s is not allowed for model %s", normTier, model)
-		}
-		return frame, &OpenAIFastBlockedError{Message: msg}, nil
-	case BetaPolicyActionFilter:
-		trimmed, err := sjson.DeleteBytes(frame, "service_tier")
-		if err != nil {
-			return frame, nil, fmt.Errorf("strip service_tier from ws frame: %w", err)
-		}
-		return trimmed, nil, nil
-	case OpenAIFastPolicyActionForcePriority:
-		updated, err := sjson.SetBytes(frame, "service_tier", OpenAIFastTierPriority)
-		if err != nil {
-			return frame, nil, fmt.Errorf("force service_tier priority in ws frame: %w", err)
-		}
-		return updated, nil, nil
-	default:
-		if normTier == rawTier {
-			return frame, nil, nil
-		}
-		updated, err := sjson.SetBytes(frame, "service_tier", normTier)
-		if err != nil {
-			return frame, nil, fmt.Errorf("normalize service_tier in ws frame: %w", err)
-		}
-		return updated, nil, nil
-	}
+	return updated, nil, err
 }
 
 // newOpenAIFastPolicyWSEventID returns a Realtime-style event_id for a
@@ -3569,6 +3491,61 @@ func usesLegacyOpenAIMaxEffort(model string) bool {
 	}
 }
 
+// Normalize only after resolving the upstream model and applying group rules.
+// A client that omitted effort keeps the protocol's existing default.
+func normalizeGPT61CompatRequest(ctx context.Context, body []byte, model string) ([]byte, bool, error) {
+	if openai.GPT63ModelID(model) == "" || gjson.GetBytes(body, "thinking.type").Str == "disabled" {
+		return body, false, validateGPT61CompatRequest(body, model)
+	}
+	return normalizeGPT63ReasoningEffort(body, model, openAIReasoningLimitsFromContext(ctx).maxEffort)
+}
+
+// GPT-6.3 Astra's lowest supported effort is low. Codex's "disabled" is
+// Persistent mode and must never be interpreted as a request for less reasoning.
+func normalizeGPT63ReasoningEffort(body []byte, model, maxEffort string) ([]byte, bool, error) {
+	if err := validateGPT61ModelEffortSuffix(body, model); err != nil {
+		return body, false, err
+	}
+	result := body
+	changed := false
+	normalize := func(path, effort string) error {
+		switch strings.ToLower(strings.TrimSpace(effort)) {
+		case "none", "minimal":
+			if NormalizeMaxReasoningEffort(maxEffort) == "minimal" {
+				// No supported effort fits this group. Keep the original rejection.
+				return openai.ValidateGPT63ReasoningEffort(model, effort)
+			}
+			next, err := sjson.SetBytes(result, path, "low")
+			if err != nil {
+				return fmt.Errorf("normalize %s: %w", path, err)
+			}
+			result, changed = next, true
+		}
+		return nil
+	}
+	for _, path := range []string{"reasoning.effort", "reasoning_effort", "output_config.effort"} {
+		if err := normalize(path, gjson.GetBytes(body, path).Str); err != nil {
+			return body, false, err
+		}
+	}
+	// Earlier updates form the prompt-cache prefix. Only change the active turn.
+	if idx, effort := latestResponsesInputEffort(body, recognizedResponsesEffort(model)); idx >= 0 {
+		if err := normalize(fmt.Sprintf("input.%d.reasoning.effort", idx), effort); err != nil {
+			return body, false, err
+		}
+	}
+	return result, changed, nil
+}
+
+// Astra's converted preference (including thinking.type=disabled) must first
+// pass through Messages mappings and deny rules before applying the floor.
+func validateGPT61MessagesEffort(body []byte, model string) error {
+	if openai.GPT63ModelID(model) != "" {
+		return nil
+	}
+	return validateGPT61RawEffort(body, model)
+}
+
 // validateGPT61CompatRequest validates the converted request after model
 // mapping and reasoning effort policy application.
 func validateGPT61CompatRequest(body []byte, model string) error {
@@ -3590,6 +3567,10 @@ func validateGPT61RawEffort(body []byte, model string) error {
 			return err
 		}
 	}
+	return validateGPT61ModelEffortSuffix(body, model)
+}
+
+func validateGPT61ModelEffortSuffix(body []byte, model string) error {
 	requestedModel := openai.CanonicalizeOpenAIModelAliasSpelling(gjson.GetBytes(body, "model").String())
 	for _, effort := range []string{"none", "minimal"} {
 		if strings.HasSuffix(strings.ToLower(requestedModel), "-"+effort) {

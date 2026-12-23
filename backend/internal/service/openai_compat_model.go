@@ -143,6 +143,14 @@ func openAIReasoningEffortToClaudeOutputEffort(effort string) string {
 	}
 }
 
+// The Messages bridge gives an explicit thinking disable priority over
+// output_config.effort. Keep that preference distinct from Astra's wire effort.
+func recordGPT63MessagesThinkingPreference(result *OpenAIForwardResult, req *apicompat.AnthropicRequest, upstreamModel string) {
+	if req.Thinking != nil && req.Thinking.Type == "disabled" && openai.GPT63ModelID(upstreamModel) != "" {
+		result.RequestedReasoningEffort = optionalTrimmedStringPtr("none")
+	}
+}
+
 // 协议转换后按最终上游模型恢复客户端显式指定的 max，旧模型继续使用 xhigh。
 func openAICompatAnthropicReasoningEffort(req *apicompat.AnthropicRequest, upstreamModel, convertedEffort string) string {
 	if convertedEffort == "none" {

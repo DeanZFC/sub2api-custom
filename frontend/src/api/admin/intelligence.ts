@@ -53,9 +53,24 @@ export interface IntelligenceOverview {
   results: IntelligenceObservation[]
   states: IntelligenceAccountState[]
   probes?: IntelligenceProbeObservation[]
+  capability_comparisons?: Record<string, IntelligenceCapabilityComparison>
+}
+interface CapabilityCounts {
+  passed: number
+  failed: number
+  unknown: number
+}
+export interface IntelligenceCapabilityComparison extends CapabilityCounts {
+  source: 'workflow' | 'independent'
+  platform: string
+  protocol: string
+  mapped_model: string
+  reasoning_effort: string
+  channels: Array<CapabilityCounts & { channel_tag_id?: number; channel_tag_name?: string }>
 }
 export interface IntelligenceProbeObservation {
   id: number
+  comparison_id?: string
   account_id: number
   account_name: string
   group_id: number

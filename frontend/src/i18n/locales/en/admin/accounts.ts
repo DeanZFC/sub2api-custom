@@ -817,7 +817,7 @@ export default {
           'Disabled by default. Enable only when this account\'s upstream charges OpenAI API long-context rates above the model threshold.',
         freeFastCost: 'No upstream Fast surcharge',
         freeUltrafastCost: 'No upstream UltraFast surcharge',
-        freeTierCostDesc: 'Use Standard rates for the selected tiers when recording upstream costs. Group and user pricing stay unchanged.',
+        freeTierCostDesc: 'Use Standard rates for the selected tiers when recording upstream costs. Group and user pricing stay unchanged. Free Fast routing uses “No upstream Fast surcharge” to identify eligible accounts.',
         ignoreDefaultServiceTierDowngrade: 'Ignore upstream default service tier downgrade',
         ignoreDefaultServiceTierDowngradeDesc:
           'Off by default. Only applies to custom URLs. For Codex relays that always return service_tier=default, retain outbound Fast / Ultrafast billing. Explicit flex downgrades and no-promotion rules still apply. Direct OpenAI API requests always honor actual downgrades.',

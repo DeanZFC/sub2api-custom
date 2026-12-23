@@ -151,6 +151,7 @@ docs/*
 !docs/ANTIGRAVITY_ATTRIBUTION_429.md
 !docs/agent-resource-safety.md
 !docs/openai-context-limit-errors.md
+!docs/openai-api-key-429.md
 !docs/moego-json-batching.md
 !docs/admin-api-keys.md
 !docs/mcp.md

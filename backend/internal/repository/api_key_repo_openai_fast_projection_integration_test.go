@@ -15,10 +15,13 @@ import (
 func TestGetByKeyForAuthCarriesGroupForceOpenAIFast(t *testing.T) {
 	ctx := context.Background()
 	suffix := time.Now().UnixNano()
-	group := mustCreateGroup(t, integrationEntClient, &service.Group{
+	groups := NewGroupRepository(integrationEntClient, integrationDB)
+	group := &service.Group{
 		Name: fmt.Sprintf("fast-proj-group-%d", suffix), Platform: service.PlatformOpenAI,
-		RateMultiplier: 1, ForceOpenAIFast: true, FreeOpenAIFast: true,
-	})
+		RateMultiplier: 1, ImageRateMultiplier: 1, Status: service.StatusActive, SubscriptionType: service.SubscriptionTypeStandard,
+		ForceOpenAIFast: true, FreeOpenAIFast: true, OpenAIFastRoutingPolicy: service.OpenAIFastRoutingPreferFree,
+	}
+	require.NoError(t, groups.Create(ctx, group))
 	user := mustCreateUser(t, integrationEntClient, &service.User{
 		Email: fmt.Sprintf("fast-proj-%d@example.com", suffix), Concurrency: 5,
 	})
@@ -43,6 +46,18 @@ func TestGetByKeyForAuthCarriesGroupForceOpenAIFast(t *testing.T) {
 	require.NotNil(t, got.Group)
 	require.True(t, got.Group.ForceOpenAIFast)
 	require.True(t, got.Group.FreeOpenAIFast)
+	require.Equal(t, service.OpenAIFastRoutingPreferFree, got.Group.OpenAIFastRoutingPolicy)
+
+	_, err = integrationDB.ExecContext(ctx, "DELETE FROM auth_cache_invalidation_outbox WHERE cache_key=api_key_cache_digest($1)", keyValue)
+	require.NoError(t, err)
+	group.OpenAIFastRoutingPolicy = service.OpenAIFastRoutingFreeOnly
+	require.NoError(t, groups.Update(ctx, group))
+	got, err = apiKeyRepo.GetByKeyForAuth(ctx, keyValue)
+	require.NoError(t, err)
+	require.Equal(t, service.OpenAIFastRoutingFreeOnly, got.Group.OpenAIFastRoutingPolicy)
+	var invalidations int
+	require.NoError(t, integrationDB.QueryRowContext(ctx, "SELECT COUNT(*) FROM auth_cache_invalidation_outbox WHERE cache_key=api_key_cache_digest($1)", keyValue).Scan(&invalidations))
+	require.Equal(t, 1, invalidations, "changing just the Fast routing policy must invalidate the cached group")
 }
 
 func TestGetByKeyForAuthCarriesGroupForceOpenAIUltrafast(t *testing.T) {

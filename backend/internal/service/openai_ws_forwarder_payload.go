@@ -882,6 +882,17 @@ func setOpenAIWSPayloadInputSequence(
 	return sjson.SetRawBytes(payload, "input", inputRaw)
 }
 
+// A cross-account retry re-evaluates the group's tier override and the
+// new account's policy. Keep the reconstructed input, but discard the old
+// account's tier rewrite (including a downgrade to Standard).
+func restoreOpenAIWSRetryServiceTier(retryPayload, clientPayload []byte) ([]byte, error) {
+	requested := gjson.GetBytes(clientPayload, "service_tier")
+	if !requested.Exists() {
+		return sjson.DeleteBytes(retryPayload, "service_tier")
+	}
+	return sjson.SetRawBytes(retryPayload, "service_tier", []byte(requested.Raw))
+}
+
 func buildOpenAIWSCurrentTurnRetryPayload(
 	payload []byte,
 	fullInput []json.RawMessage,

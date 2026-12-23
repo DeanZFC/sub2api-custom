@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -16,6 +17,8 @@ type scheduledTestExecutionTarget struct {
 	maxOutputTokens int
 	accountID       *int64
 	pending         *ScheduledTestResult
+	capability      *capabilitySample
+	probeSnapshot   *intelligenceProbeSnapshot
 	err             error
 }
 
@@ -219,9 +222,21 @@ func (s *ScheduledTestRunnerService) executePlanSnapshot(ctx context.Context, pl
 		logger.LegacyPrintf("service.scheduled_test_runner", "[ScheduledTestRunner] plan=%d execution snapshot error: %v", plan.ID, err)
 		return
 	}
+	// Targeted retests and artwork retries are not full comparison rounds.
+	cfg := plan.Protection.Intelligence
+	compare := cfg != nil && !plan.IntelligenceRetest && slices.ContainsFunc(cfg.Questions, func(q IntelligenceQuestion) bool {
+		return q.Kind == "capability"
+	})
 	for i, target := range targets {
 		target.pending = results[i]
 		target.pending.ExecutionLeaseOwner, target.pending.ExecutionLeaseScope = plan.ExecutionLeaseOwner, plan.ExecutionLeaseScope
+		if cfg != nil && !plan.IntelligenceRetest && target.accountID != nil {
+			account := catalog[*target.accountID]
+			target.probeSnapshot = snapshotIntelligenceProbe(account)
+			if compare {
+				target.capability = newCapabilitySample(runID, "workflow", target.plan, account, target.plan.ModelID)
+			}
+		}
 	}
 	if plan.Protection.Enabled {
 		if protection, ok := s.scheduledSvc.resultRepo.(ScheduledTestActionRoundRepository); ok {
@@ -441,6 +456,12 @@ func (s *ScheduledTestRunnerService) runExecutionTarget(ctx context.Context, tar
 	}
 	var result *ScheduledTestResult
 	if target.accountID != nil {
+		if target.probeSnapshot != nil {
+			ctx = context.WithValue(ctx, intelligenceProbeSnapshotKey{}, target.probeSnapshot)
+		}
+		if target.capability != nil {
+			ctx = context.WithValue(ctx, capabilitySampleKey{}, target.capability)
+		}
 		result = s.runAccountWithResult(withAccountTestMaxOutputTokens(ctx, target.maxOutputTokens), target.plan, id, target.prompt, target.kind, target.pending)
 	} else {
 		s.failExecutionTarget(target, fmt.Errorf("test account is unavailable"))

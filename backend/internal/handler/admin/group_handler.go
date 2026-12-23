@@ -245,6 +245,7 @@ type CreateGroupRequest struct {
 	ForceOpenAIFast             bool                                      `json:"force_openai_fast"`
 	ForceOpenAIServiceTier      *string                                   `json:"force_openai_service_tier"`
 	ForceOpenAIUltrafast        bool                                      `json:"force_openai_ultrafast"`
+	OpenAIFastRoutingPolicy     *string                                   `json:"openai_fast_routing_policy"`
 	FreeOpenAIFast              bool                                      `json:"free_openai_fast"`
 	FreeOpenAIUltrafast         bool                                      `json:"free_openai_ultrafast"`
 	RequireOAuthOnly            bool                                      `json:"require_oauth_only"`
@@ -331,6 +332,7 @@ type UpdateGroupRequest struct {
 	ForceOpenAIFast             *bool                                      `json:"force_openai_fast"`
 	ForceOpenAIServiceTier      *string                                    `json:"force_openai_service_tier"`
 	ForceOpenAIUltrafast        *bool                                      `json:"force_openai_ultrafast"`
+	OpenAIFastRoutingPolicy     *string                                    `json:"openai_fast_routing_policy"`
 	FreeOpenAIFast              *bool                                      `json:"free_openai_fast"`
 	FreeOpenAIUltrafast         *bool                                      `json:"free_openai_ultrafast"`
 	RequireOAuthOnly            *bool                                      `json:"require_oauth_only"`
@@ -772,6 +774,7 @@ func (h *GroupHandler) Create(c *gin.Context) {
 		ForceOpenAIServiceTier:          req.ForceOpenAIServiceTier,
 		ForceOpenAIUltrafast:            req.ForceOpenAIUltrafast,
 		FreeOpenAIFast:                  req.FreeOpenAIFast,
+		OpenAIFastRoutingPolicy:         req.OpenAIFastRoutingPolicy,
 		FreeOpenAIUltrafast:             req.FreeOpenAIUltrafast,
 		RequireOAuthOnly:                req.RequireOAuthOnly,
 		RequirePrivacySet:               req.RequirePrivacySet,
@@ -929,6 +932,7 @@ func (h *GroupHandler) Update(c *gin.Context) {
 		ForceOpenAIServiceTier:          req.ForceOpenAIServiceTier,
 		ForceOpenAIUltrafast:            req.ForceOpenAIUltrafast,
 		FreeOpenAIFast:                  req.FreeOpenAIFast,
+		OpenAIFastRoutingPolicy:         req.OpenAIFastRoutingPolicy,
 		FreeOpenAIUltrafast:             req.FreeOpenAIUltrafast,
 		RequireOAuthOnly:                req.RequireOAuthOnly,
 		RequirePrivacySet:               req.RequirePrivacySet,

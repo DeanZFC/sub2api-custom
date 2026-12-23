@@ -1307,6 +1307,12 @@ func (s *RateLimitService) handle429(ctx context.Context, account *Account, head
 			return
 		}
 	}
+	// 中转 Key 可能透传池内单个账号的配额，不能按该账号的重置时间暂停整个 Key。
+	// 已识别的供应商配额和显式错误规则由前面的分支处理。
+	if account.IsOpenAIApiKey() {
+		s.apply429FallbackRateLimit(ctx, account, "openai_apikey_upstream_429")
+		return
+	}
 	// 1. OpenAI 平台：优先尝试解析 x-codex-* 响应头（用于 rate_limit_exceeded）
 	if account.Platform == PlatformOpenAI {
 		persistOpenAI429PlanType(ctx, s.accountRepo, account, responseBody)

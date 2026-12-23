@@ -246,6 +246,7 @@ func (s *AccountTestService) doCNProviderAdaptiveRequest(req *http.Request, acco
 // GetAnthropicProtocolBaseURL (same resolution as real /v1/messages forwarding,
 // including per-platform defaults) and the shared API-key auth header.
 func (s *AccountTestService) testCNProviderAnthropicConnection(c *gin.Context, account *Account, modelID string, prompt string) error {
+	c.Set(accountTestProtocolKey, APIProtocolAnthropic)
 	ctx := c.Request.Context()
 
 	testModelID := strings.TrimSpace(modelID)

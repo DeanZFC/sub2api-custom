@@ -31,6 +31,7 @@ func TestOpenAIResponsesUsageReportsConfigurationUpdateEffort(t *testing.T) {
 		{"current turn", "gpt-6.1-sol", "medium", "high", "", "high"},
 		{"Astra Max", "gpt-6.3-astra", "xhigh", "max", "", "max"},
 		{"Astra capped", "gpt-6.3-astra", "low", "max", "high", "high"},
+		{"Astra minimum", "gpt-6.3-astra", "high", "none", "", "low"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const input = `[{"role":"user","content":"hello"},{"type":"configuration_update","reasoning":{"effort":%q}}]`

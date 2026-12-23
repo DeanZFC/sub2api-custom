@@ -16,12 +16,23 @@ export interface IntelligenceRound {
 export interface IntelligenceProbe {
   kind: 'fingerprint' | 'capability'
   status: 'pass' | 'fail' | 'unknown'
+  day?: string
   started_at: string
   finished_at: string
   pass_count: number
   fail_count: number
   unknown_count: number
-  state?: 'pass' | 'partial' | 'degraded' | 'unknown'
+  fingerprint?: {
+    matched_count: number
+    inconclusive_count: number
+  }
+  capability?: {
+    graded_count: number
+    candy_correct: number
+    state_correct: number
+    instructions_correct: number
+    perfect_count: number
+  }
 }
 export interface IntelligenceSample {
   model: string

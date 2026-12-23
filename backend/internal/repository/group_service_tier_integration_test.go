@@ -37,6 +37,7 @@ func TestGroupForcedServiceTierPersistenceAndAuthProjection(t *testing.T) {
 	read, err := groups.GetByID(ctx, group.ID)
 	require.NoError(t, err)
 	require.Equal(t, "ultrafast", read.ForceOpenAIServiceTier)
+	require.Equal(t, service.OpenAIFastRoutingPreserve, read.OpenAIFastRoutingPolicy)
 	auth, err := keys.GetByKeyForAuth(ctx, keyValue)
 	require.NoError(t, err)
 	require.Equal(t, "ultrafast", auth.Group.ForceOpenAIServiceTier)
@@ -54,6 +55,35 @@ func TestGroupForcedServiceTierPersistenceAndAuthProjection(t *testing.T) {
 		require.NoError(t, integrationDB.QueryRowContext(ctx, "SELECT count(*) FROM auth_cache_invalidation_outbox WHERE cache_key=api_key_cache_digest($1)", keyValue).Scan(&invalidations))
 		require.Positive(t, invalidations)
 	}
+}
+
+func TestGroupOpenAIFastRoutingPolicyMigration(t *testing.T) {
+	ctx := context.Background()
+	tx := testTx(t)
+	schema := pq.QuoteIdentifier(fmt.Sprintf("group_fast_routing_%d", time.Now().UnixNano()))
+	_, err := tx.ExecContext(ctx, "CREATE SCHEMA "+schema)
+	require.NoError(t, err)
+	_, err = tx.ExecContext(ctx, "SET LOCAL search_path TO "+schema)
+	require.NoError(t, err)
+	_, err = tx.ExecContext(ctx, `CREATE TABLE groups (id BIGINT PRIMARY KEY, free_openai_fast BOOLEAN NOT NULL);
+		INSERT INTO groups VALUES (1, TRUE), (2, FALSE);`)
+	require.NoError(t, err)
+	migration, err := migrations.FS.ReadFile("404_group_openai_fast_routing_policy.sql")
+	require.NoError(t, err)
+	_, err = tx.ExecContext(ctx, string(migration))
+	require.NoError(t, err)
+	var count int
+	require.NoError(t, tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM groups WHERE openai_fast_routing_policy='preserve'").Scan(&count))
+	require.Equal(t, 2, count)
+	_, err = tx.ExecContext(ctx, "UPDATE groups SET openai_fast_routing_policy='free_only' WHERE id=1")
+	require.NoError(t, err)
+	_, err = tx.ExecContext(ctx, string(migration))
+	require.NoError(t, err)
+	var policy string
+	require.NoError(t, tx.QueryRowContext(ctx, "SELECT openai_fast_routing_policy FROM groups WHERE id=1").Scan(&policy))
+	require.Equal(t, service.OpenAIFastRoutingFreeOnly, policy)
+	_, err = tx.ExecContext(ctx, "UPDATE groups SET openai_fast_routing_policy='invalid' WHERE id=1")
+	require.Error(t, err)
 }
 
 func TestGroupForcedServiceTierMigrationBackfillAndIdempotency(t *testing.T) {

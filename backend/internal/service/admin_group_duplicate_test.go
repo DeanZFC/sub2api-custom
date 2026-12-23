@@ -168,6 +168,7 @@ func TestDuplicateGroupCopiesConfigurationDeeplyAndResetsRuntimeState(t *testing
 		AllowLive:                       true,
 		ForceOpenAIFast:                 true,
 		FreeOpenAIFast:                  true,
+		OpenAIFastRoutingPolicy:         OpenAIFastRoutingPreferFree,
 		FreeOpenAIUltrafast:             true,
 		CacheControlEnabled:             true,
 		CacheHitRateLimit:               79.95,
@@ -222,6 +223,7 @@ func TestDuplicateGroupCopiesConfigurationDeeplyAndResetsRuntimeState(t *testing
 	require.Equal(t, source.ForceOpenAIFast, duplicate.ForceOpenAIFast)
 	require.Equal(t, source.ForceOpenAIUltrafast, duplicate.ForceOpenAIUltrafast)
 	require.Equal(t, source.FreeOpenAIFast, duplicate.FreeOpenAIFast)
+	require.Equal(t, source.OpenAIFastRoutingPolicy, duplicate.OpenAIFastRoutingPolicy)
 	require.Equal(t, source.FreeOpenAIUltrafast, duplicate.FreeOpenAIUltrafast)
 	require.Equal(t, source.CacheControlEnabled, duplicate.CacheControlEnabled)
 	require.Equal(t, source.CacheHitRateLimit, duplicate.CacheHitRateLimit)

@@ -1170,11 +1170,11 @@ export default {
       },
       rateLimit429Cooldown: {
         title: '429 默认回避',
-        description: '配置上游返回 429 且没有明确重置时间时的默认账号回避策略',
+        description: '上游返回 429 且缺少可信的配额重置时间时，按此设置暂停账号调度。',
         enabled: '启用 429 默认回避',
-        enabledHint: '收到无重置时间的 429 时暂停该账号调度，冷却后自动恢复',
+        enabledHint: '普通 OpenAI API Key 即使收到中转透传的配额重置时间，也使用此设置。关闭后不新增默认回避。',
         cooldownSeconds: '回避时长（秒）',
-        cooldownSecondsHint: '默认回避持续时间（1-7200 秒）；上游返回明确 reset 时仍优先使用上游时间',
+        cooldownSecondsHint: '可设置 1–7200 秒，默认 5 秒。OAuth、Setup Token 和已识别供应商仍优先使用各自的配额规则。',
         saved: '429 默认回避设置保存成功',
         saveFailed: '保存 429 默认回避设置失败'
       },

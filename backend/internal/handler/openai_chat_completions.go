@@ -100,7 +100,8 @@ func (h *OpenAIGatewayHandler) chatCompletions(c *gin.Context, probe *service.Gr
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", invalidStreamFieldTypeMessage)
 		return
 	}
-	if _, err := service.ValidateOpenAIServiceTierField(body); err != nil {
+	requestedTier, err := service.ValidateOpenAIServiceTierField(body)
+	if err != nil {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return
 	}
@@ -190,7 +191,7 @@ func (h *OpenAIGatewayHandler) chatCompletions(c *gin.Context, probe *service.Gr
 
 	// 分组利润控制：chat completions 文本入口请求级装门并固定 pricingAt。
 	ccPricingCtx, pricingAt := h.gatewayService.WithOpenAIRequestPricingContext(c.Request.Context(), apiKey.GroupID)
-	c.Request = c.Request.WithContext(ccPricingCtx)
+	c.Request = c.Request.WithContext(service.WithOpenAIRequestedServiceTier(ccPricingCtx, strings.Clone(requestedTier)))
 
 	// composite 账号池 per-attempt 平台策略状态：被配额/渠道限制拒绝的平台记入
 	// deniedPlatforms，重选时以 filtered candidate ctx 传 selector 做整平台 mask；

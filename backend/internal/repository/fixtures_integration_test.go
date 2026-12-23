@@ -94,6 +94,7 @@ func mustCreateGroup(t *testing.T, client *dbent.Client, g *service.Group) *serv
 		SetForceOpenaiServiceTier(g.ForceOpenAIServiceTier).
 		SetForceOpenaiUltrafast(g.ForceOpenAIUltrafast).
 		SetFreeOpenaiFast(g.FreeOpenAIFast).
+		SetOpenaiFastRoutingPolicy(g.OpenAIFastRoutingPolicyOrDefault()).
 		SetFreeOpenaiUltrafast(g.FreeOpenAIUltrafast).
 		SetModelAllowlist(service.DomainGroupModelAllowlist(g.ModelAllowlist)).
 		SetCodexModelsManifestConfig(g.CodexModelsManifestConfig).

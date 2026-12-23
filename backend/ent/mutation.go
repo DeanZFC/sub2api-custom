@@ -23021,6 +23021,7 @@ type GroupMutation struct {
 	force_openai_service_tier               *string
 	force_openai_ultrafast                  *bool
 	free_openai_fast                        *bool
+	openai_fast_routing_policy              *string
 	free_openai_ultrafast                   *bool
 	require_oauth_only                      *bool
 	require_privacy_set                     *bool
@@ -26210,6 +26211,42 @@ func (m *GroupMutation) ResetFreeOpenaiFast() {
 	m.free_openai_fast = nil
 }
 
+// SetOpenaiFastRoutingPolicy sets the "openai_fast_routing_policy" field.
+func (m *GroupMutation) SetOpenaiFastRoutingPolicy(s string) {
+	m.openai_fast_routing_policy = &s
+}
+
+// OpenaiFastRoutingPolicy returns the value of the "openai_fast_routing_policy" field in the mutation.
+func (m *GroupMutation) OpenaiFastRoutingPolicy() (r string, exists bool) {
+	v := m.openai_fast_routing_policy
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOpenaiFastRoutingPolicy returns the old "openai_fast_routing_policy" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldOpenaiFastRoutingPolicy(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOpenaiFastRoutingPolicy is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOpenaiFastRoutingPolicy requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOpenaiFastRoutingPolicy: %w", err)
+	}
+	return oldValue.OpenaiFastRoutingPolicy, nil
+}
+
+// ResetOpenaiFastRoutingPolicy resets all changes to the "openai_fast_routing_policy" field.
+func (m *GroupMutation) ResetOpenaiFastRoutingPolicy() {
+	m.openai_fast_routing_policy = nil
+}
+
 // SetFreeOpenaiUltrafast sets the "free_openai_ultrafast" field.
 func (m *GroupMutation) SetFreeOpenaiUltrafast(b bool) {
 	m.free_openai_ultrafast = &b
@@ -27349,7 +27386,7 @@ func (m *GroupMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *GroupMutation) Fields() []string {
-	fields := make([]string, 0, 77)
+	fields := make([]string, 0, 78)
 	if m.created_at != nil {
 		fields = append(fields, group.FieldCreatedAt)
 	}
@@ -27530,6 +27567,9 @@ func (m *GroupMutation) Fields() []string {
 	if m.free_openai_fast != nil {
 		fields = append(fields, group.FieldFreeOpenaiFast)
 	}
+	if m.openai_fast_routing_policy != nil {
+		fields = append(fields, group.FieldOpenaiFastRoutingPolicy)
+	}
 	if m.free_openai_ultrafast != nil {
 		fields = append(fields, group.FieldFreeOpenaiUltrafast)
 	}
@@ -27709,6 +27749,8 @@ func (m *GroupMutation) Field(name string) (ent.Value, bool) {
 		return m.ForceOpenaiUltrafast()
 	case group.FieldFreeOpenaiFast:
 		return m.FreeOpenaiFast()
+	case group.FieldOpenaiFastRoutingPolicy:
+		return m.OpenaiFastRoutingPolicy()
 	case group.FieldFreeOpenaiUltrafast:
 		return m.FreeOpenaiUltrafast()
 	case group.FieldRequireOauthOnly:
@@ -27872,6 +27914,8 @@ func (m *GroupMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldForceOpenaiUltrafast(ctx)
 	case group.FieldFreeOpenaiFast:
 		return m.OldFreeOpenaiFast(ctx)
+	case group.FieldOpenaiFastRoutingPolicy:
+		return m.OldOpenaiFastRoutingPolicy(ctx)
 	case group.FieldFreeOpenaiUltrafast:
 		return m.OldFreeOpenaiUltrafast(ctx)
 	case group.FieldRequireOauthOnly:
@@ -28334,6 +28378,13 @@ func (m *GroupMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetFreeOpenaiFast(v)
+		return nil
+	case group.FieldOpenaiFastRoutingPolicy:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOpenaiFastRoutingPolicy(v)
 		return nil
 	case group.FieldFreeOpenaiUltrafast:
 		v, ok := value.(bool)
@@ -29204,6 +29255,9 @@ func (m *GroupMutation) ResetField(name string) error {
 		return nil
 	case group.FieldFreeOpenaiFast:
 		m.ResetFreeOpenaiFast()
+		return nil
+	case group.FieldOpenaiFastRoutingPolicy:
+		m.ResetOpenaiFastRoutingPolicy()
 		return nil
 	case group.FieldFreeOpenaiUltrafast:
 		m.ResetFreeOpenaiUltrafast()

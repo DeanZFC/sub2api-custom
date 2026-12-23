@@ -1371,7 +1371,7 @@ func (s *OpenAIGatewayService) prepareOpenAIVideoTurnPayload(
 		working = patched
 	}
 
-	normalizedGPT63, err := normalizeGPT63ResponsesRequest(working, upstreamModel)
+	normalizedGPT63, err := normalizeGPT63ResponsesRequest(working, upstreamModel, openAIReasoningLimitsFromContext(ctx).maxEffort)
 	if err != nil {
 		return nil, "", nil, nil, err
 	}
@@ -1452,31 +1452,16 @@ func (s *OpenAIGatewayService) prepareOpenAIVideoTurnPayload(
 	delete(decoded, "previous_response_id")
 
 	rawTier, _ := decoded["service_tier"].(string)
-	rawTier = strings.TrimSpace(rawTier)
-	if forcedTier := openAIGroupForcedServiceTier(ctx, account, finalModel); forcedTier != "" {
-		rawTier = forcedTier
-		decoded["service_tier"] = forcedTier
+	outboundTier, blocked := s.outboundOpenAIServiceTier(ctx, account, finalModel, rawTier)
+	if blocked != nil {
+		return nil, "", nil, nil, blocked
 	}
-	if rawTier != "" {
-		if normTier := normalizedOpenAIServiceTierValue(rawTier); normTier != "" {
-			action, errMsg := s.evaluateOpenAIFastPolicy(ctx, account, finalModel, normTier)
-			switch action {
-			case BetaPolicyActionBlock:
-				msg := errMsg
-				if msg == "" {
-					msg = fmt.Sprintf("openai service_tier=%s is not allowed for model %s", normTier, finalModel)
-				}
-				return nil, "", nil, nil, &OpenAIFastBlockedError{Message: msg}
-			case BetaPolicyActionFilter:
-				delete(decoded, "service_tier")
-			case OpenAIFastPolicyActionForcePriority:
-				decoded["service_tier"] = OpenAIFastTierPriority
-			default:
-				decoded["service_tier"] = normTier
-			}
+	if outboundTier != rawTier {
+		if outboundTier == "" {
+			delete(decoded, "service_tier")
+		} else {
+			decoded["service_tier"] = outboundTier
 		}
-	} else if s.shouldForceOpenAIFastPriorityForMissingTier(ctx, account, finalModel) {
-		decoded["service_tier"] = OpenAIFastTierPriority
 	}
 
 	if input, ok := decoded["input"].([]any); ok {

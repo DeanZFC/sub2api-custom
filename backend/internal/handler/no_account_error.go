@@ -72,6 +72,9 @@ func classifySelectionFailureError(err error, fallback noAccountErrorClassificat
 		status, code, message, _ := billingErrorDetails(admission.Cause)
 		return noAccountErrorClassification{Status: status, ErrType: code, Message: message}
 	}
+	if errors.Is(err, service.ErrOpenAIFastOwnerBound) {
+		return noAccountErrorClassification{Status: http.StatusConflict, ErrType: "fast_owner_bound", Message: "This conversation cannot continue with Fast on its current account. Start a new request with full conversation context."}
+	}
 	if errors.Is(err, service.ErrStrictFailoverOwnerBound) {
 		return noAccountErrorClassification{Status: http.StatusConflict, ErrType: "strict_failover_owner_bound", Message: "This continuation belongs to an account outside the active priority tier. Start a new request with full conversation context."}
 	}

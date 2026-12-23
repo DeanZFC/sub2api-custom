@@ -138,7 +138,7 @@ func (s *OpenAIGatewayService) prepareOpenAIAPIKeyVideoReadPayload(
 		policyModel = firstNonEmpty(upstreamModel, originalModel)
 	}
 
-	normalizedGPT63, err := normalizeGPT63ResponsesRequest(working, policyModel)
+	normalizedGPT63, err := normalizeGPT63ResponsesRequest(working, policyModel, openAIReasoningLimitsFromContext(ctx).maxEffort)
 	if err != nil {
 		return nil, "", nil, nil, "", err
 	}

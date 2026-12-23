@@ -16,6 +16,13 @@ type GroupCodexModelsManifestConfig = domain.GroupCodexModelsManifestConfig
 type ReasoningEffortMapping = domain.ReasoningEffortMapping
 type StrictFailoverConfig = domain.StrictFailoverConfig
 
+// 免费 Fast 的调度策略只作用于最终选用 priority 档的请求。
+const (
+	OpenAIFastRoutingPreserve   = "preserve"
+	OpenAIFastRoutingPreferFree = "prefer_free"
+	OpenAIFastRoutingFreeOnly   = "free_only"
+)
+
 type Group struct {
 	StrictFailover StrictFailoverConfig
 	ID             int64
@@ -110,6 +117,7 @@ type Group struct {
 	ForceOpenAIFast             bool   // 强制 OpenAI 网关请求使用 service_tier=priority
 	ForceOpenAIServiceTier      string // Forced OpenAI tier: empty, priority, or ultrafast.
 	FreeOpenAIFast              bool   // OpenAI Fast 请求按 Standard 价格向用户计费
+	OpenAIFastRoutingPolicy     string // 免费 Fast 开启时生效，空值等同于 preserve
 	FreeOpenAIUltrafast         bool   // OpenAI Ultra Fast 请求按 Standard 价格向用户计费
 	RequireOAuthOnly            bool   // 仅允许非 apikey 类型账号关联（OpenAI/Antigravity/Anthropic/Gemini）
 	RequirePrivacySet           bool   // 调度时仅允许 privacy 已成功设置的账号（OpenAI/Antigravity/Anthropic/Gemini）
@@ -155,6 +163,26 @@ type Group struct {
 	AccountCount            int64
 	ActiveAccountCount      int64
 	RateLimitedAccountCount int64
+}
+
+// OpenAIFastRoutingPolicyOrDefault returns the stored setting, even while
+// free Fast is disabled. Groups created outside the admin API can omit it.
+func (g *Group) OpenAIFastRoutingPolicyOrDefault() string {
+	if g.OpenAIFastRoutingPolicy == "" {
+		return OpenAIFastRoutingPreserve
+	}
+	return g.OpenAIFastRoutingPolicy
+}
+
+// EffectiveOpenAIFastRoutingPolicy returns the active policy for the group.
+func (g *Group) EffectiveOpenAIFastRoutingPolicy() string {
+	if g != nil && g.FreeOpenAIFast && groupSupportsOpenAIFast(g.Platform) {
+		switch g.OpenAIFastRoutingPolicy {
+		case OpenAIFastRoutingPreferFree, OpenAIFastRoutingFreeOnly:
+			return g.OpenAIFastRoutingPolicy
+		}
+	}
+	return OpenAIFastRoutingPreserve
 }
 
 // IsGroupBindableInSimpleMode is the shared policy for groups that may be

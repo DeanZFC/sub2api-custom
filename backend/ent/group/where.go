@@ -325,6 +325,11 @@ func FreeOpenaiFast(v bool) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldFreeOpenaiFast, v))
 }
 
+// OpenaiFastRoutingPolicy applies equality check predicate on the "openai_fast_routing_policy" field. It's identical to OpenaiFastRoutingPolicyEQ.
+func OpenaiFastRoutingPolicy(v string) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldOpenaiFastRoutingPolicy, v))
+}
+
 // FreeOpenaiUltrafast applies equality check predicate on the "free_openai_ultrafast" field. It's identical to FreeOpenaiUltrafastEQ.
 func FreeOpenaiUltrafast(v bool) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldFreeOpenaiUltrafast, v))
@@ -2533,6 +2538,71 @@ func FreeOpenaiFastEQ(v bool) predicate.Group {
 // FreeOpenaiFastNEQ applies the NEQ predicate on the "free_openai_fast" field.
 func FreeOpenaiFastNEQ(v bool) predicate.Group {
 	return predicate.Group(sql.FieldNEQ(FieldFreeOpenaiFast, v))
+}
+
+// OpenaiFastRoutingPolicyEQ applies the EQ predicate on the "openai_fast_routing_policy" field.
+func OpenaiFastRoutingPolicyEQ(v string) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldOpenaiFastRoutingPolicy, v))
+}
+
+// OpenaiFastRoutingPolicyNEQ applies the NEQ predicate on the "openai_fast_routing_policy" field.
+func OpenaiFastRoutingPolicyNEQ(v string) predicate.Group {
+	return predicate.Group(sql.FieldNEQ(FieldOpenaiFastRoutingPolicy, v))
+}
+
+// OpenaiFastRoutingPolicyIn applies the In predicate on the "openai_fast_routing_policy" field.
+func OpenaiFastRoutingPolicyIn(vs ...string) predicate.Group {
+	return predicate.Group(sql.FieldIn(FieldOpenaiFastRoutingPolicy, vs...))
+}
+
+// OpenaiFastRoutingPolicyNotIn applies the NotIn predicate on the "openai_fast_routing_policy" field.
+func OpenaiFastRoutingPolicyNotIn(vs ...string) predicate.Group {
+	return predicate.Group(sql.FieldNotIn(FieldOpenaiFastRoutingPolicy, vs...))
+}
+
+// OpenaiFastRoutingPolicyGT applies the GT predicate on the "openai_fast_routing_policy" field.
+func OpenaiFastRoutingPolicyGT(v string) predicate.Group {
+	return predicate.Group(sql.FieldGT(FieldOpenaiFastRoutingPolicy, v))
+}
+
+// OpenaiFastRoutingPolicyGTE applies the GTE predicate on the "openai_fast_routing_policy" field.
+func OpenaiFastRoutingPolicyGTE(v string) predicate.Group {
+	return predicate.Group(sql.FieldGTE(FieldOpenaiFastRoutingPolicy, v))
+}
+
+// OpenaiFastRoutingPolicyLT applies the LT predicate on the "openai_fast_routing_policy" field.
+func OpenaiFastRoutingPolicyLT(v string) predicate.Group {
+	return predicate.Group(sql.FieldLT(FieldOpenaiFastRoutingPolicy, v))
+}
+
+// OpenaiFastRoutingPolicyLTE applies the LTE predicate on the "openai_fast_routing_policy" field.
+func OpenaiFastRoutingPolicyLTE(v string) predicate.Group {
+	return predicate.Group(sql.FieldLTE(FieldOpenaiFastRoutingPolicy, v))
+}
+
+// OpenaiFastRoutingPolicyContains applies the Contains predicate on the "openai_fast_routing_policy" field.
+func OpenaiFastRoutingPolicyContains(v string) predicate.Group {
+	return predicate.Group(sql.FieldContains(FieldOpenaiFastRoutingPolicy, v))
+}
+
+// OpenaiFastRoutingPolicyHasPrefix applies the HasPrefix predicate on the "openai_fast_routing_policy" field.
+func OpenaiFastRoutingPolicyHasPrefix(v string) predicate.Group {
+	return predicate.Group(sql.FieldHasPrefix(FieldOpenaiFastRoutingPolicy, v))
+}
+
+// OpenaiFastRoutingPolicyHasSuffix applies the HasSuffix predicate on the "openai_fast_routing_policy" field.
+func OpenaiFastRoutingPolicyHasSuffix(v string) predicate.Group {
+	return predicate.Group(sql.FieldHasSuffix(FieldOpenaiFastRoutingPolicy, v))
+}
+
+// OpenaiFastRoutingPolicyEqualFold applies the EqualFold predicate on the "openai_fast_routing_policy" field.
+func OpenaiFastRoutingPolicyEqualFold(v string) predicate.Group {
+	return predicate.Group(sql.FieldEqualFold(FieldOpenaiFastRoutingPolicy, v))
+}
+
+// OpenaiFastRoutingPolicyContainsFold applies the ContainsFold predicate on the "openai_fast_routing_policy" field.
+func OpenaiFastRoutingPolicyContainsFold(v string) predicate.Group {
+	return predicate.Group(sql.FieldContainsFold(FieldOpenaiFastRoutingPolicy, v))
 }
 
 // FreeOpenaiUltrafastEQ applies the EQ predicate on the "free_openai_ultrafast" field.

@@ -41,6 +41,10 @@ func (channelTagAuthUsage) GetChannelTagUsage(context.Context, usagestats.UsageL
 	return []service.ChannelTagUsage{{ChannelTagID: 173, Requests: 3}}, nil
 }
 
+func (channelTagAuthUsage) GetChannelTagQuality(context.Context, service.ChannelTagQualityFilter) (*service.ChannelTagQualityReport, error) {
+	return &service.ChannelTagQualityReport{Items: []service.ChannelTagQualityRow{{ChannelTagID: 173, Graded: 3}}}, nil
+}
+
 func TestChannelTagRoutesRequireAdminJWT(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	cfg := &config.Config{JWT: config.JWTConfig{Secret: "channel-tag-route-test", ExpireHour: 1}}
@@ -72,7 +76,9 @@ func TestChannelTagRoutesRequireAdminJWT(t *testing.T) {
 		return rec
 	}
 	user := tokenFor(2)
+	const quality = "GET /usage/channel-tag-quality?start_date=2026-01-01&end_date=2026-02-01&timezone=UTC"
 	for _, route := range []string{
+		quality, quality + "&channel_tag_id=0&breakdown=accounts",
 		"GET /channel-tags", "POST /channel-tags", "PUT /channel-tags/1", "DELETE /channel-tags/1", "POST /channel-tags/assign",
 		"GET /usage/channel-tags", "GET /usage/channel-tags?channel_tag_id=0&breakdown=accounts",
 		"GET /usage/channel-tag-backfills", "POST /usage/channel-tag-backfills", "POST /usage/channel-tag-backfills/1/revoke",
@@ -86,4 +92,8 @@ func TestChannelTagRoutesRequireAdminJWT(t *testing.T) {
 	allowed := call("GET /usage/channel-tags", tokenFor(1))
 	require.Equal(t, 200, allowed.Code, allowed.Body.String())
 	require.Contains(t, allowed.Body.String(), `"channel_tag_id":173`)
+	allowed = call(quality, tokenFor(1))
+	require.Equal(t, 200, allowed.Code, allowed.Body.String())
+	require.Contains(t, allowed.Body.String(), `"graded":3`)
+	require.Equal(t, "private, no-store", allowed.Header().Get("Cache-Control"))
 }

@@ -16,7 +16,11 @@ func TestAPIKeyAuthSnapshotGroupForceOpenAIFastRoundtrip(t *testing.T) {
 		Group: &Group{
 			ID: groupID, Name: "fast-roundtrip", Platform: PlatformOpenAI, Status: StatusActive,
 			Hydrated: true, ForceOpenAIFast: true, FreeOpenAIFast: true,
+			OpenAIFastRoutingPolicy: OpenAIFastRoutingPreferFree,
 		},
+		FallbackGroupID: new(int64(53)),
+		FallbackGroup: &Group{ID: 53, Platform: PlatformComposite, Status: StatusActive, Hydrated: true,
+			FreeOpenAIFast: true, OpenAIFastRoutingPolicy: OpenAIFastRoutingFreeOnly},
 	}
 	svc := &APIKeyService{}
 
@@ -32,7 +36,14 @@ func TestAPIKeyAuthSnapshotGroupForceOpenAIFastRoundtrip(t *testing.T) {
 	require.True(t, materialized.Group.Hydrated)
 	require.True(t, materialized.Group.ForceOpenAIFast)
 	require.True(t, materialized.Group.FreeOpenAIFast)
+	require.Equal(t, OpenAIFastRoutingPreferFree, materialized.Group.OpenAIFastRoutingPolicy)
+	require.NotNil(t, materialized.FallbackGroup)
+	require.Equal(t, OpenAIFastRoutingFreeOnly, materialized.FallbackGroup.OpenAIFastRoutingPolicy)
 	require.Equal(t, apiKeyAuthSnapshotVersion, cached.Snapshot.Version)
+	cached.Snapshot.Version = 36 // did not carry Fast routing policy
+	_, used, err = svc.applyAuthCacheEntry(apiKey.Key, &cached)
+	require.NoError(t, err)
+	require.False(t, used)
 }
 
 func TestAPIKeyAuthSnapshotGroupUltrafastRoundtrip(t *testing.T) {

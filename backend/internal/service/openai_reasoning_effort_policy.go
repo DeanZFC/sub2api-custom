@@ -663,12 +663,16 @@ func applyOpenAIWSReasoningEffortPolicy(payload []byte, hooks *OpenAIWSIngressHo
 // Persistent mode ("disabled") once the frame's effective model is resolved
 // (after session-model inheritance or channel/account model_mapping).
 func enforceOpenAIWSGPT63PersistentCeiling(payload []byte, model string, hooks *OpenAIWSIngressHooks) ([]byte, error) {
-	normalized, err := normalizeGPT63ResponsesRequest(payload, model)
+	var maxEffort string
+	if hooks != nil {
+		maxEffort = hooks.MaxReasoningEffort
+	}
+	normalized, err := normalizeGPT63ResponsesRequest(payload, model, maxEffort)
 	if err != nil {
 		return payload, err
 	}
 	payload = normalized
-	if hooks == nil || strings.TrimSpace(hooks.MaxReasoningEffort) == "" || openai.GPT63ModelID(model) == "" {
+	if strings.TrimSpace(maxEffort) == "" || openai.GPT63ModelID(model) == "" {
 		return payload, nil
 	}
 	capped, changed, err := applyReasoningEffortPolicy(payload, model, hooks.MaxReasoningEffort, nil, hooks.MaxReasoningEffortOverLimit, true)
@@ -689,19 +693,26 @@ func enforceOpenAIGPT63PersistentCeilingFromContext(ctx context.Context, account
 	if account == nil || account.Platform != PlatformOpenAI || openai.GPT63ModelID(upstreamModel) == "" {
 		return body, false, nil
 	}
-	maxEffort, overLimit := "", ""
-	if ctx != nil {
-		if policy, ok := ctx.Value(openAIReasoningEffortPolicyContextKey{}).(openAIReasoningEffortPolicy); ok {
-			maxEffort, overLimit = policy.maxEffort, policy.overLimit
-		} else if group, _ := ctx.Value(ctxkey.Group).(*Group); IsGroupContextValid(group) &&
-			(group.Platform == PlatformOpenAI || group.Platform == PlatformComposite || group.Platform == PlatformAnthropic) {
-			maxEffort, overLimit = group.MaxReasoningEffort, group.MaxReasoningEffortOverLimit
-		}
-	}
-	if strings.TrimSpace(maxEffort) == "" {
+	policy := openAIReasoningLimitsFromContext(ctx)
+	if strings.TrimSpace(policy.maxEffort) == "" {
 		return body, false, nil
 	}
-	return applyReasoningEffortPolicy(body, upstreamModel, maxEffort, nil, overLimit, true)
+	return applyReasoningEffortPolicy(body, upstreamModel, policy.maxEffort, nil, policy.overLimit, true)
+}
+
+// Messages binds a per-request policy, while Chat and Responses normally carry
+// the authenticated group. Never run the group's mappings a second time here.
+func openAIReasoningLimitsFromContext(ctx context.Context) openAIReasoningEffortPolicy {
+	if ctx != nil {
+		if policy, ok := ctx.Value(openAIReasoningEffortPolicyContextKey{}).(openAIReasoningEffortPolicy); ok {
+			return policy
+		}
+		if group, _ := ctx.Value(ctxkey.Group).(*Group); IsGroupContextValid(group) &&
+			(group.Platform == PlatformOpenAI || group.Platform == PlatformComposite || group.Platform == PlatformAnthropic) {
+			return openAIReasoningEffortPolicy{maxEffort: group.MaxReasoningEffort, overLimit: group.MaxReasoningEffortOverLimit}
+		}
+	}
+	return openAIReasoningEffortPolicy{}
 }
 
 // ApplyOpenAIReasoningEffortPolicy is retained for OpenAI forwarding callers.

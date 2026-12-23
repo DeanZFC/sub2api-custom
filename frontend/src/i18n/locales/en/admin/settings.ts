@@ -1176,11 +1176,11 @@ export default {
       },
       rateLimit429Cooldown: {
         title: '429 Default Cooldown',
-        description: 'Configure the default account cooldown when upstream returns 429 without an explicit reset time',
+        description: 'Pause scheduling when an upstream 429 has no reliable quota reset time.',
         enabled: 'Enable 429 Default Cooldown',
-        enabledHint: 'Pause account scheduling when a 429 has no reset time, then auto-recover after cooldown',
+        enabledHint: 'Ordinary OpenAI API keys use this setting even when a relay reports a quota reset time. Disable it to skip new default cooldowns.',
         cooldownSeconds: 'Cooldown Duration (seconds)',
-        cooldownSecondsHint: 'Default cooldown duration (1-7200 seconds); explicit upstream reset times still take precedence',
+        cooldownSecondsHint: 'Set 1–7200 seconds. The default is 5 seconds. OAuth, Setup Token and recognized providers retain their own quota rules.',
         saved: '429 default cooldown settings saved',
         saveFailed: 'Failed to save 429 default cooldown settings'
       },

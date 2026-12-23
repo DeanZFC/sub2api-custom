@@ -633,6 +633,7 @@ func (s *AccountTestService) testModelRoutedAccountConnection(c *gin.Context, ac
 // native Responses endpoint (the same probe the adaptive path uses, including
 // the stateless body normalization). Shared by OpenCode Go and Ollama Cloud.
 func (s *AccountTestService) testNativeResponsesConnection(c *gin.Context, account *Account, testModelID, prompt string) error {
+	c.Set(accountTestProtocolKey, APIProtocolResponses)
 	authToken := strings.TrimSpace(account.GetOpenAIProtocolAPIKey())
 	if authToken == "" {
 		return s.sendErrorAndEnd(c, "No API key available")
@@ -1123,6 +1124,7 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	// A standard Platform API connectivity test must not identify as Codex:
 	// an organization can have Responses access without Codex API-key access.
 	officialAPIKey := credentialAccount.IsOpenAIApiKey() && isOfficialOpenAIModelsBaseURL(apiURL)
+	c.Set(accountTestProtocolKey, APIProtocolResponses)
 	payload := createOpenAITestPayload(upstreamTestModelID, isOAuth, prompt)
 	if officialAPIKey {
 		delete(payload, "instructions")
@@ -1253,7 +1255,7 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	// A diagnostic must not overwrite the account's live quota or cooldown.
 	plan, _ := ctx.Value(scheduledTestPlanContextKey{}).(*ScheduledTestPlan)
 	independentProbe := plan != nil && plan.IntelligenceProbeOnly
-	if !independentProbe && isOAuth && !account.IsOpenAISIWC() && s.accountRepo != nil {
+	if !independentProbe && isOAuth && !account.IsShadow() && !account.IsOpenAISIWC() && s.accountRepo != nil {
 		if updates, err := extractOpenAICodexProbeUpdates(resp); err == nil && len(updates) > 0 {
 			_ = s.accountRepo.UpdateExtra(ctx, account.ID, updates)
 			mergeAccountExtra(account, updates)
@@ -2437,6 +2439,7 @@ func (s *AccountTestService) testOpenAIChatCompletionsConnection(
 	authToken string,
 ) error {
 	ctx := c.Request.Context()
+	c.Set(accountTestProtocolKey, APIProtocolChatCompletions)
 	apiURL := buildOpenAIChatCompletionsURL(normalizedBaseURL)
 
 	c.Writer.Header().Set("Content-Type", "text/event-stream")
@@ -2677,8 +2680,10 @@ func (s *AccountTestService) testOpenAICompactConnection(c *gin.Context, account
 	compactionFound := openAICompactProbeFoundCompactionItem(body)
 	if s.accountRepo != nil {
 		updates := buildOpenAICompactProbeExtraUpdates(resp, body, nil, compactionFound, time.Now())
-		if codexUpdates, err := extractOpenAICodexProbeUpdates(resp); err == nil && len(codexUpdates) > 0 {
-			updates = mergeExtraUpdates(updates, codexUpdates)
+		if isOAuth && !account.IsShadow() {
+			if codexUpdates, err := extractOpenAICodexProbeUpdates(resp); err == nil && len(codexUpdates) > 0 {
+				updates = mergeExtraUpdates(updates, codexUpdates)
+			}
 		}
 		if len(updates) > 0 {
 			_ = s.accountRepo.UpdateExtra(ctx, account.ID, updates)
@@ -2709,6 +2714,10 @@ func (s *AccountTestService) testOpenAICompactConnection(c *gin.Context, account
 
 func (s *AccountTestService) reconcileOpenAI429State(ctx context.Context, account *Account, headers http.Header, body []byte) {
 	if s == nil || s.accountRepo == nil || account == nil || isIntelligenceAccountTest(ctx) {
+		return
+	}
+	// Connectivity tests report relayed quota errors without changing scheduling.
+	if account.IsOpenAIApiKey() || account.IsShadow() {
 		return
 	}
 
@@ -3969,6 +3978,7 @@ func (s *AccountTestService) RunTestBackgroundWithPromptAndReasoning(ctx context
 	upstreamModel, returnedModels, invalidModelEvidence := modelIdentity.snapshot()
 	result := &ScheduledTestResult{
 		ExecutionInfo:        usage.snapshot(),
+		upstreamProtocol:     ginCtx.GetString(accountTestProtocolKey),
 		UpstreamModel:        upstreamModel,
 		ReturnedModels:       returnedModels,
 		ModelEvidenceInvalid: invalidModelEvidence,

@@ -94,11 +94,6 @@ const dialogRounds = computed(() => {
   if (selection.kind === 'round') return rounds.value.filter(round => round.id === selection.id)
   return [...rounds.value].reverse().sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at))
 })
-function probeState(probe: IntelligenceProbe): IntelligenceRound['state'] {
-  if (probe.status === 'fail') return 'degraded'
-  if (probe.status === 'pass') return 'pass'
-  return 'unknown'
-}
 const emptyMessage = computed(() => {
   if (!props.group && props.directoryMessage) return props.directoryMessage
   return busy.value ? t('common.loading') : tr('noRounds')
@@ -125,9 +120,7 @@ watch(
     loadError.value = rows.status === 'rejected'
     probeLoadError.value = probes.status === 'rejected'
     rounds.value = rows.status === 'fulfilled' ? rows.value.slice(-MONITOR_HISTORY_SLOTS) : []
-    probeHistory.value = probes.status === 'fulfilled'
-      ? probes.value.map(probe => ({ ...probe, state: probeState(probe) }))
-      : []
+    probeHistory.value = probes.status === 'fulfilled' ? probes.value : []
     if (!dialogRounds.value.length && !probeHistory.value.length) details.value = null
     busy.value = false
   },

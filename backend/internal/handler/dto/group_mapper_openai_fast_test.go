@@ -11,17 +11,20 @@ import (
 func TestGroupMapperExposesForceOpenAIFastOnlyToAdmins(t *testing.T) {
 	group := &service.Group{
 		ID: 7, Name: "fast", Platform: service.PlatformOpenAI, Status: service.StatusActive, ForceOpenAIFast: true, FreeOpenAIFast: true,
+		OpenAIFastRoutingPolicy: service.OpenAIFastRoutingFreeOnly,
 	}
 
 	userJSON, err := json.Marshal(GroupFromService(group))
 	require.NoError(t, err)
 	require.NotContains(t, string(userJSON), "force_openai_fast")
 	require.NotContains(t, string(userJSON), "free_openai_fast")
+	require.NotContains(t, string(userJSON), "openai_fast_routing_policy")
 
 	adminJSON, err := json.Marshal(GroupFromServiceAdmin(group))
 	require.NoError(t, err)
 	require.Contains(t, string(adminJSON), `"force_openai_fast":true`)
 	require.Contains(t, string(adminJSON), `"free_openai_fast":true`)
+	require.Contains(t, string(adminJSON), `"openai_fast_routing_policy":"free_only"`)
 }
 
 func TestGroupMapperExposesUltrafastOnlyToAdmins(t *testing.T) {

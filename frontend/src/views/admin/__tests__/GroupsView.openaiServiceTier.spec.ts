@@ -205,6 +205,8 @@ const toggleForcedTier = async (wrapper: ReturnType<typeof mountView>, form: "cr
   await flushPromises();
 };
 
+const routingSelector = '[data-testid="openai-fast-routing-policy"]';
+
 describe("GroupsView OpenAI service tier", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -247,6 +249,73 @@ describe("GroupsView OpenAI service tier", () => {
     wrapper.unmount();
   });
 
+  it("creates a free Fast group without forcing Fast and resets routing for the next group", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    const openCreate = async () => {
+      await wrapper.get('[data-tour="groups-create-btn"]').trigger("click");
+      wrapper.getComponent('[data-tour="group-form-platform"]').vm.$emit("update:modelValue", "openai");
+      await flushPromises();
+      expect(wrapper.find(routingSelector).exists()).toBe(false);
+      await wrapper.get('[data-testid="create-free-openai-fast"]').trigger("click");
+      const select = wrapper.getComponent(routingSelector);
+      expect(select.props("modelValue")).toBe("preserve");
+      return select;
+    };
+    const select = await openCreate();
+    expect(select.props("options").map((item: { value: string }) => item.value)).toEqual([
+      "preserve", "prefer_free", "free_only",
+    ]);
+    select.vm.$emit("update:modelValue", "prefer_free");
+    await wrapper.get('input[data-tour="group-form-name"]').setValue("Free Fast");
+    expect(wrapper.text()).toContain("admin.groups.openaiFast.preferFreeHint");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(createGroup).toHaveBeenCalledWith(expect.objectContaining({
+      force_openai_fast: false,
+      free_openai_fast: true,
+      openai_fast_routing_policy: "prefer_free",
+    }));
+    await openCreate();
+    wrapper.unmount();
+  });
+
+  it("loads an existing policy in a composite group and saves free-only routing", async () => {
+    setGroups([{ ...sourceGroup, platform: "composite", free_openai_fast: true, openai_fast_routing_policy: "prefer_free" }]);
+    const wrapper = mountView();
+    await flushPromises();
+    await openEdit(wrapper);
+    const select = wrapper.getComponent(routingSelector);
+    expect(select.props("modelValue")).toBe("prefer_free");
+    select.vm.$emit("update:modelValue", "free_only");
+    await flushPromises();
+    expect(wrapper.text()).toContain("admin.groups.openaiFast.freeOnlyHint");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(updateGroup).toHaveBeenLastCalledWith(42, expect.objectContaining({
+      force_openai_fast: false,
+      free_openai_fast: true,
+      openai_fast_routing_policy: "free_only",
+    }));
+    wrapper.unmount();
+  });
+
+  it("keeps the saved policy dormant while free Fast is off", async () => {
+    setGroups([{ ...sourceGroup, free_openai_fast: true, openai_fast_routing_policy: "free_only" }]);
+    const wrapper = mountView();
+    await flushPromises();
+    await openEdit(wrapper);
+    await wrapper.get('[data-testid="edit-free-openai-fast"]').trigger("click");
+    expect(wrapper.find(routingSelector).exists()).toBe(false);
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(updateGroup).toHaveBeenLastCalledWith(42, expect.objectContaining({
+      free_openai_fast: false,
+      openai_fast_routing_policy: "free_only",
+    }));
+    wrapper.unmount();
+  });
+
   it("loads legacy Fast and migrates it to official boolean fields on save", async () => {
     setGroups([{ ...sourceGroup, force_openai_fast: true }]);
     const wrapper = mountView();
@@ -268,6 +337,7 @@ describe("GroupsView OpenAI service tier", () => {
     await flushPromises();
     await openEdit(wrapper);
     const toggle = wrapper.get('[data-testid="edit-free-openai-ultrafast"]');
+    expect(wrapper.getComponent(routingSelector).props("modelValue")).toBe("preserve");
     expect(toggle.attributes("aria-checked")).toBe("true");
     await toggle.trigger("click");
     await wrapper.get("form").trigger("submit");
@@ -276,6 +346,7 @@ describe("GroupsView OpenAI service tier", () => {
       force_openai_fast: false,
       force_openai_ultrafast: false,
       free_openai_fast: true,
+      openai_fast_routing_policy: "preserve",
       free_openai_ultrafast: false,
     }));
     wrapper.unmount();
@@ -289,14 +360,20 @@ describe("GroupsView OpenAI service tier", () => {
     await flushPromises();
     await toggleForcedTier(wrapper, "create", "ultrafast");
     await wrapper.get('[data-testid="create-free-openai-ultrafast"]').trigger("click");
+    await wrapper.get('[data-testid="create-free-openai-fast"]').trigger("click");
+    wrapper.getComponent(routingSelector).vm.$emit("update:modelValue", "free_only");
     wrapper.getComponent('[data-tour="group-form-platform"]').vm.$emit("update:modelValue", "anthropic");
     await flushPromises();
+    expect(wrapper.find(routingSelector).exists()).toBe(false);
     expect(wrapper.find('[data-testid="create-force-openai-fast"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="create-force-openai-ultrafast"]').exists()).toBe(false);
     await wrapper.get('input[data-tour="group-form-name"]').setValue("Anthropic group");
     await wrapper.get("form").trigger("submit");
     await flushPromises();
-    expect(createGroup).toHaveBeenLastCalledWith(expect.objectContaining({ platform: "anthropic", force_openai_fast: false, force_openai_ultrafast: false, free_openai_ultrafast: false }));
+    expect(createGroup).toHaveBeenLastCalledWith(expect.objectContaining({
+      platform: "anthropic", force_openai_fast: false, force_openai_ultrafast: false,
+      free_openai_ultrafast: false, free_openai_fast: false, openai_fast_routing_policy: "preserve",
+    }));
     wrapper.unmount();
   });
 });

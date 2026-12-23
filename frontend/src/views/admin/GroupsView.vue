@@ -1609,6 +1609,10 @@
           <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
             {{ t("admin.groups.openaiFast.freeHint") }}
           </p>
+          <GroupOpenAIFastRoutingField
+            v-if="createForm.free_openai_fast"
+            v-model="createForm.openai_fast_routing_policy"
+          />
           <div class="flex items-center justify-between gap-4 mt-4">
             <label class="text-sm text-gray-600 dark:text-gray-400">
               {{ t("admin.groups.openaiFast.freeUltrafast") }}
@@ -3271,6 +3275,10 @@
           <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
             {{ t("admin.groups.openaiFast.freeHint") }}
           </p>
+          <GroupOpenAIFastRoutingField
+            v-if="editForm.free_openai_fast"
+            v-model="editForm.openai_fast_routing_policy"
+          />
           <div class="flex items-center justify-between gap-4 mt-4">
             <label class="text-sm text-gray-600 dark:text-gray-400">
               {{ t("admin.groups.openaiFast.freeUltrafast") }}
@@ -4334,6 +4342,7 @@ import type {
   CompositeRouteEndpoint,
   CompositeRouteMatchType,
   GroupI18n,
+  GroupOpenAIFastRoutingPolicy,
   GroupPlatform,
   SubscriptionType,
 } from "@/types";
@@ -4350,6 +4359,7 @@ import DataTable from "@/components/common/DataTable.vue";
 import Pagination from "@/components/common/Pagination.vue";
 import Toggle from "@/components/common/Toggle.vue";
 import GroupCacheControlFields from "@/components/admin/group/GroupCacheControlFields.vue";
+import GroupOpenAIFastRoutingField from "@/components/admin/group/GroupOpenAIFastRoutingField.vue";
 import { parseCacheHitRateLimit } from "@/utils/cacheHitRate";
 import GroupUnavailableFallbackField from "@/components/admin/group/GroupUnavailableFallbackField.vue";
 import StrictFailoverFields from "@/components/admin/group/StrictFailoverFields.vue";
@@ -5043,6 +5053,7 @@ const createForm = reactive({
   force_openai_fast: false,
   force_openai_ultrafast: false,
   free_openai_fast: false,
+  openai_fast_routing_policy: "preserve" as GroupOpenAIFastRoutingPolicy,
   free_openai_ultrafast: false,
   model_pricing: [] as PricingFormEntry[],
   // 图片生成计费配置
@@ -5415,6 +5426,7 @@ const editForm = reactive({
   force_openai_fast: false,
   force_openai_ultrafast: false,
   free_openai_fast: false,
+  openai_fast_routing_policy: "preserve" as GroupOpenAIFastRoutingPolicy,
   free_openai_ultrafast: false,
   model_pricing: [] as PricingFormEntry[],
   // 图片生成计费配置
@@ -5945,6 +5957,7 @@ const closeCreateModal = () => {
   createForm.force_openai_fast = false;
   createForm.force_openai_ultrafast = false;
   createForm.free_openai_fast = false;
+  createForm.openai_fast_routing_policy = "preserve";
   createForm.free_openai_ultrafast = false;
   createForm.model_pricing = [];
   createForm.web_search_price_per_call = null;
@@ -6234,6 +6247,7 @@ const handleEdit = async (group: AdminGroup) => {
   editForm.force_openai_fast = getGroupForcedOpenAIFast(group);
   editForm.force_openai_ultrafast = getGroupForcedOpenAIUltrafast(group);
   editForm.free_openai_fast = group.free_openai_fast ?? false;
+  editForm.openai_fast_routing_policy = group.openai_fast_routing_policy || "preserve";
   editForm.free_openai_ultrafast = group.free_openai_ultrafast ?? false;
   editForm.model_pricing = groupPricingFromAPI(group.model_pricing);
   editForm.allow_image_generation = group.allow_image_generation ?? false;
@@ -6382,6 +6396,7 @@ const closeEditModal = () => {
   editForm.force_openai_fast = false;
   editForm.force_openai_ultrafast = false;
   editForm.free_openai_fast = false;
+  editForm.openai_fast_routing_policy = "preserve";
   editForm.free_openai_ultrafast = false;
   editForm.model_pricing = [];
   editForm.web_search_price_per_call = null;
@@ -6920,6 +6935,9 @@ watch(
     }
     createForm.force_openai_fast = normalizeGroupOpenAIFast(newVal, createForm.force_openai_fast);
     createForm.force_openai_ultrafast = normalizeGroupOpenAIFast(newVal, createForm.force_openai_ultrafast);
+    if (!supportsGroupOpenAIFast(newVal)) {
+      createForm.openai_fast_routing_policy = "preserve";
+    }
     if (!isProfitControlPlatform(newVal)) {
       createForm.profit_control_enabled = false;
       createForm.profit_min_margin_percent = 0;
@@ -6980,6 +6998,9 @@ watch(
     }
     editForm.force_openai_fast = normalizeGroupOpenAIFast(newVal, editForm.force_openai_fast);
     editForm.force_openai_ultrafast = normalizeGroupOpenAIFast(newVal, editForm.force_openai_ultrafast);
+    if (!supportsGroupOpenAIFast(newVal)) {
+      editForm.openai_fast_routing_policy = "preserve";
+    }
     if (!isProfitControlPlatform(newVal)) {
       editForm.profit_control_enabled = false;
       editForm.profit_min_margin_percent = 0;

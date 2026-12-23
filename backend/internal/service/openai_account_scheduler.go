@@ -427,6 +427,9 @@ func (s *defaultOpenAIAccountScheduler) attemptPreviousResponseLayer(
 		(req.StickyWeighted && req.PreviousResponseCanMove) {
 		return nil, false, nil
 	}
+	if !req.PreviousResponseCanMove {
+		ctx = openAIFastOwnerContext(ctx)
+	}
 	selection, err := s.service.selectAccountByPreviousResponseIDForCapability(
 		ctx,
 		req.GroupID,
@@ -437,6 +440,9 @@ func (s *defaultOpenAIAccountScheduler) attemptPreviousResponseLayer(
 		req.RequireCompact,
 	)
 	if err != nil {
+		if req.PreviousResponseCanMove && errors.Is(err, ErrOpenAIFastOwnerBound) {
+			return nil, true, nil
+		}
 		return nil, true, err
 	}
 	if selection != nil && selection.Account != nil {
@@ -630,7 +636,7 @@ func (s *defaultOpenAIAccountScheduler) selectBySessionHash(
 			(reason == "model_not_supported" || reason == "account_model_not_owned") {
 			return nil, false, nil
 		}
-		if reason != openAIProfitFilterReasonThreshold && reason != openAIProfitFilterReasonInvalidAccountRate {
+		if reason != openAIProfitFilterReasonThreshold && reason != openAIProfitFilterReasonInvalidAccountRate && reason != openAIFastSurchargeReason {
 			clearBinding()
 		}
 		return nil, false, nil
@@ -641,7 +647,7 @@ func (s *defaultOpenAIAccountScheduler) selectBySessionHash(
 	}
 	account = s.service.recheckSelectedOpenAIAccountFromDBBeforeProfit(ctx, account, req.GroupID, req.Platform, req.RequestedModel, req.RequireCompact, req.RequiredCapability)
 	if account != nil {
-		if vetoed, _ := openAIProfitControlVetoReason(ctx, account); vetoed {
+		if vetoed, _ := openAISelectionVetoReason(ctx, account); vetoed {
 			return nil, true, nil
 		}
 	}
@@ -2075,7 +2081,7 @@ func (s *defaultOpenAIAccountScheduler) isAccountRequestCompatibleReason(ctx con
 	}
 	// 分组利润控制：不合格账号在候选过滤与抢槽后终检阶段即被排除，
 	// 排序/评分/粘性/熔断只在合格账号之间工作；named reason 进入 filter stats。
-	if vetoed, reason := openAIProfitControlVetoReason(ctx, account); vetoed {
+	if vetoed, reason := openAISelectionVetoReason(ctx, account); vetoed {
 		return false, reason
 	}
 	return true, ""
@@ -2440,7 +2446,18 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerAndAPIKeyFallback(
 	var decision OpenAIAccountScheduleDecision
 	selection, err := selectWithGroupFallback(ctx, groupID, requestedModel, s.loadFallbackGroup,
 		func(selectionCtx context.Context, id *int64) (*AccountSelectionResult, error) {
-			selected, selectedDecision, err := s.selectAccountWithScheduler(selectionCtx, id, previousResponseID, sessionHash, requestedModel, excludedIDs, requiredTransport, requiredCapability, requiredImageCapability, requireCompact, platform, previousResponseCanMove, useUpstreamTokenCost)
+			selectAccount := func(passCtx context.Context) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
+				return s.selectAccountWithScheduler(passCtx, id, previousResponseID, sessionHash, requestedModel, excludedIDs, requiredTransport, requiredCapability, requiredImageCapability, requireCompact, platform, previousResponseCanMove, useUpstreamTokenCost)
+			}
+			var selected *AccountSelectionResult
+			var selectedDecision OpenAIAccountScheduleDecision
+			var err error
+			switch requiredCapability {
+			case "", OpenAIEndpointCapabilityChatCompletions, OpenAIEndpointCapabilityResponses, OpenAIEndpointCapabilityCodexVideoRead:
+				selected, selectedDecision, err = s.selectWithFreeFastRouting(selectionCtx, requestedModel, requireCompact, selectAccount)
+			default:
+				selected, selectedDecision, err = selectAccount(selectionCtx)
+			}
 			decision = selectedDecision
 			if errors.Is(err, ErrAccountQualityHeld) && strings.TrimSpace(previousResponseID) != "" && !previousResponseCanMove {
 				// Keep the original quality error observable without permitting fallback.
@@ -2705,7 +2722,11 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 	scheduler := s.getOpenAIAccountScheduler(ctx)
 	if scheduler == nil {
 		decision.Layer = openAIAccountScheduleLayerLoadBalance
-		if selection, hit, err := s.selectLegacyAccountByPreviousResponse(ctx, groupID, previousResponseID, sessionHash, requestedModel, excludedIDs, requiredTransport, requiredCapability, requiredImageCapability, requireCompact, platform); err != nil {
+		ownerCtx := ctx
+		if !previousResponseCanMove && previousResponseID != "" {
+			ownerCtx = openAIFastOwnerContext(ctx)
+		}
+		if selection, hit, err := s.selectLegacyAccountByPreviousResponse(ownerCtx, groupID, previousResponseID, sessionHash, requestedModel, excludedIDs, requiredTransport, requiredCapability, requiredImageCapability, requireCompact, platform); err != nil && !(previousResponseCanMove && errors.Is(err, ErrOpenAIFastOwnerBound)) {
 			return nil, decision, err
 		} else if hit {
 			decision.Layer = openAIAccountScheduleLayerPreviousResponse
@@ -2751,7 +2772,8 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 		// 非池请求（含普通 legacy OpenAI）不进入本层，行为不变。
 		if strings.TrimSpace(previousResponseID) != "" && openAICompositePoolActive(ctx) {
 			legacyScheduler := &defaultOpenAIAccountScheduler{service: s, stats: newOpenAIAccountRuntimeStats()}
-			pinSelection, attempted, pinErr := legacyScheduler.attemptPreviousResponseLayer(ctx, OpenAIAccountScheduleRequest{
+			pinSelection, attempted, pinErr := legacyScheduler.attemptPreviousResponseLayer(ownerCtx, OpenAIAccountScheduleRequest{
+				PreviousResponseCanMove: previousResponseCanMove,
 				GroupID:                 groupID,
 				Platform:                platform,
 				SessionHash:             sessionHash,

@@ -46,8 +46,18 @@
             <li v-for="probe in data.probes" :key="probe.id" class="grid gap-2 px-4 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_auto]">
               <div class="min-w-0">
                 <p class="identity">{{ probe.account_name }} <span class="metadata">#{{ probe.account_id }}</span></p>
-                <p class="model">{{ probe.model }} · {{ tr('probeKind.' + probe.kind) }}</p>
+                <p class="model">
+                  {{ probe.model }} · {{ tr('probeKind.' + probe.kind) }}
+                  <span v-if="probe.kind === 'capability' && typeof probe.detail?.passed === 'number' && probe.detail.samples === 3">
+                    · {{ tr('capabilityComparison.score', { correct: probe.detail.passed }) }}
+                  </span>
+                </p>
                 <p v-if="probe.reason" class="mt-1 break-words text-xs text-gray-500 dark:text-gray-400">{{ probe.reason }}</p>
+                <IntelligenceCapabilityComparison
+                  v-if="probe.kind === 'capability' && probe.comparison_id && data.capability_comparisons?.[probe.comparison_id]"
+                  :comparison="data.capability_comparisons[probe.comparison_id]"
+                  :passed="probe.status === 'pass'"
+                />
                 <details v-if="probe.detail && Object.keys(probe.detail).length" class="mt-2 text-xs">
                   <summary class="cursor-pointer text-primary-700 dark:text-primary-300">{{ tr('probeEvidence') }}</summary>
                   <pre class="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-gray-50 p-2 dark:bg-dark-900">{{ JSON.stringify(probe.detail, null, 2) }}</pre>
@@ -183,6 +193,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import IntelligenceCapabilityComparison from './IntelligenceCapabilityComparison.vue'
 import IntelligenceCheckDetails from './IntelligenceCheckDetails.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import TestResultOutput from '@/components/tests/TestResultOutput.vue'

@@ -502,6 +502,7 @@ func (s *OpenAIGatewayService) SelectAccountByPreviousResponseID(
 	excludedIDs map[int64]struct{},
 	requireCompact bool,
 ) (*AccountSelectionResult, error) {
+	ctx = s.withHardFastRouting(ctx, requestedModel, requireCompact)
 	// 分组利润控制：公共入口装门，保证不经 selectAccountWithScheduler
 	// 的调用方也无法绕过利润准入（scheduler 内部路径已在唯一调度入口装门）。
 	var err error
@@ -545,6 +546,9 @@ func (s *OpenAIGatewayService) selectAccountByPreviousResponseIDForCapability(
 	accountID, account, responseID, store := s.resolveAccountByPreviousResponseIDForCapability(ctx, groupID, previousResponseID, requestedModel, excludedIDs, requiredCapability, requireCompact)
 	if accountID <= 0 || account == nil || store == nil {
 		return nil, nil
+	}
+	if openAIFastSelectionVeto(ctx, account) {
+		return nil, ErrOpenAIFastOwnerBound
 	}
 	// Automatic protection is temporary. Preserve response ownership while active
 	// checks recover this credential; never send customer traffic to a held owner.
@@ -596,7 +600,10 @@ func (s *OpenAIGatewayService) ResolveAccountIDByPreviousResponseIDForScheduler(
 	requiredCapability OpenAIEndpointCapability,
 	requireCompact bool,
 ) int64 {
-	accountID, _, _, _ := s.resolveAccountByPreviousResponseIDForCapability(ctx, groupID, previousResponseID, requestedModel, excludedIDs, requiredCapability, requireCompact)
+	accountID, account, _, _ := s.resolveAccountByPreviousResponseIDForCapability(ctx, groupID, previousResponseID, requestedModel, excludedIDs, requiredCapability, requireCompact)
+	if openAIFastSelectionVeto(ctx, account) {
+		return 0
+	}
 	return accountID
 }
 

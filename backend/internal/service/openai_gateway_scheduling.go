@@ -484,7 +484,7 @@ func openAICompatibleAccountEligibilityFailureReason(ctx context.Context, accoun
 	}
 	// 分组利润控制：legacy 引擎的粘性/候选循环与 DB recheck 共用
 	// 本判定，任何 fallback 都不能把利润不合格账号重新放回候选。
-	if vetoed, reason := openAIProfitControlVetoReason(ctx, account); vetoed {
+	if vetoed, reason := openAISelectionVetoReason(ctx, account); vetoed {
 		return reason
 	}
 	return ""
@@ -1143,7 +1143,7 @@ func (s *OpenAIGatewayService) tryStickySessionHit(ctx context.Context, groupID 
 		_ = s.deleteStickySessionAccountID(ctx, groupID, sessionHash)
 		return nil
 	}
-	if vetoed, _ := openAIProfitControlVetoReason(ctx, account); vetoed {
+	if vetoed, _ := openAISelectionVetoReason(ctx, account); vetoed {
 		return nil
 	}
 	if !parentHealthyForShadow(account, s.parentAccountLookup(ctx)) {
@@ -1165,7 +1165,7 @@ func (s *OpenAIGatewayService) tryStickySessionHit(ctx context.Context, groupID 
 		return nil
 	}
 
-	if vetoed, _ := openAIProfitControlVetoReason(ctx, account); vetoed {
+	if vetoed, _ := openAISelectionVetoReason(ctx, account); vetoed {
 		return nil
 	}
 	if s.openAICodexTicketShouldYieldSticky(ctx, account, groupID, platform, requestedModel, requireCompact, excludedIDs) {
@@ -1218,7 +1218,7 @@ func (s *OpenAIGatewayService) selectBestAccount(ctx context.Context, groupID *i
 			filterStats.exclude("channel_restricted")
 			continue
 		}
-		if vetoed, reason := openAIProfitControlVetoReason(ctx, fresh); vetoed {
+		if vetoed, reason := openAISelectionVetoReason(ctx, fresh); vetoed {
 			filterStats.exclude(reason)
 			continue
 		}
@@ -1296,7 +1296,11 @@ func (s *OpenAIGatewayService) isBetterAccount(candidate, current *Account) bool
 func (s *OpenAIGatewayService) SelectAccountWithLoadAwareness(ctx context.Context, groupID *int64, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}) (*AccountSelectionResult, error) {
 	return selectWithGroupFallback(ctx, groupID, requestedModel, s.loadFallbackGroup,
 		func(selectionCtx context.Context, id *int64) (*AccountSelectionResult, error) {
-			return s.selectAccountWithLoadAwarenessForAPIKeyGroup(selectionCtx, id, sessionHash, requestedModel, excludedIDs)
+			selected, _, err := s.selectWithFreeFastRouting(selectionCtx, requestedModel, false, func(passCtx context.Context) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
+				sel, err := s.selectAccountWithLoadAwarenessForAPIKeyGroup(passCtx, id, sessionHash, requestedModel, excludedIDs)
+				return sel, OpenAIAccountScheduleDecision{}, err
+			})
+			return selected, err
 		}, markGroupFallbackSelection)
 }
 
@@ -1445,7 +1449,7 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 						_ = s.deleteStickySessionAccountID(ctx, groupID, sessionHash)
 					} else if !parentHealthyForShadow(account, s.parentAccountLookup(ctx)) {
 						_ = s.deleteStickySessionAccountID(ctx, groupID, sessionHash)
-					} else if vetoed, _ := openAIProfitControlVetoReason(ctx, account); vetoed {
+					} else if vetoed, _ := openAISelectionVetoReason(ctx, account); vetoed {
 						// Profit admission decides whether the replacement may bind.
 					} else {
 						result, err := s.tryAcquireAccountSlot(ctx, accountID, account.Concurrency, &account)
@@ -1905,7 +1909,7 @@ func (s *OpenAIGatewayService) resolveFreshSchedulableOpenAIAccount(ctx context.
 	if fresh == nil {
 		return nil
 	}
-	if vetoed, _ := openAIProfitControlVetoReason(ctx, fresh); vetoed {
+	if vetoed, _ := openAISelectionVetoReason(ctx, fresh); vetoed {
 		return nil
 	}
 	return fresh
@@ -1966,7 +1970,7 @@ func (s *OpenAIGatewayService) recheckSelectedOpenAIAccountFromDB(ctx context.Co
 	if latest == nil {
 		return nil
 	}
-	if vetoed, _ := openAIProfitControlVetoReason(ctx, latest); vetoed {
+	if vetoed, _ := openAISelectionVetoReason(ctx, latest); vetoed {
 		return nil
 	}
 	return latest

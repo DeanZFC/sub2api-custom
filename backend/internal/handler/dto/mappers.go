@@ -154,6 +154,7 @@ func GroupFromServiceAdmin(g *service.Group) *AdminGroup {
 		ForceOpenAIFast:              g.ForceOpenAIFast,
 		ForceOpenAIServiceTier:       g.ForceOpenAIServiceTier,
 		FreeOpenAIFast:               g.FreeOpenAIFast,
+		OpenAIFastRoutingPolicy:      g.OpenAIFastRoutingPolicyOrDefault(),
 		FreeOpenAIUltrafast:          g.FreeOpenAIUltrafast,
 		ProfitControlEnabled:         g.ProfitControlEnabled,
 		ProfitMinMargin:              g.ProfitMinMargin,

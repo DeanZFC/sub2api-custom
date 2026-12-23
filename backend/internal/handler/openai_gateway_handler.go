@@ -631,7 +631,8 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		return
 	}
 	reqStream := ingressFields.Stream
-	if _, err := service.ValidateOpenAIServiceTierResult(ingressFields.ServiceTier); err != nil {
+	requestedTier, err := service.ValidateOpenAIServiceTierResult(ingressFields.ServiceTier)
+	if err != nil {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return
 	}
@@ -772,7 +773,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	// 生图意图只影响能力路由与图片计费，不关门：混合 /v1/responses 请求的
 	// token 计费部分仍受利润门保护，独立图片/视频端点才在门外。
 	pricingCtx, pricingAt := h.gatewayService.WithOpenAIRequestPricingContext(c.Request.Context(), apiKey.GroupID)
-	c.Request = c.Request.WithContext(pricingCtx)
+	c.Request = c.Request.WithContext(service.WithOpenAIRequestedServiceTier(pricingCtx, strings.Clone(requestedTier)))
 
 	// 余额模式在途预留：防止并发请求在预检时看到同一份余额而集体透支。
 	var inflightEstimate service.InflightEstimateRequest
@@ -1728,7 +1729,8 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 
 	// 分组利润控制：Messages 文本入口同样请求级装门并固定 pricingAt。
 	msgPricingCtx, pricingAt := h.gatewayService.WithOpenAIRequestPricingContext(c.Request.Context(), apiKey.GroupID)
-	c.Request = c.Request.WithContext(msgPricingCtx)
+	requestedTier := service.OpenAIMessagesRequestedServiceTier(c.GetHeader("anthropic-beta"))
+	c.Request = c.Request.WithContext(service.WithOpenAIRequestedServiceTier(msgPricingCtx, requestedTier))
 
 	// composite 账号池 per-attempt 平台策略状态：被配额/渠道限制拒绝的平台记入
 	// deniedPlatforms，重选时以 filtered candidate ctx 传 selector 做整平台 mask；
@@ -3631,7 +3633,9 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 		strictPreviousResponseAffinity := previousResponseID != "" && (requestPlatform == service.PlatformOpenAI || siwcResponseAccountID != 0)
 		schedulePreviousResponseCanMove := previousResponseCanMove && !strictPreviousResponseAffinity
 		reqLog.Debug("openai.websocket_account_selecting", zap.Int("excluded_account_count", len(failedAccountIDs)))
-		selectionCtx, cancelSelection := recovery.waitContext(compatibility.Context(wsSelectionCtx))
+		// Failover can replay a later response.create with a different tier.
+		requestedTier := gjson.GetBytes(wsAttemptMessage, "service_tier").String()
+		selectionCtx, cancelSelection := recovery.waitContext(service.WithOpenAIRequestedServiceTier(compatibility.Context(wsSelectionCtx), requestedTier))
 		selection, scheduleDecision, err := h.gatewayService.SelectAccountWithSchedulerForCapability(
 			selectionCtx,
 			apiKey.GroupID,
@@ -3950,7 +3954,8 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				if apiKey.Group != nil && apiKey.Group.Platform == service.PlatformComposite {
 					strictModel = wsRouteModel
 				}
-				if err := h.gatewayService.ValidateStrictFailoverBoundAccount(withOpenAIWSTurnBillingGroup(ctx, turnKey), turnKey.GroupID, account, strictModel, requiredCapability, requiredTransport); err != nil {
+				strictCtx := service.WithOpenAIRequestedServiceTier(withOpenAIWSTurnBillingGroup(ctx, turnKey), gjson.GetBytes(payload, "service_tier").String())
+				if err := h.gatewayService.ValidateStrictFailoverBoundAccount(strictCtx, turnKey.GroupID, account, strictModel, requiredCapability, requiredTransport); err != nil {
 					return service.NewOpenAIWSClientCloseError(coderws.StatusTryAgainLater, "strict priority tier changed or unavailable; reconnect with full conversation context", err)
 				}
 				if decision := h.checkSecurityAuditStage(c, reqLog, turnKey, middleware2.AuthSubject{UserID: turnKey.User.ID, Concurrency: turnKey.User.Concurrency}, service.ContentModerationProtocolOpenAIResponses, model, payload, "subsequent_turn"); decision != nil && !decision.AllowNextStage {
@@ -4063,7 +4068,11 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 					releaseTurnSlots()
 					return service.NewOpenAIWSClientCloseError(coderws.StatusTryAgainLater, "account is no longer eligible for this connection, please reconnect", nil)
 				}
-				usageAccount := h.gatewayService.WSTurnUsageAccount(admissionCtx, account, admitted)
+				usageAccount, fastPolicyChanged := h.gatewayService.WSTurnUsageAccountAndFastPolicyChanged(admissionCtx, account, admitted)
+				if fastPolicyChanged {
+					releaseTurnSlots()
+					return service.NewOpenAIWSClientCloseError(coderws.StatusTryAgainLater, "account Fast policy changed, please reconnect", nil)
+				}
 				turnStartsMu.Lock()
 				turnUsageAccounts[turn] = usageAccount
 				turnStartsMu.Unlock()

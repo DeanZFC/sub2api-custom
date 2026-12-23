@@ -1133,6 +1133,20 @@ func (_u *GroupUpdate) SetNillableFreeOpenaiFast(v *bool) *GroupUpdate {
 	return _u
 }
 
+// SetOpenaiFastRoutingPolicy sets the "openai_fast_routing_policy" field.
+func (_u *GroupUpdate) SetOpenaiFastRoutingPolicy(v string) *GroupUpdate {
+	_u.mutation.SetOpenaiFastRoutingPolicy(v)
+	return _u
+}
+
+// SetNillableOpenaiFastRoutingPolicy sets the "openai_fast_routing_policy" field if the given value is not nil.
+func (_u *GroupUpdate) SetNillableOpenaiFastRoutingPolicy(v *string) *GroupUpdate {
+	if v != nil {
+		_u.SetOpenaiFastRoutingPolicy(*v)
+	}
+	return _u
+}
+
 // SetFreeOpenaiUltrafast sets the "free_openai_ultrafast" field.
 func (_u *GroupUpdate) SetFreeOpenaiUltrafast(v bool) *GroupUpdate {
 	_u.mutation.SetFreeOpenaiUltrafast(v)
@@ -1760,6 +1774,11 @@ func (_u *GroupUpdate) check() error {
 			return &ValidationError{Name: "force_openai_service_tier", err: fmt.Errorf(`ent: validator failed for field "Group.force_openai_service_tier": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.OpenaiFastRoutingPolicy(); ok {
+		if err := group.OpenaiFastRoutingPolicyValidator(v); err != nil {
+			return &ValidationError{Name: "openai_fast_routing_policy", err: fmt.Errorf(`ent: validator failed for field "Group.openai_fast_routing_policy": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.DefaultMappedModel(); ok {
 		if err := group.DefaultMappedModelValidator(v); err != nil {
 			return &ValidationError{Name: "default_mapped_model", err: fmt.Errorf(`ent: validator failed for field "Group.default_mapped_model": %w`, err)}
@@ -2123,6 +2142,9 @@ func (_u *GroupUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.FreeOpenaiFast(); ok {
 		_spec.SetField(group.FieldFreeOpenaiFast, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.OpenaiFastRoutingPolicy(); ok {
+		_spec.SetField(group.FieldOpenaiFastRoutingPolicy, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.FreeOpenaiUltrafast(); ok {
 		_spec.SetField(group.FieldFreeOpenaiUltrafast, field.TypeBool, value)
@@ -3650,6 +3672,20 @@ func (_u *GroupUpdateOne) SetNillableFreeOpenaiFast(v *bool) *GroupUpdateOne {
 	return _u
 }
 
+// SetOpenaiFastRoutingPolicy sets the "openai_fast_routing_policy" field.
+func (_u *GroupUpdateOne) SetOpenaiFastRoutingPolicy(v string) *GroupUpdateOne {
+	_u.mutation.SetOpenaiFastRoutingPolicy(v)
+	return _u
+}
+
+// SetNillableOpenaiFastRoutingPolicy sets the "openai_fast_routing_policy" field if the given value is not nil.
+func (_u *GroupUpdateOne) SetNillableOpenaiFastRoutingPolicy(v *string) *GroupUpdateOne {
+	if v != nil {
+		_u.SetOpenaiFastRoutingPolicy(*v)
+	}
+	return _u
+}
+
 // SetFreeOpenaiUltrafast sets the "free_openai_ultrafast" field.
 func (_u *GroupUpdateOne) SetFreeOpenaiUltrafast(v bool) *GroupUpdateOne {
 	_u.mutation.SetFreeOpenaiUltrafast(v)
@@ -4290,6 +4326,11 @@ func (_u *GroupUpdateOne) check() error {
 			return &ValidationError{Name: "force_openai_service_tier", err: fmt.Errorf(`ent: validator failed for field "Group.force_openai_service_tier": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.OpenaiFastRoutingPolicy(); ok {
+		if err := group.OpenaiFastRoutingPolicyValidator(v); err != nil {
+			return &ValidationError{Name: "openai_fast_routing_policy", err: fmt.Errorf(`ent: validator failed for field "Group.openai_fast_routing_policy": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.DefaultMappedModel(); ok {
 		if err := group.DefaultMappedModelValidator(v); err != nil {
 			return &ValidationError{Name: "default_mapped_model", err: fmt.Errorf(`ent: validator failed for field "Group.default_mapped_model": %w`, err)}
@@ -4670,6 +4711,9 @@ func (_u *GroupUpdateOne) sqlSave(ctx context.Context) (_node *Group, err error)
 	}
 	if value, ok := _u.mutation.FreeOpenaiFast(); ok {
 		_spec.SetField(group.FieldFreeOpenaiFast, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.OpenaiFastRoutingPolicy(); ok {
+		_spec.SetField(group.FieldOpenaiFastRoutingPolicy, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.FreeOpenaiUltrafast(); ok {
 		_spec.SetField(group.FieldFreeOpenaiUltrafast, field.TypeBool, value)

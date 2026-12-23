@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, ref } from 'vue'
 
 import UsageView from '../UsageView.vue'
-import { getChannelTagUsage, type ChannelTagUsage } from '@/api/admin/usage'
+import { getChannelTagQuality, getChannelTagUsage, type ChannelTagUsage } from '@/api/admin/usage'
 import { listChannelTags } from '@/api/admin/channelTags'
 
 const { list, exportList, getStats, getSnapshotV2, getById, getModelStats, listErrorLogs, routeQuery, aoaToSheet, sheetAddAoa, saveAs, xlsxWrite } = vi.hoisted(() => {
@@ -64,6 +64,7 @@ vi.mock('@/api/admin', () => ({
 
 vi.mock('@/api/admin/usage', () => ({
   getChannelTagUsage: vi.fn().mockResolvedValue({ items: [] }),
+  getChannelTagQuality: vi.fn().mockResolvedValue({ models: [], items: [], trend: [], unattributed: 0 }),
   adminUsageAPI: {
 		list: exportList,
   },
@@ -968,6 +969,34 @@ describe('admin UsageView channel tag scope', () => {
     vi.mocked(listChannelTags).mockResolvedValue([])
     vi.mocked(getChannelTagUsage).mockReset().mockResolvedValue({ items: [] })
     vi.useRealTimers()
+  })
+
+  it('opens channel quality on demand without losing the usage metric, expanded account or filters', async () => {
+    vi.mocked(getChannelTagQuality).mockClear()
+    const wrapper = mountRouteFilteredUsageView()
+    await flushPromises()
+    const distribution = wrapper.get('[data-testid="channel-tag-distribution"]')
+    await distribution.get('[data-metric="requests"]').trigger('click')
+    await distribution.get('[data-tag-id="0"]').trigger('click')
+    await flushPromises()
+    expect(distribution.text()).toContain('Account 15')
+    expect(getChannelTagQuality).not.toHaveBeenCalled()
+    const usageCalls = list.mock.calls.length
+    await wrapper.get('[data-channel-tab="channelQuality"]').trigger('click')
+    await flushPromises()
+    expect(getChannelTagQuality).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-testid="channel-tag-quality"]').text()).toContain('admin.usage.channelQuality.empty')
+    await wrapper.get('[data-quality-scope="all"]').trigger('click')
+    expect(distribution.attributes('style')).toContain('display: none')
+    await wrapper.get('[data-channel-tab="channelTags"]').trigger('click')
+    expect(distribution.attributes('style') ?? '').not.toContain('display: none')
+    expect(distribution.get('[data-metric="requests"]').attributes('aria-pressed')).toBe('true')
+    expect(distribution.text()).toContain('Account 15')
+    await wrapper.get('[data-channel-tab="channelQuality"]').trigger('click')
+    expect(wrapper.get('[data-quality-scope="all"]').attributes('aria-pressed')).toBe('true')
+    expect(getChannelTagQuality).toHaveBeenCalledTimes(1)
+    expect(list).toHaveBeenCalledTimes(usageCalls)
+    wrapper.unmount()
   })
 
   it('charts the top eight tags plus untagged and other while sorting and calculating shares over all rows', async () => {

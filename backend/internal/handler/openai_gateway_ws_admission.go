@@ -48,6 +48,7 @@ func sameOpenAIWSConnectionPolicy(a, b *service.Group) bool {
 		reflect.DeepEqual(a.ReasoningEffortMappings, b.ReasoningEffortMappings) &&
 		a.RequireOAuthOnly == b.RequireOAuthOnly && a.RequirePrivacySet == b.RequirePrivacySet &&
 		a.ForceOpenAIFast == b.ForceOpenAIFast && a.ForceOpenAIUltrafast == b.ForceOpenAIUltrafast &&
+		a.EffectiveOpenAIFastRoutingPolicy() == b.EffectiveOpenAIFastRoutingPolicy() &&
 		a.ForceOpenAIServiceTier == b.ForceOpenAIServiceTier && a.AllowImageGeneration == b.AllowImageGeneration
 }
 

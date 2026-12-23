@@ -121,6 +121,7 @@ type APIKeyAuthGroupSnapshot struct {
 	ForceOpenAIFast             bool                              `json:"force_openai_fast"`
 	ForceOpenAIServiceTier      string                            `json:"force_openai_service_tier"`
 	ForceOpenAIUltrafast        bool                              `json:"force_openai_ultrafast"`
+	OpenAIFastRoutingPolicy     string                            `json:"openai_fast_routing_policy"`
 	FreeOpenAIFast              bool                              `json:"free_openai_fast"`
 	FreeOpenAIUltrafast         bool                              `json:"free_openai_ultrafast"`
 	DefaultMappedModel          string                            `json:"default_mapped_model,omitempty"`

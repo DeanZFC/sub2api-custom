@@ -1,10 +1,7 @@
 <template>
-  <section ref="card" class="card scroll-mt-20 p-4" data-testid="channel-tag-distribution">
+  <section ref="card" class="scroll-mt-36" data-testid="channel-tag-distribution">
     <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h3 class="text-sm font-semibold text-gray-900 dark:text-white">{{ t('admin.usage.channelTags.title') }}</h3>
-        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.usage.channelTags.hint') }}</p>
-      </div>
+      <p class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.usage.channelTags.hint') }}</p>
       <div class="flex flex-wrap rounded-lg border border-gray-200 bg-gray-50 p-0.5 dark:border-dark-700 dark:bg-dark-800">
         <button
           v-for="option in metrics"

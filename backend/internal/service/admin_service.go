@@ -302,6 +302,7 @@ type CreateGroupInput struct {
 	ForceOpenAIFast             bool
 	ForceOpenAIServiceTier      *string // Forced OpenAI tier: empty, priority, or ultrafast.
 	ForceOpenAIUltrafast        bool
+	OpenAIFastRoutingPolicy     *string
 	FreeOpenAIFast              bool
 	FreeOpenAIUltrafast         bool
 	DefaultMappedModel          string
@@ -396,6 +397,7 @@ type UpdateGroupInput struct {
 	ForceOpenAIFast             *bool
 	ForceOpenAIServiceTier      *string // Forced OpenAI tier: empty, priority, or ultrafast.
 	ForceOpenAIUltrafast        *bool
+	OpenAIFastRoutingPolicy     *string
 	FreeOpenAIFast              *bool
 	FreeOpenAIUltrafast         *bool
 	DefaultMappedModel          *string

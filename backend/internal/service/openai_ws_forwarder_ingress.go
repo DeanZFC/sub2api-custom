@@ -2247,6 +2247,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				retryPayload, retrySafe, retryErr := buildOpenAIWSCurrentTurnRetryPayload(
 					currentPayload, currentTurnReplayInput, currentTurnReplayInputExists, currentOriginalModel,
 				)
+				if retryErr == nil && retrySafe && openAIFastRoutingPolicy(ctx) != OpenAIFastRoutingPreserve {
+					retryPayload, retryErr = restoreOpenAIWSRetryServiceTier(retryPayload, currentClientPayload)
+				}
 				if retryErr != nil {
 					return fmt.Errorf("build websocket current-turn retry payload: %w", retryErr)
 				}

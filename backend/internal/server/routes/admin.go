@@ -839,6 +839,7 @@ func registerUsageRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 		usage.GET("/:id/cache-diagnostics", h.Admin.Usage.CacheDiagnostics)
 		usage.GET("/stats", h.Admin.Usage.Stats)
 		usage.GET("/channel-tags", h.Admin.Usage.ChannelTagDistribution)
+		usage.GET("/channel-tag-quality", h.Admin.Usage.ChannelTagQuality)
 		usage.GET("/channel-tag-backfills", h.Admin.Usage.ListChannelTagBackfills)
 		usage.POST("/channel-tag-backfills", h.Admin.Usage.BackfillChannelTags)
 		usage.POST("/channel-tag-backfills/:id/revoke", h.Admin.Usage.RevokeChannelTagBackfill)

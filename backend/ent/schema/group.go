@@ -274,6 +274,10 @@ func (Group) Fields() []ent.Field {
 		field.Bool("free_openai_fast").
 			Default(false).
 			Comment("是否让此 OpenAI/Composite 分组的 Fast 请求按 Standard 价格计费"),
+		field.String("openai_fast_routing_policy").
+			MaxLen(16).
+			Default("preserve").
+			Comment("免费 Fast 请求的账号调度策略：preserve、prefer_free 或 free_only"),
 		field.Bool("free_openai_ultrafast").
 			Default(false).
 			Comment("是否让此 OpenAI/Composite 分组的 Ultra Fast 请求按 Standard 价格计费"),

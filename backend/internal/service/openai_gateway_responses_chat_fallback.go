@@ -56,20 +56,20 @@ func (s *OpenAIGatewayService) forwardResponsesViaRawChatCompletions(
 	}
 	billingModel := resolveOpenAIForwardModel(account, originalModel, "")
 	upstreamModel := normalizeOpenAIModelForUpstream(account, billingModel)
-	if cappedBody, changed, policyErr := enforceOpenAIGPT63PersistentCeilingFromContext(ctx, account, upstreamModel, body); policyErr != nil {
+	body, capped, policyErr := enforceOpenAIGPT63PersistentCeilingFromContext(ctx, account, upstreamModel, body)
+	if policyErr != nil {
 		if IsReasoningEffortPolicyDenied(policyErr) {
 			writeOpenAIReasoningEffortPolicyDeniedResponse(c, policyErr)
 		}
 		return nil, policyErr
-	} else if changed {
-		body = cappedBody
-		if responsesReq.Reasoning != nil {
-			responsesReq.Reasoning.Effort = gjson.GetBytes(body, "reasoning.effort").String()
-		}
 	}
-	if err := validateGPT61CompatRequest(body, upstreamModel); err != nil {
+	body, normalizedEffort, err := normalizeGPT61CompatRequest(ctx, body, upstreamModel)
+	if err != nil {
 		writeOpenAIResponsesFallbackError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
+	}
+	if (capped || normalizedEffort) && responsesReq.Reasoning != nil {
+		responsesReq.Reasoning.Effort = gjson.GetBytes(body, "reasoning.effort").String()
 	}
 	if openai.RequiresResponsesForToolCalls(upstreamModel) && len(effectiveTools) > 0 {
 		err := fmt.Errorf("%s requires Responses for tool calls; this account only supports Chat Completions", normalizeKnownOpenAICodexModel(upstreamModel))

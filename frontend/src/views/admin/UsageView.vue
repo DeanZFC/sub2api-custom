@@ -66,7 +66,22 @@
           />
           <TokenUsageTrend :trend-data="trendData" :loading="chartsLoading" />
         </div>
-        <ChannelTagDistribution ref="channelTagCard" :tags="channelTagMap" @details="showChannelTagDetails" />
+        <section class="card p-4">
+          <div class="mb-4 flex flex-wrap gap-5 border-b border-gray-200 dark:border-dark-700">
+            <button
+              v-for="tab in ['channelTags', 'channelQuality']" :key="tab" type="button"
+              class="-mb-px border-b-2 pb-2 text-sm font-semibold"
+              :class="channelTab === tab
+                ? 'border-primary-500 text-primary-600 dark:text-primary-400'
+                : 'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'"
+              :aria-pressed="channelTab === tab" :data-channel-tab="tab" @click="channelTab = tab"
+            >{{ t('admin.usage.' + tab + '.title') }}</button>
+          </div>
+          <ChannelTagDistribution v-show="channelTab === 'channelTags'" ref="channelTagCard" :tags="channelTagMap" @details="showChannelTagDetails" />
+          <KeepAlive>
+            <ChannelTagQuality v-if="channelTab === 'channelQuality'" :tags="channelTagMap" />
+          </KeepAlive>
+        </section>
       </div>
       <!-- 明细区：tab 栏 + 筛选 + 内容收进同一张卡片，消除割裂感 -->
       <div ref="detailCard" class="card scroll-mt-20">
@@ -258,6 +273,7 @@ import UsageStatsCards from '@/components/admin/usage/UsageStatsCards.vue'; impo
 import UsageTable from '@/components/admin/usage/UsageTable.vue'; import UsageExportProgress from '@/components/admin/usage/UsageExportProgress.vue'
 import UserTokenRanking from '@/components/admin/usage/UserTokenRanking.vue'
 import ChannelTagDistribution, { type ChannelTagViewState } from '@/components/admin/usage/ChannelTagDistribution.vue'
+import ChannelTagQuality from '@/components/admin/usage/ChannelTagQuality.vue'
 import { listChannelTags, type ChannelTag } from '@/api/admin/channelTags'
 import type { AdminUsageStatsParams, ChannelTagUsage } from '@/api/admin/usage'
 import UsageCleanupDialog from '@/components/admin/usage/UsageCleanupDialog.vue'
@@ -375,6 +391,7 @@ const startDate = ref(initialDate)
 const endDate = ref(initialDate)
 const filters = ref<AdminUsageQueryParams>({ user_id: undefined, model: undefined, group_id: undefined, request_type: undefined, native_compaction_v2: null, billing_type: null, start_date: startDate.value, end_date: endDate.value })
 const channelTagCard = ref<InstanceType<typeof ChannelTagDistribution> | null>(null)
+const channelTab = ref('channelTags')
 const detailCard = ref<HTMLElement | null>(null)
 const channelTags = ref<ChannelTag[]>([])
 let tagListSeq = 0
@@ -440,6 +457,7 @@ const returnToChannelTags = () => {
   const previous = channelTagReturn.value
   if (!previous) return
   channelTagReturn.value = null
+  channelTab.value = 'channelTags'
   filters.value.channel_tag_id = previous.channelTagId
   filters.value.account_id = previous.accountId
   usageFiltersRef.value?.setAccountKeyword?.(previous.accountName)

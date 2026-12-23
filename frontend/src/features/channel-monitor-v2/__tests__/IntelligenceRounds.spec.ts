@@ -161,7 +161,7 @@ describe('intelligence history', () => {
 
   it('keeps fingerprint and capability details available without inline history rows', async () => {
     vi.mocked(api.intelligenceProbes).mockResolvedValue([
-      { kind: 'fingerprint', status: 'unknown', started_at: '2026-10-27T12:00:00Z', finished_at: '2026-10-27T12:00:10Z', pass_count: 0, fail_count: 0, unknown_count: 1 },
+      { ...fingerprint, status: 'unknown', pass_count: 2, unknown_count: 1 },
       { kind: 'capability', status: 'pass', started_at: '2026-10-27T13:00:00Z', finished_at: '2026-10-27T13:00:10Z', pass_count: 3, fail_count: 0, unknown_count: 0 },
     ])
     const wrapper = render()
@@ -214,6 +214,114 @@ describe('intelligence history', () => {
     expect(article.text()).toContain('样本量未达到匿名展示要求')
     expect(article.text()).not.toContain('0 条')
     expect(article.text()).not.toContain('正常')
+  })
+
+  it('separates matches from inconclusive normal records and switches between reporting days', async () => {
+    const latest: api.IntelligenceProbe = {
+      ...fingerprint, day: '2026-10-28', status: 'fail', fail_count: 1, unknown_count: 1,
+      fingerprint: { matched_count: 2, inconclusive_count: 1 },
+    }
+    const older: api.IntelligenceProbe = {
+      ...fingerprint, day: '2026-10-26', started_at: newer.started_at, finished_at: newer.finished_at,
+      fingerprint: { matched_count: 0, inconclusive_count: 3 },
+    }
+    vi.mocked(api.intelligenceRounds).mockResolvedValue([])
+    vi.mocked(api.intelligenceProbes).mockResolvedValue([latest, older])
+    const wrapper = render()
+    await wrapper.setProps({ model: 'm2' })
+    await flushPromises()
+    await wrapper.get('[data-testid=intelligence-details]').trigger('click')
+    const panel = wrapper.get('[role=tabpanel]')
+    const dates = panel.findAll('[role=group] button')
+    expect(dates.map(button => button.get('time').attributes('datetime'))).toEqual([older.day, latest.day])
+    expect(dates[1].attributes('aria-pressed')).toBe('true')
+    expect(panel.get('article header').text()).toContain('m2')
+    expect(panel.get('article h4').text()).toBe(latest.day)
+    expect(panel.get('article dl').text()).toContain('60%')
+    const match = panel.get('[data-measure=matched]')
+    const inconclusive = panel.get('[data-measure=inconclusive]')
+    expect(match.text()).toContain('2/3')
+    expect(match.get('strong').text()).toBe('66.7%')
+    expect(inconclusive.text()).toContain('1/3')
+    expect(inconclusive.get('strong').text()).toBe('33.3%')
+    await dates[0].trigger('click')
+    expect(panel.get('article h4').text()).toBe(older.day)
+    expect(inconclusive.get('strong').text()).toBe('100%')
+    expect(panel.get('article').text()).not.toContain('发现偏差')
+    expect(api.intelligenceRound).not.toHaveBeenCalled()
+
+    vi.mocked(api.intelligenceProbes).mockResolvedValue([latest, {
+      ...older, finished_at: '2026-10-26T17:00:00Z', fingerprint: { matched_count: 1, inconclusive_count: 2 },
+    }])
+    await wrapper.setProps({ refreshKey: 2 })
+    await flushPromises()
+    expect(panel.get('article h4').text()).toBe(older.day)
+    expect(match.get('strong').text()).toBe('33.3%')
+  })
+
+  it('uses complete sets for question accuracy and excludes unknown and incomplete observations', async () => {
+    const capability: api.IntelligenceProbe = {
+      ...fingerprint, kind: 'capability', status: 'fail', fail_count: 2, unknown_count: 2,
+      capability: { graded_count: 4, candy_correct: 4, state_correct: 2, instructions_correct: 3, perfect_count: 2 },
+    }
+    vi.mocked(api.intelligenceRounds).mockResolvedValue([])
+    vi.mocked(api.intelligenceProbes).mockResolvedValue([capability])
+    const wrapper = render()
+    await flushPromises()
+    await wrapper.get('[data-testid=intelligence-details]').trigger('click')
+    const panel = wrapper.get('[role=tabpanel]')
+    expect(panel.find('[role=group]').exists()).toBe(false)
+    expect(panel.get('article').text()).toContain('4 份完整答卷，2 份全对')
+    expect(panel.get('[data-measure=candy] strong').text()).toBe('100%')
+    expect(panel.get('[data-measure=state] strong').text()).toBe('50%')
+    expect(panel.get('[data-measure=instructions] strong').text()).toBe('75%')
+    expect(panel.get('article dl').text()).toContain('42.9%')
+    expect(panel.get('aside').text()).toContain('至少答对 2 题通过')
+    expect(panel.text()).not.toContain('明确匹配')
+    expect(panel.html()).not.toContain('NaN')
+  })
+
+  it('shows only permitted details on hidden days and on days without enough completed sets', async () => {
+    const partial: api.IntelligenceProbe = {
+      ...fingerprint, kind: 'capability', status: 'unknown', pass_count: 2, unknown_count: 1,
+      capability: { graded_count: 2, candy_correct: 2, state_correct: 1, instructions_correct: 2, perfect_count: 1 },
+    }
+    vi.mocked(api.intelligenceRounds).mockResolvedValue([])
+    vi.mocked(api.intelligenceProbes).mockResolvedValue([partial, {
+      ...partial, day: '2026-10-26', unknown_count: 0, status: 'pass',
+    }])
+    const wrapper = render()
+    await flushPromises()
+    await wrapper.get('[data-testid=intelligence-details]').trigger('click')
+    const panel = wrapper.get('[role=tabpanel]')
+    expect(panel.get('article').text()).toContain('至少 3 个账号留有完整答卷')
+    expect(panel.find('[data-measure]').exists()).toBe(false)
+    const hidden = panel.get('[role=group] button')
+    expect(hidden.attributes('aria-label')).toContain('统计已隐藏')
+    expect(hidden.attributes('title')).not.toContain('条通过')
+    await hidden.trigger('click')
+    expect(panel.get('article').text()).toContain('匿名展示要求')
+    expect(panel.get('article').text()).not.toContain('样本通过')
+    expect(panel.get('article').text()).not.toContain('%')
+    expect(panel.find('article circle').exists()).toBe(false)
+    expect(panel.get('aside').text()).toContain('糖果逆推')
+  })
+
+  it('keeps a fully undetermined day distinct from a hidden day without computing rates over zero', async () => {
+    vi.mocked(api.intelligenceRounds).mockResolvedValue([])
+    vi.mocked(api.intelligenceProbes).mockResolvedValue([{
+      ...fingerprint, status: 'unknown', pass_count: 0, unknown_count: 3,
+      fingerprint: { matched_count: 0, inconclusive_count: 0 },
+    }])
+    const wrapper = render()
+    await flushPromises()
+    await wrapper.get('[data-testid=intelligence-details]').trigger('click')
+    const article = wrapper.get('[role=tabpanel] article')
+    expect(article.get('dl').text()).toContain('100%')
+    expect(article.text()).toContain('当天没有判为正常的记录')
+    expect(article.text()).not.toContain('匿名展示要求')
+    expect(article.find('[data-measure]').exists()).toBe(false)
+    expect(article.html()).not.toContain('NaN')
   })
 
   it('keeps regular history when the independent endpoint fails and offers a retry', async () => {
@@ -315,6 +423,69 @@ describe('intelligence history', () => {
     expect(dialog.get('[role="tabpanel"]').text()).toContain('0/3')
     expect(tabs.find(tab => tab.text().includes('连续三轮 HTTP 429'))?.attributes('aria-selected')).toBe('true')
     expect(api.intelligenceRound).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the built-in candy example once and keeps sample grading separate from the round result', async () => {
+    vi.mocked(api.intelligenceRounds).mockResolvedValue([round, { ...newer, state: 'partial' }])
+    vi.mocked(api.intelligenceRound).mockResolvedValue({ samples: [
+      sample, { ...sample, model: 'm2', effort: 'xhigh', checks: [
+        { key: 'candy', name: '糖果数字测试', status: 'pass', detail: '答案为 21' },
+      ] },
+    ] })
+    const wrapper = render()
+    await flushPromises()
+    await wrapper.get('[data-testid=intelligence-details]').trigger('click')
+    await flushPromises()
+    await wrapper.findAll('[role=tab]').find(tab => tab.text() === '糖果题')!.trigger('click')
+    const rows = wrapper.findAll(rowSelector)
+    expect(rows[0].get('summary').text()).toContain('内置题示例')
+    expect(rows[0].get('table').findAll('td').map(cell => cell.text())).toEqual(['7', '9', '8', '7', '6', '4'])
+    expect(rows[0].get('header').text()).toContain('部分模型达标')
+    const cards = rows[0].findAll(sampleSelector)
+    expect(cards).toHaveLength(2)
+    expect(cards[1].text()).toContain('xhigh')
+    for (const card of cards) {
+      expect(card.get('strong').text()).toBe('21')
+      expect(card.text()).toContain('通过')
+    }
+    onIntersect.get(rows[1].element)!()
+    await flushPromises()
+    expect(rows[1].find('summary').exists()).toBe(false)
+    expect(rows[1].findAll(sampleSelector)).toHaveLength(2)
+    expect(wrapper.find('iframe').exists()).toBe(false)
+  })
+
+  it('preserves edited candy answers and historical text without inferring a score or showing the default example', async () => {
+    vi.mocked(api.intelligenceRounds).mockResolvedValue([{ ...round, types: [{ key: 'candy', name: '自定义数字题' }] }])
+    vi.mocked(api.intelligenceRound).mockResolvedValue({ samples: [
+      { ...sample, checks: [{ key: 'candy', status: 'pass', detail: '答案为 -1.25e+06' }] },
+      { ...sample, model: 'm2', checks: [{ key: 'candy', status: 'unknown', detail: '经历 3 次请求，未取得可判定的答案' }] },
+    ] })
+    const wrapper = render()
+    await flushPromises()
+    await wrapper.get('.round-cell').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('details').exists()).toBe(false)
+    const cards = wrapper.findAll(sampleSelector)
+    expect(cards[0].get('strong').text()).toBe('-1.25e+06')
+    expect(cards[1].find('strong').exists()).toBe(false)
+    expect(cards[1].text()).toContain('未能判定')
+    expect(cards[1].text()).toContain('经历 3 次请求，未取得可判定的答案')
+  })
+
+  it('continues to preview artwork if the candy workflow step was changed to HTML', async () => {
+    const type = { key: 'candy', name: '新作品' }
+    vi.mocked(api.intelligenceRounds).mockResolvedValue([{ ...round, types: [type] }])
+    vi.mocked(api.intelligenceRound).mockResolvedValue({ samples: [{
+      ...sample, artworks: [{ ...type, html: '<svg><title>New artwork</title></svg>' }],
+    }] })
+    const wrapper = render()
+    await flushPromises()
+    await wrapper.get('.round-cell').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('iframe').attributes('srcdoc')).toContain('New artwork')
+    expect(wrapper.text()).not.toContain('内置题示例')
+    expect(wrapper.text()).not.toContain('模型答案')
   })
 
   it('lists types from the full history immediately and shows only the matching round and artwork', async () => {

@@ -22,6 +22,15 @@ import (
 	"go.uber.org/zap"
 )
 
+// OpenAIMessagesRequestedServiceTier translates the Messages beta flag for
+// both candidate selection and request conversion.
+func OpenAIMessagesRequestedServiceTier(betaHeader string) string {
+	if containsBetaToken(betaHeader, claude.BetaFastMode) {
+		return OpenAIFastTierPriority
+	}
+	return ""
+}
+
 // ForwardAsAnthropic accepts an Anthropic Messages request body, converts it
 // to OpenAI Responses API format, forwards to the OpenAI upstream, and converts
 // the response back to Anthropic Messages format. This enables Claude Code
@@ -101,7 +110,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	// 2. Model mapping
 	billingModel := resolveOpenAIForwardModel(account, normalizedModel, defaultMappedModel)
 	upstreamModel := normalizeOpenAIModelForUpstream(account, billingModel)
-	if err := validateGPT61RawEffort(body, upstreamModel); err != nil {
+	if err := validateGPT61MessagesEffort(body, upstreamModel); err != nil {
 		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
 	}
@@ -171,8 +180,8 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	isStream := true
 
 	// 3b. Handle BetaFastMode → service_tier: "priority"
-	if containsBetaToken(c.GetHeader("anthropic-beta"), claude.BetaFastMode) {
-		responsesReq.ServiceTier = "priority"
+	if tier := OpenAIMessagesRequestedServiceTier(c.GetHeader("anthropic-beta")); tier != "" {
+		responsesReq.ServiceTier = tier
 	}
 
 	// 3c. ChatGPT/Codex accounts whose model supports tool_search get Claude
@@ -320,26 +329,25 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 			}
 		}
 	}
+	var policyChanged bool
 	if account.Platform == PlatformOpenAI {
-		policyBody, changed, policyErr := ApplyOpenAIReasoningEffortPolicyFromContext(ctx, responsesBody)
-		if policyErr != nil {
-			if IsReasoningEffortPolicyDenied(policyErr) {
+		responsesBody, policyChanged, err = ApplyOpenAIReasoningEffortPolicyFromContext(ctx, responsesBody)
+		if err != nil {
+			if IsReasoningEffortPolicyDenied(err) {
 				MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
-				writeAnthropicError(c, http.StatusForbidden, "forbidden_error", policyErr.Error())
+				writeAnthropicError(c, http.StatusForbidden, "forbidden_error", err.Error())
 			}
-			return nil, policyErr
-		}
-		if changed {
-			responsesBody = policyBody
-			if responsesReq.Reasoning != nil {
-				responsesReq.Reasoning.Effort = gjson.GetBytes(responsesBody, "reasoning.effort").String()
-			}
+			return nil, err
 		}
 	}
 
-	if err := validateGPT61CompatRequest(responsesBody, upstreamModel); err != nil {
+	responsesBody, normalizedEffort, err := normalizeGPT61CompatRequest(ctx, responsesBody, upstreamModel)
+	if err != nil {
 		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
+	}
+	if (policyChanged || normalizedEffort) && responsesReq.Reasoning != nil {
+		responsesReq.Reasoning.Effort = gjson.GetBytes(responsesBody, "reasoning.effort").String()
 	}
 
 	// 4c. Apply OpenAI fast policy (may filter service_tier or block the request).
@@ -604,6 +612,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	if result != nil {
 		result.CacheDiagnostics = wire.diagnostics(s, c)
 		result.ServiceTier = resolvedOpenAIUpstreamServiceTier(c, extractOpenAIServiceTierFromBody(responsesBody))
+		recordGPT63MessagesThinkingPreference(result, &anthropicReq, upstreamModel)
 		if responsesReq.Reasoning != nil && responsesReq.Reasoning.Effort != "" {
 			re := responsesReq.Reasoning.Effort
 			result.ReasoningEffort = &re

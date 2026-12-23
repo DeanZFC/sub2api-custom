@@ -822,6 +822,20 @@ func (_c *GroupCreate) SetNillableFreeOpenaiFast(v *bool) *GroupCreate {
 	return _c
 }
 
+// SetOpenaiFastRoutingPolicy sets the "openai_fast_routing_policy" field.
+func (_c *GroupCreate) SetOpenaiFastRoutingPolicy(v string) *GroupCreate {
+	_c.mutation.SetOpenaiFastRoutingPolicy(v)
+	return _c
+}
+
+// SetNillableOpenaiFastRoutingPolicy sets the "openai_fast_routing_policy" field if the given value is not nil.
+func (_c *GroupCreate) SetNillableOpenaiFastRoutingPolicy(v *string) *GroupCreate {
+	if v != nil {
+		_c.SetOpenaiFastRoutingPolicy(*v)
+	}
+	return _c
+}
+
 // SetFreeOpenaiUltrafast sets the "free_openai_ultrafast" field.
 func (_c *GroupCreate) SetFreeOpenaiUltrafast(v bool) *GroupCreate {
 	_c.mutation.SetFreeOpenaiUltrafast(v)
@@ -1340,6 +1354,10 @@ func (_c *GroupCreate) defaults() error {
 		v := group.DefaultFreeOpenaiFast
 		_c.mutation.SetFreeOpenaiFast(v)
 	}
+	if _, ok := _c.mutation.OpenaiFastRoutingPolicy(); !ok {
+		v := group.DefaultOpenaiFastRoutingPolicy
+		_c.mutation.SetOpenaiFastRoutingPolicy(v)
+	}
 	if _, ok := _c.mutation.FreeOpenaiUltrafast(); !ok {
 		v := group.DefaultFreeOpenaiUltrafast
 		_c.mutation.SetFreeOpenaiUltrafast(v)
@@ -1580,6 +1598,14 @@ func (_c *GroupCreate) check() error {
 	}
 	if _, ok := _c.mutation.FreeOpenaiFast(); !ok {
 		return &ValidationError{Name: "free_openai_fast", err: errors.New(`ent: missing required field "Group.free_openai_fast"`)}
+	}
+	if _, ok := _c.mutation.OpenaiFastRoutingPolicy(); !ok {
+		return &ValidationError{Name: "openai_fast_routing_policy", err: errors.New(`ent: missing required field "Group.openai_fast_routing_policy"`)}
+	}
+	if v, ok := _c.mutation.OpenaiFastRoutingPolicy(); ok {
+		if err := group.OpenaiFastRoutingPolicyValidator(v); err != nil {
+			return &ValidationError{Name: "openai_fast_routing_policy", err: fmt.Errorf(`ent: validator failed for field "Group.openai_fast_routing_policy": %w`, err)}
+		}
 	}
 	if _, ok := _c.mutation.FreeOpenaiUltrafast(); !ok {
 		return &ValidationError{Name: "free_openai_ultrafast", err: errors.New(`ent: missing required field "Group.free_openai_ultrafast"`)}
@@ -1913,6 +1939,10 @@ func (_c *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.FreeOpenaiFast(); ok {
 		_spec.SetField(group.FieldFreeOpenaiFast, field.TypeBool, value)
 		_node.FreeOpenaiFast = value
+	}
+	if value, ok := _c.mutation.OpenaiFastRoutingPolicy(); ok {
+		_spec.SetField(group.FieldOpenaiFastRoutingPolicy, field.TypeString, value)
+		_node.OpenaiFastRoutingPolicy = value
 	}
 	if value, ok := _c.mutation.FreeOpenaiUltrafast(); ok {
 		_spec.SetField(group.FieldFreeOpenaiUltrafast, field.TypeBool, value)
@@ -3141,6 +3171,18 @@ func (u *GroupUpsert) SetFreeOpenaiFast(v bool) *GroupUpsert {
 // UpdateFreeOpenaiFast sets the "free_openai_fast" field to the value that was provided on create.
 func (u *GroupUpsert) UpdateFreeOpenaiFast() *GroupUpsert {
 	u.SetExcluded(group.FieldFreeOpenaiFast)
+	return u
+}
+
+// SetOpenaiFastRoutingPolicy sets the "openai_fast_routing_policy" field.
+func (u *GroupUpsert) SetOpenaiFastRoutingPolicy(v string) *GroupUpsert {
+	u.Set(group.FieldOpenaiFastRoutingPolicy, v)
+	return u
+}
+
+// UpdateOpenaiFastRoutingPolicy sets the "openai_fast_routing_policy" field to the value that was provided on create.
+func (u *GroupUpsert) UpdateOpenaiFastRoutingPolicy() *GroupUpsert {
+	u.SetExcluded(group.FieldOpenaiFastRoutingPolicy)
 	return u
 }
 
@@ -4578,6 +4620,20 @@ func (u *GroupUpsertOne) SetFreeOpenaiFast(v bool) *GroupUpsertOne {
 func (u *GroupUpsertOne) UpdateFreeOpenaiFast() *GroupUpsertOne {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateFreeOpenaiFast()
+	})
+}
+
+// SetOpenaiFastRoutingPolicy sets the "openai_fast_routing_policy" field.
+func (u *GroupUpsertOne) SetOpenaiFastRoutingPolicy(v string) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetOpenaiFastRoutingPolicy(v)
+	})
+}
+
+// UpdateOpenaiFastRoutingPolicy sets the "openai_fast_routing_policy" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdateOpenaiFastRoutingPolicy() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateOpenaiFastRoutingPolicy()
 	})
 }
 
@@ -6220,6 +6276,20 @@ func (u *GroupUpsertBulk) SetFreeOpenaiFast(v bool) *GroupUpsertBulk {
 func (u *GroupUpsertBulk) UpdateFreeOpenaiFast() *GroupUpsertBulk {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateFreeOpenaiFast()
+	})
+}
+
+// SetOpenaiFastRoutingPolicy sets the "openai_fast_routing_policy" field.
+func (u *GroupUpsertBulk) SetOpenaiFastRoutingPolicy(v string) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetOpenaiFastRoutingPolicy(v)
+	})
+}
+
+// UpdateOpenaiFastRoutingPolicy sets the "openai_fast_routing_policy" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdateOpenaiFastRoutingPolicy() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateOpenaiFastRoutingPolicy()
 	})
 }
 

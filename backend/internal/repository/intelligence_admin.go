@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
@@ -87,6 +88,12 @@ func (r *scheduledTestResultRepository) IntelligenceOverview(ctx context.Context
 	out.Probes, err = r.IntelligenceProbeResults(ctx, planID)
 	if err != nil {
 		return nil, err
+	}
+	if adminaccess.RestrictedFromContext(ctx) == nil {
+		out.CapabilityComparisons, err = r.intelligenceCapabilityComparisons(ctx, planID, out.Probes)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }

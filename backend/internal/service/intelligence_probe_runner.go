@@ -21,6 +21,41 @@ func policyHasIndependentProbes(cfg *IntelligencePolicy) bool {
 	return fingerprintEnabled || capabilityEnabled
 }
 
+type intelligenceProbeSnapshotKey struct{}
+
+// A nil snapshot means attribution is unknown. A snapshot without a tag means
+// the account was untagged at discovery, even if it is edited during the run.
+type intelligenceProbeSnapshot struct {
+	channelTagID *int64
+}
+
+func snapshotIntelligenceProbe(account *Account) *intelligenceProbeSnapshot {
+	if account == nil {
+		return nil
+	}
+	snapshot := &intelligenceProbeSnapshot{}
+	if account.ChannelTagID != nil && *account.ChannelTagID > 0 {
+		tag := *account.ChannelTagID
+		snapshot.channelTagID = &tag
+	}
+	return snapshot
+}
+
+func (p *IntelligenceProbeRecord) countProbeRequests(r *ScheduledTestResult) {
+	if r == nil || r.ExecutionInfo == nil {
+		return
+	}
+	// Each question has its own retry history. Budget rejection before sending
+	// contributes no attempt. An incorrect answer is still a successful request.
+	for _, attempt := range r.ExecutionInfo.Attempts {
+		p.RequestCount++
+		if attempt.HTTPStatus < 200 || attempt.HTTPStatus >= 300 ||
+			(attempt.FailureKind != "" && attempt.FailureKind != "quality_deferred") {
+			p.FailedRequestCount++
+		}
+	}
+}
+
 // runIndependentIntelligenceProbes handles diagnostics whose schedules and
 // results are separate from the regular isolation workflow.
 func (s *ScheduledTestRunnerService) runIndependentIntelligenceProbes(ctx context.Context, plan *ScheduledTestPlan) {
@@ -53,6 +88,9 @@ func (s *ScheduledTestRunnerService) runIndependentIntelligenceProbes(ctx contex
 			byID[account.ID] = account
 		}
 	}
+	// This invocation only includes due accounts. Never mix its evidence with
+	// a workflow run, even when both use the same plan and wall clock.
+	batchID := uuid.NewString()
 	for _, model := range plan.SelectedModelIDs() {
 		if ctx.Err() != nil {
 			return
@@ -101,7 +139,13 @@ func (s *ScheduledTestRunnerService) runIndependentIntelligenceProbes(ctx contex
 				targetModel := account.intelligenceTargetModel(model)
 				probePlan := *plan
 				probePlan.GroupIDs = dueGroups
-				record := s.runIndependentProbe(ctx, &probePlan, accountID, dueGroups[0], model, targetModel, kind)
+				probeCtx := context.WithValue(ctx, intelligenceProbeSnapshotKey{}, snapshotIntelligenceProbe(account))
+				if kind == "capability" {
+					if sample := newCapabilitySample(batchID, "independent", plan, account, model); sample != nil {
+						probeCtx = context.WithValue(probeCtx, capabilitySampleKey{}, sample)
+					}
+				}
+				record := s.runIndependentProbe(probeCtx, &probePlan, accountID, dueGroups[0], model, targetModel, kind)
 				// Losing the plan lease or stopping the runner is not a sample.
 				if ctx.Err() != nil {
 					s.endAccountRun(plan.ID, accountID, nil, model)
@@ -304,6 +348,11 @@ func (p *intelligenceProbeOutcome) applyFingerprint(analysis fingerprint.Result)
 
 func runIntelligenceProbe(ctx context.Context, targetModel, kind string, request intelligenceRequest) (record intelligenceProbeOutcome) {
 	record.Kind, record.Status, record.StartedAt = kind, "unknown", time.Now().UTC()
+	if snapshot, _ := ctx.Value(intelligenceProbeSnapshotKey{}).(*intelligenceProbeSnapshot); snapshot != nil {
+		id := uuid.New()
+		record.ProbeID = &id
+		record.ChannelTagID = snapshot.channelTagID
+	}
 	defer func() { record.FinishedAt = time.Now().UTC() }()
 	if kind == "fingerprint" {
 		// An inconclusive comparison does not establish a deviation.
@@ -313,18 +362,39 @@ func runIntelligenceProbe(ctx context.Context, targetModel, kind string, request
 		record.Reason = "account or mapped model does not support text diagnostics"
 		return record
 	}
+	var detail capabilityProbeDetail
+	if kind == "capability" {
+		detail.Comparison, _ = ctx.Value(capabilitySampleKey{}).(*capabilitySample)
+	}
+	var protocolBound bool
 	run := func(prompt, outputKind string) *ScheduledTestResult {
 		r := request(ctx, prompt, outputKind, 4096)
+		record.countProbeRequests(r)
+		if sample := detail.Comparison; sample != nil && r != nil {
+			// A change of target mid-suite invalidates comparison only.
+			if r.UpstreamModel != "" && r.UpstreamModel != sample.MappedModel {
+				detail.Comparison = nil
+			} else if r.upstreamProtocol != "" {
+				if !protocolBound {
+					detail.Comparison = sample.withProtocol(r.upstreamProtocol)
+					protocolBound = true
+				} else if r.upstreamProtocol != sample.Protocol {
+					detail.Comparison = nil
+				}
+			}
+		}
 		if ctx.Err() != nil || QualityResultDeferred(r) {
 			record.Status = "unknown"
 			record.Reason = "检测已取消或因预算限制推迟"
-			record.Detail = json.RawMessage(`{"deferred":true}`)
+			detail.Deferred = true
+			record.Detail, _ = json.Marshal(detail)
 			return nil
 		}
 		if r == nil || (r.Status != "success" && r.Status != "passed") {
 			record.Status = "fail"
 			record.Reason = fmt.Sprintf("请求失败或回答为空，重试 %d 次后仍未取得回答", scheduledTestAutomaticRetries)
-			record.Detail = json.RawMessage(`{"execution_failed":true}`)
+			detail.ExecutionFailed = true
+			record.Detail, _ = json.Marshal(detail)
 			return nil
 		}
 		return r
@@ -359,12 +429,17 @@ func runIntelligenceProbe(ctx context.Context, targetModel, kind string, request
 	// Reuse the existing capability generator and family bank. Keep this fixed
 	// configuration independent of user-managed scheduled test definitions.
 	parsed := QualityCapabilityConfig{Version: 1, Samples: 3, RequiredPasses: 2, Families: []string{"candy", "state", "instructions"}}
-	var seedBytes [8]byte
-	if _, err := rand.Read(seedBytes[:]); err != nil {
-		record.Reason = "capability challenge randomization failed"
-		return record
+	var seed int64
+	if detail.Comparison != nil {
+		seed = detail.Comparison.seed
+	} else {
+		var seedBytes [8]byte
+		if _, err := rand.Read(seedBytes[:]); err != nil {
+			record.Reason = "capability challenge randomization failed"
+			return record
+		}
+		seed = int64(binary.LittleEndian.Uint64(seedBytes[:]))
 	}
-	seed := int64(binary.LittleEndian.Uint64(seedBytes[:]))
 	questions := qualityCapabilityQuestions(parsed, seed)
 	result := &QualityCapabilityResult{Version: parsed.Version, Seed: fmt.Sprintf("%016x", uint64(seed)), Samples: parsed.Samples, RequiredPasses: parsed.RequiredPasses, Verdict: "pending", Answers: []QualityCapabilityAnswer{}}
 	for _, q := range questions {
@@ -385,6 +460,7 @@ func runIntelligenceProbe(ctx context.Context, targetModel, kind string, request
 		record.Status, record.confirmed = "fail", true
 	}
 	result.Verdict = record.Status
-	record.Detail, _ = json.Marshal(result)
+	detail.QualityCapabilityResult = result
+	record.Detail, _ = json.Marshal(detail)
 	return record
 }

@@ -12,7 +12,7 @@ import (
 	"github.com/dgraph-io/ristretto"
 )
 
-const apiKeyAuthSnapshotVersion = 36 // v36: include group image_price_8k.
+const apiKeyAuthSnapshotVersion = 37 // v37: include group openai_fast_routing_policy.
 
 type apiKeyAuthCacheConfig struct {
 	l1Size        int
@@ -384,6 +384,7 @@ func apiKeyAuthGroupSnapshotFromGroup(group *Group) *APIKeyAuthGroupSnapshot {
 		ForceOpenAIServiceTier:          group.ForceOpenAIServiceTier,
 		ForceOpenAIUltrafast:            group.ForceOpenAIUltrafast,
 		FreeOpenAIFast:                  group.FreeOpenAIFast,
+		OpenAIFastRoutingPolicy:         group.OpenAIFastRoutingPolicy,
 		FreeOpenAIUltrafast:             group.FreeOpenAIUltrafast,
 		RequireOAuthOnly:                group.RequireOAuthOnly,
 		RequirePrivacySet:               group.RequirePrivacySet,
@@ -465,6 +466,7 @@ func apiKeyAuthGroupFromSnapshot(snapshot *APIKeyAuthGroupSnapshot) *Group {
 		ForceOpenAIServiceTier:          snapshot.ForceOpenAIServiceTier,
 		ForceOpenAIUltrafast:            snapshot.ForceOpenAIUltrafast,
 		FreeOpenAIFast:                  snapshot.FreeOpenAIFast,
+		OpenAIFastRoutingPolicy:         snapshot.OpenAIFastRoutingPolicy,
 		FreeOpenAIUltrafast:             snapshot.FreeOpenAIUltrafast,
 		RequireOAuthOnly:                snapshot.RequireOAuthOnly,
 		RequirePrivacySet:               snapshot.RequirePrivacySet,
@@ -592,6 +594,7 @@ func (s *APIKeyService) snapshotFromAPIKey(ctx context.Context, apiKey *APIKey) 
 			ForceOpenAIServiceTier:          apiKey.Group.ForceOpenAIServiceTier,
 			ForceOpenAIUltrafast:            apiKey.Group.ForceOpenAIUltrafast,
 			FreeOpenAIFast:                  apiKey.Group.FreeOpenAIFast,
+			OpenAIFastRoutingPolicy:         apiKey.Group.OpenAIFastRoutingPolicy,
 			FreeOpenAIUltrafast:             apiKey.Group.FreeOpenAIUltrafast,
 			DefaultMappedModel:              apiKey.Group.DefaultMappedModel,
 			MessagesDispatchModelConfig:     apiKey.Group.MessagesDispatchModelConfig,
@@ -720,6 +723,7 @@ func (s *APIKeyService) snapshotToAPIKey(key string, snapshot *APIKeyAuthSnapsho
 			ForceOpenAIServiceTier:          snapshot.Group.ForceOpenAIServiceTier,
 			ForceOpenAIUltrafast:            snapshot.Group.ForceOpenAIUltrafast,
 			FreeOpenAIFast:                  snapshot.Group.FreeOpenAIFast,
+			OpenAIFastRoutingPolicy:         snapshot.Group.OpenAIFastRoutingPolicy,
 			FreeOpenAIUltrafast:             snapshot.Group.FreeOpenAIUltrafast,
 			DefaultMappedModel:              snapshot.Group.DefaultMappedModel,
 			MessagesDispatchModelConfig:     snapshot.Group.MessagesDispatchModelConfig,

@@ -1016,6 +1016,7 @@ var (
 		{Name: "force_openai_service_tier", Type: field.TypeString, Size: 16, Default: ""},
 		{Name: "force_openai_ultrafast", Type: field.TypeBool, Default: false},
 		{Name: "free_openai_fast", Type: field.TypeBool, Default: false},
+		{Name: "openai_fast_routing_policy", Type: field.TypeString, Size: 16, Default: "preserve"},
 		{Name: "free_openai_ultrafast", Type: field.TypeBool, Default: false},
 		{Name: "require_oauth_only", Type: field.TypeBool, Default: false},
 		{Name: "require_privacy_set", Type: field.TypeBool, Default: false},

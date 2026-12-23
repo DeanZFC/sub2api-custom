@@ -404,7 +404,13 @@ func (s *OpenAIGatewayService) prepareOpenAIStrictFailover(ctx context.Context, 
 	}
 	ctx = s.withOpenAIQuotaAutoPauseContext(ctx)
 	parents := map[int64]*Account{}
+	// A soft preference works inside the active tier. Only a hard restriction
+	// can make a paid account unavailable for strict failover.
+	hardCtx := openAIFastOwnerContext(ctx)
 	return prepareStrictFailover(ctx, g, s.accountRepo, excluded, model, func(a *Account) (string, error) {
+		if openAIFastSelectionVeto(hardCtx, a) {
+			return openAIFastSurchargeReason, nil
+		}
 		if !openAISchedulingPlatformMatchesAccount(ctx, a, platform) {
 			return "platform_mismatch", nil
 		}
@@ -491,6 +497,7 @@ func (s *OpenAIGatewayService) ValidateStrictFailoverBoundAccount(ctx context.Co
 	if account == nil {
 		return ErrStrictFailoverUnconfirmed
 	}
+	ctx = s.withHardFastRouting(ctx, model, false)
 	selectedCtx, err := s.prepareOpenAIStrictFailover(ctx, groupID, nil, model, account.Platform, capability, "", false, transport)
 	// A connection selected from group fallback keeps the original billing ID.
 	// Recheck primary availability on every turn: a recovered strict primary

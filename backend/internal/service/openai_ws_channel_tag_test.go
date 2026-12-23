@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/stretchr/testify/require"
 )
 
@@ -36,4 +37,23 @@ func TestWSTurnChannelTagUsesOnlyFreshAttribution(t *testing.T) {
 
 	replacement.UpdatedAt = selected.UpdatedAt.Add(-time.Minute)
 	require.Equal(t, selected.ChannelTagID, gateway.WSTurnUsageAccount(ctx, selected, selected).ChannelTagID)
+}
+
+func TestWSTurnRechecksFreeFastWithAttributionSnapshot(t *testing.T) {
+	selected := &Account{ID: 123, Platform: PlatformOpenAI, UpdatedAt: time.Now(), Extra: map[string]any{OpenAIFreeFastCostEnabledKey: true}}
+	latest := *selected
+	latest.Extra = nil
+	cache := &gatewayProfitSnapshotCache{account: &latest}
+	gateway := &OpenAIGatewayService{schedulerSnapshot: NewSchedulerSnapshotService(cache, nil, gatewayProfitAccountRepo{}, nil, nil)}
+	group := &Group{ID: 99, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, FreeOpenAIFast: true}
+	ctx := context.WithValue(context.Background(), ctxkey.Group, group)
+	for _, policy := range []string{OpenAIFastRoutingPreserve, OpenAIFastRoutingPreferFree, OpenAIFastRoutingFreeOnly} {
+		group.OpenAIFastRoutingPolicy = policy
+		usage, changed := gateway.WSTurnUsageAccountAndFastPolicyChanged(ctx, selected, selected)
+		require.Equal(t, policy != OpenAIFastRoutingPreserve, changed)
+		require.True(t, usage.HasFreeOpenAIFastCost(), "a fresh snapshot must not replace the pinned billing settings")
+	}
+	latest.UpdatedAt = selected.UpdatedAt.Add(-time.Minute)
+	_, changed := gateway.WSTurnUsageAccountAndFastPolicyChanged(ctx, selected, selected)
+	require.False(t, changed, "an older cached account cannot invalidate the current binding")
 }

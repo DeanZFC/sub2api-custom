@@ -946,7 +946,7 @@ export default {
         longContextBillingDesc: '默认关闭。仅当该账号的上游会按模型阈值收取 OpenAI API 长上下文费率时开启。',
         freeFastCost: '上游免费 Fast',
         freeUltrafastCost: '上游免费 UltraFast',
-        freeTierCostDesc: '开启后，对应档位的上游成本按 Standard 统计，分组和用户计费不变。',
+        freeTierCostDesc: '开启后，对应档位的上游成本按 Standard 统计，分组和用户计费不变。分组的免费 Fast 调度策略通过「上游免费 Fast」识别免费账号。',
         ignoreDefaultServiceTierDowngrade: '忽略上游 default 档位降级',
         ignoreDefaultServiceTierDowngradeDesc:
           '默认关闭。仅对自定义地址生效。若 Codex 中转始终回显 service_tier=default，开启后按出站 Fast / Ultrafast 档位计费。仍接受显式 flex 降级，不会升档。直连 OpenAI 官方 API 时始终按实际档位结算。',

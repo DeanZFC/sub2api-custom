@@ -94,6 +94,8 @@ type ScheduledTestResult struct {
 	CreatedAt            time.Time                        `json:"created_at"`
 	// ExecutionSkipped is a safe public marker; skip diagnostics remain private.
 	ExecutionSkipped bool `json:"execution_skipped,omitempty"`
+	// Actual endpoint used by a graded request, for same-protocol comparisons only.
+	upstreamProtocol string
 }
 
 // ScheduledTestProtectionDecision is populated for administrator result views.
