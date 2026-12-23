@@ -34,7 +34,9 @@ func newHTTPOpenAI429Recovery(c *gin.Context, streamStarted *bool, write func(*g
 
 func (b *openAI429Recovery) claim(account *service.Account, failure *service.UpstreamFailoverError, now time.Time) bool {
 	if b.deadline.IsZero() {
-		if !account.IsOpenAIOAuthLike() || failure.StatusCode != http.StatusTooManyRequests {
+		// A stream quota failure switches accounts under the normal switch limit.
+		// It still consumes a shared retry budget started by an earlier 429.
+		if !account.IsOpenAIOAuthLike() || failure.StatusCode != http.StatusTooManyRequests || failure.IsStreamUsageLimitReached() {
 			return true
 		}
 		b.deadline = now.Add(openAI429RecoveryWindow)
