@@ -255,6 +255,9 @@ func (r *apiKeyRepository) getForAuth(ctx context.Context, query *dbent.APIKeyQu
 				group.FieldPeakRateMultiplier,
 				group.FieldCacheControlEnabled,
 				group.FieldCacheHitRateLimit,
+				group.FieldCacheHitRateFloor,
+				group.FieldCacheHitRateJitter,
+				group.FieldCacheCompensateZero,
 				// 分组利润控制：认证快照是调度门 enable 判定的直接来源，
 				// 漏选会让门静默失效；新增快照分组字段时必须同步本投影，
 				// 集成测试对账兜底。
@@ -1109,6 +1112,9 @@ func groupEntityToService(g *dbent.Group) *service.Group {
 		ProfitSafetyBuffer:              g.ProfitSafetyBuffer,
 		CacheControlEnabled:             g.CacheControlEnabled,
 		CacheHitRateLimit:               g.CacheHitRateLimit,
+		CacheHitRateFloor:               g.CacheHitRateFloor,
+		CacheHitRateJitter:              new(g.CacheHitRateJitter),
+		CacheCompensateZero:             g.CacheCompensateZero,
 		CreatedAt:                       g.CreatedAt,
 		UpdatedAt:                       g.UpdatedAt,
 	}

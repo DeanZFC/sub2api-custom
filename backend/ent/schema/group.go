@@ -347,6 +347,17 @@ func (Group) Fields() []ent.Field {
 			SchemaType(map[string]string{dialect.Postgres: "decimal(5,2)"}).
 			Default(100).
 			Comment("缓存命中率上限，百分数（80 表示 80%）"),
+		field.Float("cache_hit_rate_floor").
+			SchemaType(map[string]string{dialect.Postgres: "decimal(5,2)"}).
+			Default(0).
+			Comment("结算缓存命中率下限，百分数（0 表示关闭保底）"),
+		field.Float("cache_hit_rate_jitter").
+			SchemaType(map[string]string{dialect.Postgres: "decimal(5,2)"}).
+			Default(1).
+			Comment("结算缓存命中率上下限的最大上浮百分点，0 表示不浮动"),
+		field.Bool("cache_compensate_zero").
+			Default(false).
+			Comment("对上游明确返回零命中的请求也应用结算下限"),
 	}
 }
 

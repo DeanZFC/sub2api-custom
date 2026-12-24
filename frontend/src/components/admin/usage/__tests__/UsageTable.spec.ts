@@ -52,6 +52,8 @@ const messages: Record<string, string> = {
   'usage.outputTokenPrice': 'Output price',
   'usage.perMillionTokens': '/ 1M tokens',
   'usage.cacheHitRate': 'Cache hit rate',
+  'admin.usage.cacheFloorApplied': en.usage.cacheFloorApplied,
+  'admin.usage.cacheLimitApplied': en.usage.cacheLimitApplied,
   'usage.serviceTier': 'Service tier',
   'usage.serviceTierPriority': 'Fast',
   'usage.freeFast': 'Free Fast',
@@ -492,6 +494,54 @@ describe('admin UsageTable tooltip', () => {
     await nextTick()
 
     expect(wrapper.get('[data-testid="token-cache-hit-rate-tooltip"]').text()).toContain('80.00%')
+  })
+
+  it.each([
+    { type: 'stream', reads: 0, billed: 600, upstreamRate: '0.00%', billedRate: '60.00%', badge: en.usage.cacheFloorApplied },
+    { type: 'ws_v2', reads: 900, billed: 0, upstreamRate: '90.00%', billedRate: '0.00%', badge: en.usage.cacheLimitApplied },
+    { type: 'sync', reads: 800, billed: 400, upstreamRate: '-', billedRate: '-', badge: en.usage.cacheLimitApplied },
+  ])('compares actual and billed cache usage for $type requests', async ({ type, reads, billed, upstreamRate, billedRate, badge }) => {
+    const row = {
+      ...baseImageRow, image_count: 0, billing_mode: 'token',
+      request_type: type, stream: type === 'stream', openai_ws_mode: type === 'ws_v2',
+      cache_creation_tokens: 100, input_tokens: 900 - billed, cache_read_tokens: billed,
+      upstream_input_tokens: 900 - reads, upstream_cache_read_tokens: reads
+    }
+    const wrapper = mount(UsageTable, {
+      props: { data: [row], columns: [] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    const trigger = wrapper.get('[data-testid="cache-adjustment-badge"]')
+    expect(trigger.text()).toBe(badge)
+    await trigger.trigger('click')
+    const comparison = wrapper.get('[data-testid="cache-adjustment-comparison"]')
+    expect(comparison.findAll('thead th').map(cell => cell.text())).toEqual(['usage.tokenDetails', 'usage.upstream', 'usage.billed'])
+    expect(comparison.findAll('tbody tr').map(tr => tr.findAll('td').map(cell => cell.text()))).toEqual([
+      [String(900 - reads), String(900 - billed)], [String(reads), String(billed)], [upstreamRate, billedRate]
+    ])
+    wrapper.unmount()
+  })
+
+  it.each([
+    { admin: false, upstream: 893 },
+    { admin: true, upstream: null },
+    { admin: true, upstream: undefined },
+  ])('hides upstream usage outside admin billing and on incomplete rows ($admin, $upstream)', async ({ admin, upstream }) => {
+    const row = {
+      ...baseImageRow, image_count: 0, billing_mode: 'token', stream: true,
+      input_tokens: 400, cache_read_tokens: 600, upstream_input_tokens: 107, upstream_cache_read_tokens: upstream
+    }
+    const wrapper = mount(UsageTable, {
+      props: { data: [row], columns: [], showAccountBilling: admin },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    expect(wrapper.find('[data-testid="cache-adjustment-badge"]').exists()).toBe(false)
+    await wrapper.get('.group.relative').trigger('click')
+    expect(wrapper.find('[data-testid="cache-adjustment-comparison"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="token-cache-hit-rate-tooltip"]').text()).toContain('60.00%')
+    expect(wrapper.text()).not.toContain('893')
+    expect(wrapper.text()).not.toContain('107')
+    wrapper.unmount()
   })
 
   it('distinguishes missing quality usage from measured zero and supports older rows', () => {

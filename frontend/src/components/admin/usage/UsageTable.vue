@@ -225,13 +225,18 @@
             <button
               type="button"
               class="group relative"
-              :aria-label="t('usage.tokenDetails')"
+              :aria-label="hasCacheAdjustment(row) ? `${t('usage.tokenDetails')} · ${cacheAdjustmentLabel(row)}` : t('usage.tokenDetails')"
               :aria-expanded="tokenTooltipVisible && tokenTooltipData === row"
               @mouseenter="showTokenTooltip($event, row)"
               @mouseleave="hideTokenTooltip"
               @click.stop="toggleDetailsTooltip($event, row, 'token')"
             >
-              <div class="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-100 transition-colors group-hover:bg-blue-100 dark:bg-gray-700 dark:group-hover:bg-blue-900/50">
+              <span
+                v-if="hasCacheAdjustment(row)"
+                data-testid="cache-adjustment-badge"
+                class="inline-flex cursor-help whitespace-nowrap rounded bg-indigo-100 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700 group-hover:bg-indigo-200 dark:bg-indigo-500/20 dark:text-indigo-300 dark:group-hover:bg-indigo-500/30"
+              >{{ cacheAdjustmentLabel(row) }}</span>
+              <div v-else class="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-100 transition-colors group-hover:bg-blue-100 dark:bg-gray-700 dark:group-hover:bg-blue-900/50">
                 <Icon name="infoCircle" size="xs" class="text-gray-400 group-hover:text-blue-500 dark:text-gray-500 dark:group-hover:text-blue-400" />
               </div>
             </button>
@@ -381,8 +386,28 @@
       <div class="break-words px-3 py-2.5 [overflow-wrap:anywhere]">
         <div class="space-y-1.5">
           <div>
-            <div class="text-xs font-semibold text-gray-300 mb-1">{{ t('usage.tokenDetails') }}</div>
-            <div v-if="tokenTooltipData && tokenTooltipData.input_tokens > 0 && !hasImageInputTokens(tokenTooltipData)" class="flex items-center justify-between gap-4">
+            <table
+              v-if="cacheComparison"
+              data-testid="cache-adjustment-comparison"
+              class="mb-1.5 w-full border-b border-gray-700 text-right tabular-nums [&_td]:pl-3 [&_th:first-child]:text-left"
+            >
+              <thead class="text-gray-300">
+                <tr>
+                  <th scope="col" class="pb-1">{{ t('usage.tokenDetails') }}</th>
+                  <th scope="col" class="pb-1 pl-3">{{ t('usage.upstream') }}</th>
+                  <th scope="col" class="pb-1 pl-3">{{ t('usage.billed') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="item in cacheComparison" :key="item.label" class="last:[&>*]:pb-1.5">
+                  <th scope="row" class="font-normal text-gray-400">{{ item.label }}</th>
+                  <td class="font-medium text-sky-300">{{ item.upstream }}</td>
+                  <td class="font-medium text-violet-300">{{ item.billed }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <div v-else class="text-xs font-semibold text-gray-300 mb-1">{{ t('usage.tokenDetails') }}</div>
+            <div v-if="!cacheComparison && tokenTooltipData && tokenTooltipData.input_tokens > 0 && !hasImageInputTokens(tokenTooltipData)" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('admin.usage.inputTokens') }}</span>
               <span class="font-medium text-white">{{ tokenTooltipData.input_tokens.toLocaleString() }}</span>
             </div>
@@ -446,12 +471,12 @@
               </span>
               <span class="font-medium text-rose-400">{{ tokenTooltipData.cache_creation_1h_tokens > 0 ? t('usage.cacheTtlOverridden1h') : t('usage.cacheTtlOverridden5m') }}</span>
             </div>
-            <div v-if="tokenTooltipData && tokenTooltipData.cache_read_tokens > 0" class="flex items-center justify-between gap-4">
+            <div v-if="!cacheComparison && tokenTooltipData && tokenTooltipData.cache_read_tokens > 0" class="flex items-center justify-between gap-4">
               <span class="text-gray-400">{{ t('admin.usage.cacheReadTokens') }}</span>
               <span class="font-medium text-white">{{ tokenTooltipData.cache_read_tokens.toLocaleString() }}</span>
             </div>
             <div
-              v-if="tokenTooltipData"
+              v-if="!cacheComparison && tokenTooltipData"
               data-testid="token-cache-hit-rate-tooltip"
               class="flex items-center justify-between gap-4"
             >
@@ -813,14 +838,38 @@ const tokenTooltipData = computed(() => tokenTooltipVisible.value ? activeToolti
 const formatQualityToken = (row: AdminUsageLog, field: 'input_tokens' | 'output_tokens'): string =>
   row.quality_usage && row.quality_usage[field] == null ? '—' : (row[field] ?? 0).toLocaleString()
 
-const cacheHitRate = (row: AdminUsageLog): number | null =>
+const cacheHitRate = (row: AdminUsageLog, input = textInputTokens(row), reads = row.cache_read_tokens): number | null =>
   row.quality_usage && (row.quality_usage.input_tokens == null || row.quality_usage.cache_read_tokens == null) ? null :
-  isCacheEligibleRequest(row) ? calculateCacheHitRate(textInputTokens(row), row.cache_read_tokens, row.cache_creation_tokens) : null
+  isCacheEligibleRequest(row) ? calculateCacheHitRate(input, reads, row.cache_creation_tokens) : null
 
 const formatRowCacheHitRate = (
   row: AdminUsageLog,
   fractionDigits = 1,
 ): string => formatCacheRate(cacheHitRate(row), fractionDigits)
+
+// The user view shares this table. Upstream usage belongs only to the admin billing view.
+type AdjustedCacheLog = AdminUsageLog & {
+  upstream_input_tokens: number
+  upstream_cache_read_tokens: number
+}
+const hasCacheAdjustment = (row: AdminUsageLog): row is AdjustedCacheLog =>
+  props.showAccountBilling && row.upstream_input_tokens != null && row.upstream_cache_read_tokens != null
+
+const cacheAdjustmentLabel = (row: AdjustedCacheLog): string =>
+  row.cache_read_tokens > row.upstream_cache_read_tokens
+    ? t('admin.usage.cacheFloorApplied')
+    : t('admin.usage.cacheLimitApplied')
+
+const cacheComparison = computed(() => {
+  const row = tokenTooltipData.value
+  if (!row || !hasCacheAdjustment(row)) return null
+  const upstreamRate = cacheHitRate(row, row.upstream_input_tokens, row.upstream_cache_read_tokens)
+  return [
+    { label: t('admin.usage.regularInputTokens'), upstream: row.upstream_input_tokens.toLocaleString(), billed: row.input_tokens.toLocaleString() },
+    { label: t('admin.usage.cacheReadTokens'), upstream: row.upstream_cache_read_tokens.toLocaleString(), billed: row.cache_read_tokens.toLocaleString() },
+    { label: t('usage.cacheHitRate'), upstream: formatCacheRate(upstreamRate, 2), billed: formatRowCacheHitRate(row, 2) },
+  ]
+})
 
 const getRequestTypeLabel = (row: AdminUsageLog): string => {
   const requestType = resolveUsageRequestType(row)

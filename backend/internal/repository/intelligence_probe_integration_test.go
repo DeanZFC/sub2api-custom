@@ -224,6 +224,12 @@ func TestPublicIntelligenceRoundProbesFollowPelicanSelection(t *testing.T) {
 	var noon time.Time
 	require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT date_trunc('day',now())+interval '1 day 12 hours'`).Scan(&noon))
 	art := []string{"<svg>blue</svg>", "<svg>green</svg>"}
+	roundHistory := func(model string) []service.PublicIntelligenceProbe {
+		t.Helper()
+		rows, err := r.PublicIntelligenceProbeRounds(ctx, user, group, model)
+		require.NoError(t, err)
+		return rows
+	}
 	launch := func(at time.Time, ids ...int64) string {
 		t.Helper()
 		run := uuid.NewString()
@@ -253,6 +259,7 @@ func TestPublicIntelligenceRoundProbesFollowPelicanSelection(t *testing.T) {
 				daily, err := r.PublicIntelligenceProbes(ctx, user, group, "")
 				require.NoError(t, err)
 				require.Empty(t, daily, "the first finished account must not be visible during an incomplete round")
+				require.Empty(t, roundHistory(""))
 			}
 		}
 		return run
@@ -289,6 +296,16 @@ func TestPublicIntelligenceRoundProbesFollowPelicanSelection(t *testing.T) {
 	current := probes(second, "")
 	require.Len(t, current, 1)
 	require.True(t, current[0].Samples[0].StartedAt.Equal(noon.Add(time.Hour)))
+	// Keep both runs, newest first, with the same sample chosen for each artwork.
+	wantRounds := []service.PublicIntelligenceProbe{current[0], selected[0]}
+	wantRounds[0].RunID, wantRounds[1].RunID = second, first
+	require.Equal(t, wantRounds, roundHistory(""))
+	require.Equal(t, wantRounds, roundHistory(plan.ModelID))
+	require.Empty(t, roundHistory("model-b"))
+	hiddenRounds, err := r.PublicIntelligenceProbeRounds(ctx, 0, group, "")
+	require.NoError(t, err)
+	require.Empty(t, hiddenRounds)
+
 	independent := func(account int64, kind, status string, start time.Time) {
 		t.Helper()
 		require.NoError(t, r.RecordIntelligenceProbe(ctx, service.IntelligenceProbeRecord{
@@ -320,10 +337,30 @@ func TestPublicIntelligenceRoundProbesFollowPelicanSelection(t *testing.T) {
 	require.Len(t, daily, 3)
 	require.Equal(t, both[0], daily[0])
 	require.Equal(t, current[0], daily[1])
+	// Only capability lacks linked results. Its two daily samples must remain
+	// unassigned, even when their account also participated in a regular run.
+	require.ElementsMatch(t, append(wantRounds, daily[0], daily[2]), roundHistory(""))
 
 	// When both pass, use the artwork account again.
 	independent(accounts[chosen], "capability", "pass", noon.Add(4*time.Hour))
 	require.True(t, probes(first, "")[0].Samples[0].StartedAt.Equal(noon.Add(4*time.Hour)))
+
+	// A diagnostic-only round has no public artwork. A failed probe still
+	// belongs to that round and must not be replaced by another run's pass.
+	third := launch(noon.Add(5*time.Hour), accounts[chosen])
+	_, err = integrationDB.ExecContext(ctx, `UPDATE scheduled_test_results SET output_html='',
+ execution_info='{"intelligence":{"ordered":true,"auto_verdict":"confirmed","checks":[{"key":"fingerprint","status":"fail"}]}}'
+ WHERE run_id=$1`, third)
+	require.NoError(t, err)
+	_, err = integrationDB.ExecContext(ctx, `UPDATE intelligence_probe_results SET status='deviation',detail='{}'
+ WHERE source_result_id IN (SELECT id FROM scheduled_test_results WHERE run_id=$1)`, third)
+	require.NoError(t, err)
+	afterFailure := roundHistory("")
+	require.Len(t, afterFailure, 5)
+	require.Equal(t, third, afterFailure[0].RunID)
+	require.Len(t, afterFailure[0].Samples, 1)
+	require.Equal(t, "fail", afterFailure[0].Samples[0].Status)
+	require.Equal(t, wantRounds, afterFailure[1:3])
 
 	// Simulate an older plan with independent fingerprint checks only.
 	_, err = integrationDB.ExecContext(ctx, `DELETE FROM intelligence_probe_results WHERE plan_id=$1 AND source_result_id IS NOT NULL`, plan.ID)
@@ -337,6 +374,7 @@ func TestPublicIntelligenceRoundProbesFollowPelicanSelection(t *testing.T) {
 	daily, err = r.PublicIntelligenceProbes(ctx, user, group, plan.ModelID)
 	require.NoError(t, err)
 	require.Equal(t, fp, daily[1].Samples[0])
+	require.ElementsMatch(t, daily, roundHistory(plan.ModelID))
 
 	hidden, err := r.PublicIntelligenceRoundProbes(ctx, 0, group, "", first)
 	require.NoError(t, err)
@@ -348,4 +386,5 @@ func TestPublicIntelligenceRoundProbesFollowPelicanSelection(t *testing.T) {
 	settings := service.NewSettingService(NewSettingRepository(integrationEntClient), nil)
 	require.NoError(t, settings.SetIntelligenceRoundsVisible(ctx, false))
 	require.Empty(t, probes(second, ""))
+	require.Empty(t, roundHistory(""))
 }

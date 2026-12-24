@@ -158,3 +158,79 @@ func TestUsageCacheMigrationPreservesHistoricalTotals(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, start.Equal(watermark))
 }
+
+func TestUsageCacheControlUpstreamSplitIntegration(t *testing.T) {
+	ctx := context.Background()
+	tx := testEntTx(t)
+	client := tx.Client()
+	repo := newUsageLogRepositoryWithSQL(client, tx)
+	user := mustCreateUser(t, client, &service.User{Email: "cache-split@test.com"})
+	key := mustCreateApiKey(t, client, &service.APIKey{UserID: user.ID, Key: "sk-cache-split", Name: "cache"})
+	account := mustCreateAccount(t, client, &service.Account{Name: "cache-split"})
+	start := time.Date(2024, 2, 4, 0, 0, 0, 0, time.UTC)
+	end := start.Add(time.Hour)
+	for i, pair := range []struct {
+		upstream *int
+		billed   int
+	}{{new(0), 60}, {new(90), 80}, {nil, 30}} {
+		log := &service.UsageLog{
+			UserID: user.ID, APIKeyID: key.ID, AccountID: account.ID, Model: "cache-split",
+			RequestID: "cache-split-" + time.Duration(i).String(), Stream: true,
+			InputTokens: 95 - pair.billed, CacheReadTokens: pair.billed, CacheCreationTokens: 5,
+			UpstreamCacheReadTokens: pair.upstream, OutputTokens: 10, ActualCost: 1,
+			CreatedAt: start.Add(time.Duration(i) * time.Minute),
+		}
+		inserted, err := repo.Create(ctx, log)
+		require.NoError(t, err)
+		require.True(t, inserted)
+		record, err := repo.GetByID(ctx, log.ID)
+		require.NoError(t, err)
+		require.Equal(t, pair.upstream, record.UpstreamCacheReadTokens)
+		require.Equal(t, pair.billed, record.CacheReadTokens)
+		raw := pair.billed
+		if pair.upstream != nil {
+			raw = *pair.upstream
+		}
+		diag, _, err := repo.GetCacheDiagnosticPair(ctx, log.ID)
+		require.NoError(t, err)
+		require.Equal(t, raw, diag.CacheReadTokens)
+		require.Equal(t, 95-raw, diag.InputTokens)
+	}
+	check := func(stats *usagestats.UsageStats, reads int) {
+		t.Helper()
+		require.EqualValues(t, reads, stats.TotalCacheReadTokens)
+		require.EqualValues(t, 285-reads, stats.TotalInputTokens)
+		require.EqualValues(t, 330, stats.TotalTokens)
+		require.NotNil(t, stats.CacheHitRate)
+		require.InDelta(t, float64(reads)/300, *stats.CacheHitRate, 1e-9)
+	}
+	stats, err := repo.GetAccountStatsAggregated(ctx, account.ID, start, end)
+	require.NoError(t, err)
+	check(stats, 120)
+	stats, err = repo.GetUserStatsAggregated(ctx, user.ID, start, end)
+	require.NoError(t, err)
+	check(stats, 170)
+	for _, tc := range []struct {
+		filters UsageLogFilters
+		reads   int
+	}{
+		{UsageLogFilters{UserID: user.ID}, 170},
+		{UsageLogFilters{AccountID: account.ID}, 120},
+	} {
+		stats, err = repo.GetStatsWithFilters(ctx, tc.filters)
+		require.NoError(t, err)
+		check(stats, tc.reads)
+		breakdown, err := repo.GetUserBreakdownStats(ctx, start, end, usagestats.UserBreakdownDimension{
+			UserID: tc.filters.UserID, AccountID: tc.filters.AccountID,
+		}, 5)
+		require.NoError(t, err)
+		require.Len(t, breakdown, 1)
+		require.EqualValues(t, tc.reads+15, breakdown[0].CacheTokens)
+		require.EqualValues(t, 285-tc.reads, breakdown[0].InputTokens)
+		trend, err := repo.GetUsageTrendWithUsageFilters(ctx, start, end, "hour", tc.filters)
+		require.NoError(t, err)
+		require.Len(t, trend, 1)
+		require.EqualValues(t, tc.reads, trend[0].CacheReadTokens)
+		require.InDelta(t, float64(tc.reads)/300, *trend[0].CacheHitRate, 1e-9)
+	}
+}

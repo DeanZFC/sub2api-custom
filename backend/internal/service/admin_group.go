@@ -25,26 +25,55 @@ import (
 
 const defaultCacheHitRateLimit = 100
 
-// Require an explicit limit when switching on. Omission on other edits keeps
-// the stored value, including an intentional 0%.
-func resolveGroupCacheControl(platform string, enabled *bool, limit *float64, currentEnabled bool, currentLimit float64) (bool, float64, error) {
-	if platform != PlatformOpenAI {
-		return false, defaultCacheHitRateLimit, nil
+// Merge partial updates before validating the bounds. Requiring at least one
+// explicit bound on enable avoids treating an omitted limit as a zero cap.
+func applyGroupCacheControl(group *Group, enabled *bool, limit, floor, jitter *float64, compensateZero *bool) error {
+	if group.Platform != PlatformOpenAI {
+		group.CacheControlEnabled = false
+		group.CacheHitRateLimit = defaultCacheHitRateLimit
+		group.CacheHitRateFloor = 0
+		group.CacheHitRateJitter = nil
+		group.CacheCompensateZero = false
+		return nil
 	}
-	active := currentEnabled
+	if enabled != nil && *enabled && !group.CacheControlEnabled && limit == nil && floor == nil {
+		return infraerrors.BadRequest("INVALID_CACHE_HIT_RATE_LIMIT", "cache_hit_rate_limit or cache_hit_rate_floor is required when enabling cache control")
+	}
+	mergedLimit, mergedFloor, mergedJitter := group.CacheHitRateLimit, group.CacheHitRateFloor, group.CacheHitRateJitterOrDefault()
+	if limit != nil {
+		mergedLimit = *limit
+	}
+	if floor != nil {
+		mergedFloor = *floor
+	}
+	if jitter != nil {
+		mergedJitter = *jitter
+	}
+	valid := func(v float64) bool {
+		return v >= 0 && v <= 100 && math.Round(v*100)/100 == v
+	}
+	if !valid(mergedLimit) {
+		return infraerrors.BadRequest("INVALID_CACHE_HIT_RATE_LIMIT", "cache_hit_rate_limit must be between 0 and 100 with at most two decimal places")
+	}
+	if !valid(mergedFloor) {
+		return infraerrors.BadRequest("INVALID_CACHE_HIT_RATE_FLOOR", "cache_hit_rate_floor must be between 0 and 100 with at most two decimal places")
+	}
+	if mergedFloor > mergedLimit {
+		return infraerrors.BadRequest("INVALID_CACHE_HIT_RATE_FLOOR", "cache_hit_rate_floor must not exceed cache_hit_rate_limit")
+	}
+	if !valid(mergedJitter) {
+		return infraerrors.BadRequest("INVALID_CACHE_HIT_RATE_JITTER", "cache_hit_rate_jitter must be between 0 and 100 with at most two decimal places")
+	}
 	if enabled != nil {
-		active = *enabled
+		group.CacheControlEnabled = *enabled
 	}
-	if limit == nil {
-		if active && !currentEnabled {
-			return false, 0, infraerrors.BadRequest("INVALID_CACHE_HIT_RATE_LIMIT", "cache_hit_rate_limit is required when enabling cache control")
-		}
-		return active, currentLimit, nil
+	group.CacheHitRateLimit = mergedLimit
+	group.CacheHitRateFloor = mergedFloor
+	group.CacheHitRateJitter = &mergedJitter
+	if compensateZero != nil {
+		group.CacheCompensateZero = *compensateZero
 	}
-	if *limit < 0 || *limit > 100 || math.Round(*limit*100)/100 != *limit {
-		return false, 0, infraerrors.BadRequest("INVALID_CACHE_HIT_RATE_LIMIT", "cache_hit_rate_limit must be between 0 and 100 with at most two decimal places")
-	}
-	return active, *limit, nil
+	return nil
 }
 
 // Group management implementations
@@ -609,10 +638,6 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 	if err := ValidateProfitControlConfig(platform, profitControlEnabled, profitMinMargin, profitSafetyBuffer); err != nil {
 		return nil, err
 	}
-	cacheControlEnabled, cacheHitRateLimit, err := resolveGroupCacheControl(platform, &input.CacheControlEnabled, input.CacheHitRateLimit, false, defaultCacheHitRateLimit)
-	if err != nil {
-		return nil, err
-	}
 
 	fallbackOnUnavailable := input.FallbackGroupIDOnUnavailable
 	if fallbackOnUnavailable != nil && *fallbackOnUnavailable <= 0 {
@@ -717,8 +742,7 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 		ProfitControlEnabled:            profitControlEnabled,
 		ProfitMinMargin:                 profitMinMargin,
 		ProfitSafetyBuffer:              profitSafetyBuffer,
-		CacheControlEnabled:             cacheControlEnabled,
-		CacheHitRateLimit:               cacheHitRateLimit,
+		CacheHitRateLimit:               defaultCacheHitRateLimit,
 		ImagePrice1K:                    imagePrice1K,
 		ImagePrice2K:                    imagePrice2K,
 		ImagePrice4K:                    imagePrice4K,
@@ -760,6 +784,10 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 		MaxReasoningEffort:          maxReasoningEffort,
 		MaxReasoningEffortOverLimit: maxReasoningEffortOverLimit,
 		ReasoningEffortMappings:     reasoningEffortMappings,
+	}
+	if err := applyGroupCacheControl(group, &input.CacheControlEnabled, input.CacheHitRateLimit,
+		input.CacheHitRateFloor, input.CacheHitRateJitter, &input.CacheCompensateZero); err != nil {
+		return nil, err
 	}
 	sanitizeGroupMessagesDispatchFields(group)
 	sanitizeGroupOpenAIFast(group)
@@ -1064,10 +1092,8 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 	if err := ValidateProfitControlConfig(group.Platform, group.ProfitControlEnabled, group.ProfitMinMargin, group.ProfitSafetyBuffer); err != nil {
 		return nil, err
 	}
-	group.CacheControlEnabled, group.CacheHitRateLimit, err = resolveGroupCacheControl(
-		group.Platform, input.CacheControlEnabled, input.CacheHitRateLimit, group.CacheControlEnabled, group.CacheHitRateLimit,
-	)
-	if err != nil {
+	if err := applyGroupCacheControl(group, input.CacheControlEnabled, input.CacheHitRateLimit,
+		input.CacheHitRateFloor, input.CacheHitRateJitter, input.CacheCompensateZero); err != nil {
 		return nil, err
 	}
 	if input.ImagePrice1K != nil {

@@ -180,7 +180,7 @@ SELECT
   p.user_id, p.api_key_id, p.account_id, p.group_id, p.stream,
   u.email, g.name, a.name, k.name,
   p.request_type, p.openai_ws_mode, ul.upstream_model,
-  ul.input_tokens, ul.output_tokens, ul.cache_read_tokens, ul.cache_creation_tokens,
+  `+upstreamInputUL+` AS input_tokens, ul.output_tokens, `+upstreamReadsUL+` AS cache_read_tokens, ul.cache_creation_tokens,
   ul.image_input_tokens, ul.image_output_tokens, ul.actual_cost,
   COALESCE(ul.account_stats_cost, ul.total_cost) * COALESCE(ul.account_rate_multiplier, 1) AS account_cost
 FROM (

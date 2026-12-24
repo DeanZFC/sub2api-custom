@@ -239,6 +239,8 @@ func extractOpenAIEmbeddingsUsage(body []byte) OpenAIUsage {
 		usage.Get("input_tokens_details.image_tokens"),
 	)
 	return OpenAIUsage{
+		CacheReadKnown:           openAICacheReadKnownFromUsage(usage),
+		CacheUsageReported:       passiveCacheUsageReported(usage),
 		InputTokens:              inputTokens,
 		ImageInputTokens:         imageInputTokens,
 		OutputTokens:             outputTokens,

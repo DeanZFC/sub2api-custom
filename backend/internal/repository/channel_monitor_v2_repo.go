@@ -238,7 +238,7 @@ func (r *channelMonitorV2Repository) GetSnapshot(ctx context.Context, filter ser
 		return nil, err
 	}
 	effectiveFilter := channelMonitorV2CommonCoverageFilter(filter, *coverage)
-	facts, err := r.loadFacts(ctx, effectiveFilter, cfg, true, false)
+	facts, err := r.loadFacts(ctx, effectiveFilter, cfg, true, false, admin)
 	if err != nil {
 		return nil, err
 	}
@@ -311,7 +311,7 @@ func (r *channelMonitorV2Repository) GetModels(ctx context.Context, filter servi
 		return nil, err
 	}
 	effectiveFilter := channelMonitorV2CommonCoverageFilter(filter, *coverage)
-	facts, err := r.loadFacts(ctx, effectiveFilter, cfg, false, false)
+	facts, err := r.loadFacts(ctx, effectiveFilter, cfg, false, false, admin)
 	if err != nil {
 		return nil, err
 	}
@@ -406,7 +406,7 @@ func (r *channelMonitorV2Repository) GetMatrix(ctx context.Context, filter servi
 		return matrix, nil
 	}
 	effectiveFilter := channelMonitorV2CommonCoverageFilter(filter, *coverage)
-	facts, err := r.loadFacts(ctx, effectiveFilter, cfg, true, channelMonitorV2GroupsInDimension(groupBy))
+	facts, err := r.loadFacts(ctx, effectiveFilter, cfg, true, channelMonitorV2GroupsInDimension(groupBy), admin)
 	if err != nil {
 		return nil, err
 	}
@@ -856,6 +856,20 @@ func sanitizeChannelMonitorV2ErrorDetail(message string) string {
 	return message
 }
 
+// Keep health calculations and displayed rates on the same basis. Only
+// customer requests with cache telemetry can have a nonzero billing delta.
+func channelMonitorV2TokenSums(admin bool) string {
+	if admin {
+		return `SUM(m.input_tokens), SUM(m.cache_eligible_input_tokens), SUM(m.output_tokens),
+			SUM(m.cache_creation_tokens), SUM(m.cache_read_tokens),
+			SUM(m.cache_eligible_creation_tokens), SUM(m.cache_eligible_read_tokens)`
+	}
+	return `SUM(m.input_tokens - m.billed_cache_read_delta),
+		SUM(m.cache_eligible_input_tokens - m.billed_cache_read_delta), SUM(m.output_tokens),
+		SUM(m.cache_creation_tokens), SUM(m.cache_read_tokens + m.billed_cache_read_delta),
+		SUM(m.cache_eligible_creation_tokens), SUM(m.cache_eligible_read_tokens + m.billed_cache_read_delta)`
+}
+
 func (r *channelMonitorV2Repository) GetUsers(ctx context.Context, filter service.ChannelMonitorV2Filter, cfg service.ChannelMonitorV2Config, admin bool) (*service.ChannelMonitorV2List[service.ChannelMonitorV2UserRow], error) {
 	// Rankings identify individual users. Include a contributing group's
 	// identities only when the viewer can also access that group directly.
@@ -877,7 +891,7 @@ func (r *channelMonitorV2Repository) GetUsers(ctx context.Context, filter servic
 	filter = effectiveFilter
 	where, args, _ := channelMonitorV2WhereWithRollup(filter, cfg, "m")
 	query := `SELECT m.user_id,COALESCE(u.email,''),COALESCE(u.username,''),m.platform,m.model,
-	SUM(m.success_requests),SUM(m.error_requests),SUM(m.input_tokens),SUM(m.cache_eligible_input_tokens),SUM(m.output_tokens),SUM(m.cache_creation_tokens),SUM(m.cache_read_tokens),SUM(m.cache_eligible_creation_tokens),SUM(m.cache_eligible_read_tokens),SUM(m.ttft_sum_ms),SUM(m.ttft_count),SUM(m.duration_sum_ms),SUM(m.duration_count)
+	SUM(m.success_requests),SUM(m.error_requests),` + channelMonitorV2TokenSums(admin) + `,SUM(m.ttft_sum_ms),SUM(m.ttft_count),SUM(m.duration_sum_ms),SUM(m.duration_count)
 	FROM ` + channelMonitorV2UserMetricsTable(filter) + ` m LEFT JOIN users u ON u.id=m.user_id ` + where + ` GROUP BY m.user_id,u.email,u.username,m.platform,m.model`
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -961,7 +975,7 @@ func (r *channelMonitorV2Repository) GetUsers(ctx context.Context, filter servic
 	return &service.ChannelMonitorV2List[service.ChannelMonitorV2UserRow]{Coverage: *coverage, Items: items}, rows.Err()
 }
 
-func (r *channelMonitorV2Repository) loadFacts(ctx context.Context, filter service.ChannelMonitorV2Filter, cfg service.ChannelMonitorV2Config, byBucket, perGroup bool) ([]channelMonitorV2Fact, error) {
+func (r *channelMonitorV2Repository) loadFacts(ctx context.Context, filter service.ChannelMonitorV2Filter, cfg service.ChannelMonitorV2Config, byBucket, perGroup, admin bool) ([]channelMonitorV2Fact, error) {
 	where, args, bucketSeconds := channelMonitorV2WhereWithRollup(filter, cfg, "m")
 	bucketExpr := "MIN(m.bucket_start)"
 	groupKey, join := channelMonitorV2ProjectGroups("m.group_id", perGroup, filter, cfg, &args)
@@ -978,7 +992,7 @@ func (r *channelMonitorV2Repository) loadFacts(ctx context.Context, filter servi
 			group = bucketExpr + "," + group
 		}
 	}
-	query := `SELECT ` + bucketExpr + `,m.platform,` + groupKey + `,COALESCE(g.name,''),m.model,SUM(m.success_requests),SUM(m.error_requests),SUM(m.upstream_affected_requests),SUM(m.upstream_attempt_count),SUM(m.input_tokens),SUM(m.cache_eligible_input_tokens),SUM(m.output_tokens),SUM(m.cache_creation_tokens),SUM(m.cache_read_tokens),SUM(m.cache_eligible_creation_tokens),SUM(m.cache_eligible_read_tokens),SUM(m.ttft_sum_ms),SUM(m.ttft_count),SUM(m.duration_sum_ms),SUM(m.duration_count) FROM ` + channelMonitorV2MetricsTable(filter) + ` m ` + join + ` LEFT JOIN groups g ON g.id=NULLIF(` + groupKey + `,0) ` + where + ` GROUP BY ` + group
+	query := `SELECT ` + bucketExpr + `,m.platform,` + groupKey + `,COALESCE(g.name,''),m.model,SUM(m.success_requests),SUM(m.error_requests),SUM(m.upstream_affected_requests),SUM(m.upstream_attempt_count),` + channelMonitorV2TokenSums(admin) + `,SUM(m.ttft_sum_ms),SUM(m.ttft_count),SUM(m.duration_sum_ms),SUM(m.duration_count) FROM ` + channelMonitorV2MetricsTable(filter) + ` m ` + join + ` LEFT JOIN groups g ON g.id=NULLIF(` + groupKey + `,0) ` + where + ` GROUP BY ` + group
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err

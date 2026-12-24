@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -31,6 +32,39 @@ func (w *IntelligenceWorkflow) Selected() []IntelligenceQuestion {
 		}
 	}
 	return selected
+}
+
+// ApplyWorkflow rebuilds the policy in site order. Keep opt-outs for temporarily
+// unchecked questions, but drop IDs that have left the question bank entirely.
+func (p *IntelligencePolicy) ApplyWorkflow(w *IntelligenceWorkflow) error {
+	var disabled []string
+	var selected []IntelligenceQuestion
+	for _, q := range w.Questions {
+		if !slices.Contains(p.DisabledQuestionIDs, q.ID) {
+			if q.Enabled {
+				selected = append(selected, q)
+			}
+			continue
+		}
+		disabled = append(disabled, q.ID)
+		// A skipped inline probe must not wake its suspended independent timer.
+		if q.Enabled {
+			switch q.Kind {
+			case "fingerprint":
+				p.FingerprintProbeEnabled = false
+			case "capability":
+				p.CapabilityProbeEnabled = false
+			}
+		}
+	}
+	if len(selected) == 0 {
+		return fmt.Errorf("策略至少需要启用一项流程检测")
+	}
+	slices.Sort(disabled)
+	p.DisabledQuestionIDs, p.Questions = disabled, selected
+	p.CandyPrompt, p.ArtworkPrompt = "", ""
+	p.CandyMaxOutputTokens, p.ArtworkMaxOutputTokens = 0, 0
+	return nil
 }
 
 func isIntelligenceProbe(kind string) bool {

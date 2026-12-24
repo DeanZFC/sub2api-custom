@@ -103,6 +103,9 @@ func mustCreateGroup(t *testing.T, client *dbent.Client, g *service.Group) *serv
 		SetProfitSafetyBuffer(g.ProfitSafetyBuffer).
 		SetCacheControlEnabled(g.CacheControlEnabled).
 		SetCacheHitRateLimit(g.CacheHitRateLimit).
+		SetCacheHitRateFloor(g.CacheHitRateFloor).
+		SetCacheHitRateJitter(g.CacheHitRateJitterOrDefault()).
+		SetCacheCompensateZero(g.CacheCompensateZero).
 		SetRequirePrivacySet(g.RequirePrivacySet)
 	if g.Description != "" {
 		create.SetDescription(g.Description)

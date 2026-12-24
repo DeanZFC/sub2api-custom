@@ -107,6 +107,9 @@ func (s *GroupRepoSuite) TestCreate() {
 		Name:                "test-create",
 		CacheControlEnabled: true,
 		CacheHitRateLimit:   78.34,
+		CacheHitRateFloor:   50.12,
+		CacheHitRateJitter:  new(0.0),
+		CacheCompensateZero: true,
 		Platform:            service.PlatformOpenAI,
 		RateMultiplier:      1.0,
 		IsExclusive:         false,
@@ -123,6 +126,9 @@ func (s *GroupRepoSuite) TestCreate() {
 	s.Require().Equal("test-create", got.Name)
 	s.Require().True(got.CacheControlEnabled)
 	s.Require().Equal(78.34, got.CacheHitRateLimit)
+	s.Require().Equal(50.12, got.CacheHitRateFloor)
+	s.Require().Zero(got.CacheHitRateJitterOrDefault())
+	s.Require().True(got.CacheCompensateZero)
 }
 
 func (s *GroupRepoSuite) TestCreateFromSourcePreservesPriorityAndFiltersIneligibleAccounts() {
@@ -250,6 +256,9 @@ func (s *GroupRepoSuite) TestUpdate() {
 	group.Name = "updated"
 	group.CacheControlEnabled = true
 	group.CacheHitRateLimit = 62.75
+	group.CacheHitRateFloor = 52.25
+	group.CacheHitRateJitter = new(1.25)
+	group.CacheCompensateZero = true
 	err := s.repo.Update(s.ctx, group)
 	s.Require().NoError(err, "Update")
 
@@ -258,6 +267,9 @@ func (s *GroupRepoSuite) TestUpdate() {
 	s.Require().Equal("updated", got.Name)
 	s.Require().True(got.CacheControlEnabled)
 	s.Require().Equal(62.75, got.CacheHitRateLimit)
+	s.Require().Equal(52.25, got.CacheHitRateFloor)
+	s.Require().Equal(1.25, got.CacheHitRateJitterOrDefault())
+	s.Require().True(got.CacheCompensateZero)
 }
 
 func (s *GroupRepoSuite) TestI18n_RoundTrip() {

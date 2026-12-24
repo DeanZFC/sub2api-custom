@@ -172,6 +172,12 @@ const (
 	FieldCacheControlEnabled = "cache_control_enabled"
 	// FieldCacheHitRateLimit holds the string denoting the cache_hit_rate_limit field in the database.
 	FieldCacheHitRateLimit = "cache_hit_rate_limit"
+	// FieldCacheHitRateFloor holds the string denoting the cache_hit_rate_floor field in the database.
+	FieldCacheHitRateFloor = "cache_hit_rate_floor"
+	// FieldCacheHitRateJitter holds the string denoting the cache_hit_rate_jitter field in the database.
+	FieldCacheHitRateJitter = "cache_hit_rate_jitter"
+	// FieldCacheCompensateZero holds the string denoting the cache_compensate_zero field in the database.
+	FieldCacheCompensateZero = "cache_compensate_zero"
 	// EdgeAPIKeys holds the string denoting the api_keys edge name in mutations.
 	EdgeAPIKeys = "api_keys"
 	// EdgeFallbackAPIKeys holds the string denoting the fallback_api_keys edge name in mutations.
@@ -334,6 +340,9 @@ var Columns = []string{
 	FieldProfitSafetyBuffer,
 	FieldCacheControlEnabled,
 	FieldCacheHitRateLimit,
+	FieldCacheHitRateFloor,
+	FieldCacheHitRateJitter,
+	FieldCacheCompensateZero,
 }
 
 var (
@@ -503,6 +512,12 @@ var (
 	DefaultCacheControlEnabled bool
 	// DefaultCacheHitRateLimit holds the default value on creation for the "cache_hit_rate_limit" field.
 	DefaultCacheHitRateLimit float64
+	// DefaultCacheHitRateFloor holds the default value on creation for the "cache_hit_rate_floor" field.
+	DefaultCacheHitRateFloor float64
+	// DefaultCacheHitRateJitter holds the default value on creation for the "cache_hit_rate_jitter" field.
+	DefaultCacheHitRateJitter float64
+	// DefaultCacheCompensateZero holds the default value on creation for the "cache_compensate_zero" field.
+	DefaultCacheCompensateZero bool
 )
 
 // OrderOption defines the ordering options for the Group queries.
@@ -851,6 +866,21 @@ func ByCacheControlEnabled(opts ...sql.OrderTermOption) OrderOption {
 // ByCacheHitRateLimit orders the results by the cache_hit_rate_limit field.
 func ByCacheHitRateLimit(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldCacheHitRateLimit, opts...).ToFunc()
+}
+
+// ByCacheHitRateFloor orders the results by the cache_hit_rate_floor field.
+func ByCacheHitRateFloor(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldCacheHitRateFloor, opts...).ToFunc()
+}
+
+// ByCacheHitRateJitter orders the results by the cache_hit_rate_jitter field.
+func ByCacheHitRateJitter(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldCacheHitRateJitter, opts...).ToFunc()
+}
+
+// ByCacheCompensateZero orders the results by the cache_compensate_zero field.
+func ByCacheCompensateZero(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldCacheCompensateZero, opts...).ToFunc()
 }
 
 // ByAPIKeysCount orders the results by api_keys count.

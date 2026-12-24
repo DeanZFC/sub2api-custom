@@ -176,6 +176,12 @@ type Group struct {
 	CacheControlEnabled bool `json:"cache_control_enabled,omitempty"`
 	// 缓存命中率上限，百分数（80 表示 80%）
 	CacheHitRateLimit float64 `json:"cache_hit_rate_limit,omitempty"`
+	// 结算缓存命中率下限，百分数（0 表示关闭保底）
+	CacheHitRateFloor float64 `json:"cache_hit_rate_floor,omitempty"`
+	// 结算缓存命中率上下限的最大上浮百分点，0 表示不浮动
+	CacheHitRateJitter float64 `json:"cache_hit_rate_jitter,omitempty"`
+	// 对上游明确返回零命中的请求也应用结算下限
+	CacheCompensateZero bool `json:"cache_compensate_zero,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
 	// The values are being populated by the GroupQuery when eager-loading is set.
 	Edges        GroupEdges `json:"edges"`
@@ -295,9 +301,9 @@ func (*Group) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case group.FieldI18n, group.FieldVideoModelPrices, group.FieldModelPricing, group.FieldModelRouting, group.FieldStrictFailover, group.FieldSupportedModelScopes, group.FieldMessagesDispatchModelConfig, group.FieldModelAllowlist, group.FieldCodexModelsManifestConfig, group.FieldReasoningEffortMappings:
 			values[i] = new([]byte)
-		case group.FieldPeakRateEnabled, group.FieldIsExclusive, group.FieldAllowImageGeneration, group.FieldAllowBatchImageGeneration, group.FieldImageCountBilling, group.FieldImageRateIndependent, group.FieldVideoRateIndependent, group.FieldLongContextPricingEnabled, group.FieldClaudeCodeOnly, group.FieldModelRoutingEnabled, group.FieldMcpXMLInject, group.FieldAllowMessagesDispatch, group.FieldAllowLive, group.FieldForceOpenaiFast, group.FieldForceOpenaiUltrafast, group.FieldFreeOpenaiFast, group.FieldFreeOpenaiUltrafast, group.FieldRequireOauthOnly, group.FieldRequirePrivacySet, group.FieldProfitControlEnabled, group.FieldCacheControlEnabled:
+		case group.FieldPeakRateEnabled, group.FieldIsExclusive, group.FieldAllowImageGeneration, group.FieldAllowBatchImageGeneration, group.FieldImageCountBilling, group.FieldImageRateIndependent, group.FieldVideoRateIndependent, group.FieldLongContextPricingEnabled, group.FieldClaudeCodeOnly, group.FieldModelRoutingEnabled, group.FieldMcpXMLInject, group.FieldAllowMessagesDispatch, group.FieldAllowLive, group.FieldForceOpenaiFast, group.FieldForceOpenaiUltrafast, group.FieldFreeOpenaiFast, group.FieldFreeOpenaiUltrafast, group.FieldRequireOauthOnly, group.FieldRequirePrivacySet, group.FieldProfitControlEnabled, group.FieldCacheControlEnabled, group.FieldCacheCompensateZero:
 			values[i] = new(sql.NullBool)
-		case group.FieldRateMultiplier, group.FieldPeakRateMultiplier, group.FieldDailyLimitUsd, group.FieldWeeklyLimitUsd, group.FieldMonthlyLimitUsd, group.FieldImageRateMultiplier, group.FieldImagePrice1k, group.FieldImagePrice2k, group.FieldImagePrice4k, group.FieldImagePrice8k, group.FieldBatchImageDiscountMultiplier, group.FieldBatchImageHoldMultiplier, group.FieldVideoRateMultiplier, group.FieldVideoPrice480p, group.FieldVideoPrice720p, group.FieldVideoPrice1080p, group.FieldWebSearchPricePerCall, group.FieldSearchPricePer1k, group.FieldAudioRealtimePricePerMin, group.FieldAudioTtsPricePerMillionChars, group.FieldAudioSttPricePerHour, group.FieldProfitMinMargin, group.FieldProfitSafetyBuffer, group.FieldCacheHitRateLimit:
+		case group.FieldRateMultiplier, group.FieldPeakRateMultiplier, group.FieldDailyLimitUsd, group.FieldWeeklyLimitUsd, group.FieldMonthlyLimitUsd, group.FieldImageRateMultiplier, group.FieldImagePrice1k, group.FieldImagePrice2k, group.FieldImagePrice4k, group.FieldImagePrice8k, group.FieldBatchImageDiscountMultiplier, group.FieldBatchImageHoldMultiplier, group.FieldVideoRateMultiplier, group.FieldVideoPrice480p, group.FieldVideoPrice720p, group.FieldVideoPrice1080p, group.FieldWebSearchPricePerCall, group.FieldSearchPricePer1k, group.FieldAudioRealtimePricePerMin, group.FieldAudioTtsPricePerMillionChars, group.FieldAudioSttPricePerHour, group.FieldProfitMinMargin, group.FieldProfitSafetyBuffer, group.FieldCacheHitRateLimit, group.FieldCacheHitRateFloor, group.FieldCacheHitRateJitter:
 			values[i] = new(sql.NullFloat64)
 		case group.FieldID, group.FieldDefaultValidityDays, group.FieldFallbackGroupID, group.FieldFallbackGroupIDOnUnavailable, group.FieldFallbackGroupIDOnInvalidRequest, group.FieldSortOrder, group.FieldRpmLimit, group.FieldUserConcurrencyLimit:
 			values[i] = new(sql.NullInt64)
@@ -835,6 +841,24 @@ func (_m *Group) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.CacheHitRateLimit = value.Float64
 			}
+		case group.FieldCacheHitRateFloor:
+			if value, ok := values[i].(*sql.NullFloat64); !ok {
+				return fmt.Errorf("unexpected type %T for field cache_hit_rate_floor", values[i])
+			} else if value.Valid {
+				_m.CacheHitRateFloor = value.Float64
+			}
+		case group.FieldCacheHitRateJitter:
+			if value, ok := values[i].(*sql.NullFloat64); !ok {
+				return fmt.Errorf("unexpected type %T for field cache_hit_rate_jitter", values[i])
+			} else if value.Valid {
+				_m.CacheHitRateJitter = value.Float64
+			}
+		case group.FieldCacheCompensateZero:
+			if value, ok := values[i].(*sql.NullBool); !ok {
+				return fmt.Errorf("unexpected type %T for field cache_compensate_zero", values[i])
+			} else if value.Valid {
+				_m.CacheCompensateZero = value.Bool
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -1191,6 +1215,15 @@ func (_m *Group) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("cache_hit_rate_limit=")
 	builder.WriteString(fmt.Sprintf("%v", _m.CacheHitRateLimit))
+	builder.WriteString(", ")
+	builder.WriteString("cache_hit_rate_floor=")
+	builder.WriteString(fmt.Sprintf("%v", _m.CacheHitRateFloor))
+	builder.WriteString(", ")
+	builder.WriteString("cache_hit_rate_jitter=")
+	builder.WriteString(fmt.Sprintf("%v", _m.CacheHitRateJitter))
+	builder.WriteString(", ")
+	builder.WriteString("cache_compensate_zero=")
+	builder.WriteString(fmt.Sprintf("%v", _m.CacheCompensateZero))
 	builder.WriteByte(')')
 	return builder.String()
 }

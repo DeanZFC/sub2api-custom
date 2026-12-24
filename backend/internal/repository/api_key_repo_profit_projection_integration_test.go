@@ -30,6 +30,9 @@ func TestGetByKeyForAuthCarriesProfitControlProjection(t *testing.T) {
 		ProfitSafetyBuffer:   0.05,
 		CacheControlEnabled:  true,
 		CacheHitRateLimit:    78.75,
+		CacheHitRateFloor:    50.25,
+		CacheHitRateJitter:   new(0.75),
+		CacheCompensateZero:  true,
 		RequirePrivacySet:    true,
 	})
 	user := mustCreateUser(t, integrationEntClient, &service.User{
@@ -62,6 +65,9 @@ func TestGetByKeyForAuthCarriesProfitControlProjection(t *testing.T) {
 	require.InDelta(t, 0.05, got.Group.ProfitSafetyBuffer, 1e-9)
 	require.True(t, got.Group.CacheControlEnabled)
 	require.Equal(t, 78.75, got.Group.CacheHitRateLimit)
+	require.Equal(t, 50.25, got.Group.CacheHitRateFloor)
+	require.Equal(t, 0.75, got.Group.CacheHitRateJitterOrDefault())
+	require.True(t, got.Group.CacheCompensateZero)
 	// OpenAI 选号从认证分组读取隐私门，漏列会放行未设置隐私的账号。
 	require.True(t, got.Group.RequirePrivacySet, "require_privacy_set 必须进入认证投影")
 }

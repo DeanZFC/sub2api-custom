@@ -1418,6 +1418,62 @@ func (_u *GroupUpdate) AddCacheHitRateLimit(v float64) *GroupUpdate {
 	return _u
 }
 
+// SetCacheHitRateFloor sets the "cache_hit_rate_floor" field.
+func (_u *GroupUpdate) SetCacheHitRateFloor(v float64) *GroupUpdate {
+	_u.mutation.ResetCacheHitRateFloor()
+	_u.mutation.SetCacheHitRateFloor(v)
+	return _u
+}
+
+// SetNillableCacheHitRateFloor sets the "cache_hit_rate_floor" field if the given value is not nil.
+func (_u *GroupUpdate) SetNillableCacheHitRateFloor(v *float64) *GroupUpdate {
+	if v != nil {
+		_u.SetCacheHitRateFloor(*v)
+	}
+	return _u
+}
+
+// AddCacheHitRateFloor adds value to the "cache_hit_rate_floor" field.
+func (_u *GroupUpdate) AddCacheHitRateFloor(v float64) *GroupUpdate {
+	_u.mutation.AddCacheHitRateFloor(v)
+	return _u
+}
+
+// SetCacheHitRateJitter sets the "cache_hit_rate_jitter" field.
+func (_u *GroupUpdate) SetCacheHitRateJitter(v float64) *GroupUpdate {
+	_u.mutation.ResetCacheHitRateJitter()
+	_u.mutation.SetCacheHitRateJitter(v)
+	return _u
+}
+
+// SetNillableCacheHitRateJitter sets the "cache_hit_rate_jitter" field if the given value is not nil.
+func (_u *GroupUpdate) SetNillableCacheHitRateJitter(v *float64) *GroupUpdate {
+	if v != nil {
+		_u.SetCacheHitRateJitter(*v)
+	}
+	return _u
+}
+
+// AddCacheHitRateJitter adds value to the "cache_hit_rate_jitter" field.
+func (_u *GroupUpdate) AddCacheHitRateJitter(v float64) *GroupUpdate {
+	_u.mutation.AddCacheHitRateJitter(v)
+	return _u
+}
+
+// SetCacheCompensateZero sets the "cache_compensate_zero" field.
+func (_u *GroupUpdate) SetCacheCompensateZero(v bool) *GroupUpdate {
+	_u.mutation.SetCacheCompensateZero(v)
+	return _u
+}
+
+// SetNillableCacheCompensateZero sets the "cache_compensate_zero" field if the given value is not nil.
+func (_u *GroupUpdate) SetNillableCacheCompensateZero(v *bool) *GroupUpdate {
+	if v != nil {
+		_u.SetCacheCompensateZero(*v)
+	}
+	return _u
+}
+
 // AddAPIKeyIDs adds the "api_keys" edge to the APIKey entity by IDs.
 func (_u *GroupUpdate) AddAPIKeyIDs(ids ...int64) *GroupUpdate {
 	_u.mutation.AddAPIKeyIDs(ids...)
@@ -2216,6 +2272,21 @@ func (_u *GroupUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.AddedCacheHitRateLimit(); ok {
 		_spec.AddField(group.FieldCacheHitRateLimit, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.CacheHitRateFloor(); ok {
+		_spec.SetField(group.FieldCacheHitRateFloor, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedCacheHitRateFloor(); ok {
+		_spec.AddField(group.FieldCacheHitRateFloor, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.CacheHitRateJitter(); ok {
+		_spec.SetField(group.FieldCacheHitRateJitter, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedCacheHitRateJitter(); ok {
+		_spec.AddField(group.FieldCacheHitRateJitter, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.CacheCompensateZero(); ok {
+		_spec.SetField(group.FieldCacheCompensateZero, field.TypeBool, value)
 	}
 	if _u.mutation.APIKeysCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -3957,6 +4028,62 @@ func (_u *GroupUpdateOne) AddCacheHitRateLimit(v float64) *GroupUpdateOne {
 	return _u
 }
 
+// SetCacheHitRateFloor sets the "cache_hit_rate_floor" field.
+func (_u *GroupUpdateOne) SetCacheHitRateFloor(v float64) *GroupUpdateOne {
+	_u.mutation.ResetCacheHitRateFloor()
+	_u.mutation.SetCacheHitRateFloor(v)
+	return _u
+}
+
+// SetNillableCacheHitRateFloor sets the "cache_hit_rate_floor" field if the given value is not nil.
+func (_u *GroupUpdateOne) SetNillableCacheHitRateFloor(v *float64) *GroupUpdateOne {
+	if v != nil {
+		_u.SetCacheHitRateFloor(*v)
+	}
+	return _u
+}
+
+// AddCacheHitRateFloor adds value to the "cache_hit_rate_floor" field.
+func (_u *GroupUpdateOne) AddCacheHitRateFloor(v float64) *GroupUpdateOne {
+	_u.mutation.AddCacheHitRateFloor(v)
+	return _u
+}
+
+// SetCacheHitRateJitter sets the "cache_hit_rate_jitter" field.
+func (_u *GroupUpdateOne) SetCacheHitRateJitter(v float64) *GroupUpdateOne {
+	_u.mutation.ResetCacheHitRateJitter()
+	_u.mutation.SetCacheHitRateJitter(v)
+	return _u
+}
+
+// SetNillableCacheHitRateJitter sets the "cache_hit_rate_jitter" field if the given value is not nil.
+func (_u *GroupUpdateOne) SetNillableCacheHitRateJitter(v *float64) *GroupUpdateOne {
+	if v != nil {
+		_u.SetCacheHitRateJitter(*v)
+	}
+	return _u
+}
+
+// AddCacheHitRateJitter adds value to the "cache_hit_rate_jitter" field.
+func (_u *GroupUpdateOne) AddCacheHitRateJitter(v float64) *GroupUpdateOne {
+	_u.mutation.AddCacheHitRateJitter(v)
+	return _u
+}
+
+// SetCacheCompensateZero sets the "cache_compensate_zero" field.
+func (_u *GroupUpdateOne) SetCacheCompensateZero(v bool) *GroupUpdateOne {
+	_u.mutation.SetCacheCompensateZero(v)
+	return _u
+}
+
+// SetNillableCacheCompensateZero sets the "cache_compensate_zero" field if the given value is not nil.
+func (_u *GroupUpdateOne) SetNillableCacheCompensateZero(v *bool) *GroupUpdateOne {
+	if v != nil {
+		_u.SetCacheCompensateZero(*v)
+	}
+	return _u
+}
+
 // AddAPIKeyIDs adds the "api_keys" edge to the APIKey entity by IDs.
 func (_u *GroupUpdateOne) AddAPIKeyIDs(ids ...int64) *GroupUpdateOne {
 	_u.mutation.AddAPIKeyIDs(ids...)
@@ -4785,6 +4912,21 @@ func (_u *GroupUpdateOne) sqlSave(ctx context.Context) (_node *Group, err error)
 	}
 	if value, ok := _u.mutation.AddedCacheHitRateLimit(); ok {
 		_spec.AddField(group.FieldCacheHitRateLimit, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.CacheHitRateFloor(); ok {
+		_spec.SetField(group.FieldCacheHitRateFloor, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedCacheHitRateFloor(); ok {
+		_spec.AddField(group.FieldCacheHitRateFloor, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.CacheHitRateJitter(); ok {
+		_spec.SetField(group.FieldCacheHitRateJitter, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedCacheHitRateJitter(); ok {
+		_spec.AddField(group.FieldCacheHitRateJitter, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.CacheCompensateZero(); ok {
+		_spec.SetField(group.FieldCacheCompensateZero, field.TypeBool, value)
 	}
 	if _u.mutation.APIKeysCleared() {
 		edge := &sqlgraph.EdgeSpec{

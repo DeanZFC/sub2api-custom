@@ -23045,6 +23045,11 @@ type GroupMutation struct {
 	cache_control_enabled                   *bool
 	cache_hit_rate_limit                    *float64
 	addcache_hit_rate_limit                 *float64
+	cache_hit_rate_floor                    *float64
+	addcache_hit_rate_floor                 *float64
+	cache_hit_rate_jitter                   *float64
+	addcache_hit_rate_jitter                *float64
+	cache_compensate_zero                   *bool
 	clearedFields                           map[string]struct{}
 	api_keys                                map[int64]struct{}
 	removedapi_keys                         map[int64]struct{}
@@ -26974,6 +26979,154 @@ func (m *GroupMutation) ResetCacheHitRateLimit() {
 	m.addcache_hit_rate_limit = nil
 }
 
+// SetCacheHitRateFloor sets the "cache_hit_rate_floor" field.
+func (m *GroupMutation) SetCacheHitRateFloor(f float64) {
+	m.cache_hit_rate_floor = &f
+	m.addcache_hit_rate_floor = nil
+}
+
+// CacheHitRateFloor returns the value of the "cache_hit_rate_floor" field in the mutation.
+func (m *GroupMutation) CacheHitRateFloor() (r float64, exists bool) {
+	v := m.cache_hit_rate_floor
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCacheHitRateFloor returns the old "cache_hit_rate_floor" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldCacheHitRateFloor(ctx context.Context) (v float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCacheHitRateFloor is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCacheHitRateFloor requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCacheHitRateFloor: %w", err)
+	}
+	return oldValue.CacheHitRateFloor, nil
+}
+
+// AddCacheHitRateFloor adds f to the "cache_hit_rate_floor" field.
+func (m *GroupMutation) AddCacheHitRateFloor(f float64) {
+	if m.addcache_hit_rate_floor != nil {
+		*m.addcache_hit_rate_floor += f
+	} else {
+		m.addcache_hit_rate_floor = &f
+	}
+}
+
+// AddedCacheHitRateFloor returns the value that was added to the "cache_hit_rate_floor" field in this mutation.
+func (m *GroupMutation) AddedCacheHitRateFloor() (r float64, exists bool) {
+	v := m.addcache_hit_rate_floor
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetCacheHitRateFloor resets all changes to the "cache_hit_rate_floor" field.
+func (m *GroupMutation) ResetCacheHitRateFloor() {
+	m.cache_hit_rate_floor = nil
+	m.addcache_hit_rate_floor = nil
+}
+
+// SetCacheHitRateJitter sets the "cache_hit_rate_jitter" field.
+func (m *GroupMutation) SetCacheHitRateJitter(f float64) {
+	m.cache_hit_rate_jitter = &f
+	m.addcache_hit_rate_jitter = nil
+}
+
+// CacheHitRateJitter returns the value of the "cache_hit_rate_jitter" field in the mutation.
+func (m *GroupMutation) CacheHitRateJitter() (r float64, exists bool) {
+	v := m.cache_hit_rate_jitter
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCacheHitRateJitter returns the old "cache_hit_rate_jitter" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldCacheHitRateJitter(ctx context.Context) (v float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCacheHitRateJitter is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCacheHitRateJitter requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCacheHitRateJitter: %w", err)
+	}
+	return oldValue.CacheHitRateJitter, nil
+}
+
+// AddCacheHitRateJitter adds f to the "cache_hit_rate_jitter" field.
+func (m *GroupMutation) AddCacheHitRateJitter(f float64) {
+	if m.addcache_hit_rate_jitter != nil {
+		*m.addcache_hit_rate_jitter += f
+	} else {
+		m.addcache_hit_rate_jitter = &f
+	}
+}
+
+// AddedCacheHitRateJitter returns the value that was added to the "cache_hit_rate_jitter" field in this mutation.
+func (m *GroupMutation) AddedCacheHitRateJitter() (r float64, exists bool) {
+	v := m.addcache_hit_rate_jitter
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetCacheHitRateJitter resets all changes to the "cache_hit_rate_jitter" field.
+func (m *GroupMutation) ResetCacheHitRateJitter() {
+	m.cache_hit_rate_jitter = nil
+	m.addcache_hit_rate_jitter = nil
+}
+
+// SetCacheCompensateZero sets the "cache_compensate_zero" field.
+func (m *GroupMutation) SetCacheCompensateZero(b bool) {
+	m.cache_compensate_zero = &b
+}
+
+// CacheCompensateZero returns the value of the "cache_compensate_zero" field in the mutation.
+func (m *GroupMutation) CacheCompensateZero() (r bool, exists bool) {
+	v := m.cache_compensate_zero
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCacheCompensateZero returns the old "cache_compensate_zero" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldCacheCompensateZero(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCacheCompensateZero is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCacheCompensateZero requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCacheCompensateZero: %w", err)
+	}
+	return oldValue.CacheCompensateZero, nil
+}
+
+// ResetCacheCompensateZero resets all changes to the "cache_compensate_zero" field.
+func (m *GroupMutation) ResetCacheCompensateZero() {
+	m.cache_compensate_zero = nil
+}
+
 // AddAPIKeyIDs adds the "api_keys" edge to the APIKey entity by ids.
 func (m *GroupMutation) AddAPIKeyIDs(ids ...int64) {
 	if m.api_keys == nil {
@@ -27386,7 +27539,7 @@ func (m *GroupMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *GroupMutation) Fields() []string {
-	fields := make([]string, 0, 78)
+	fields := make([]string, 0, 81)
 	if m.created_at != nil {
 		fields = append(fields, group.FieldCreatedAt)
 	}
@@ -27621,6 +27774,15 @@ func (m *GroupMutation) Fields() []string {
 	if m.cache_hit_rate_limit != nil {
 		fields = append(fields, group.FieldCacheHitRateLimit)
 	}
+	if m.cache_hit_rate_floor != nil {
+		fields = append(fields, group.FieldCacheHitRateFloor)
+	}
+	if m.cache_hit_rate_jitter != nil {
+		fields = append(fields, group.FieldCacheHitRateJitter)
+	}
+	if m.cache_compensate_zero != nil {
+		fields = append(fields, group.FieldCacheCompensateZero)
+	}
 	return fields
 }
 
@@ -27785,6 +27947,12 @@ func (m *GroupMutation) Field(name string) (ent.Value, bool) {
 		return m.CacheControlEnabled()
 	case group.FieldCacheHitRateLimit:
 		return m.CacheHitRateLimit()
+	case group.FieldCacheHitRateFloor:
+		return m.CacheHitRateFloor()
+	case group.FieldCacheHitRateJitter:
+		return m.CacheHitRateJitter()
+	case group.FieldCacheCompensateZero:
+		return m.CacheCompensateZero()
 	}
 	return nil, false
 }
@@ -27950,6 +28118,12 @@ func (m *GroupMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldCacheControlEnabled(ctx)
 	case group.FieldCacheHitRateLimit:
 		return m.OldCacheHitRateLimit(ctx)
+	case group.FieldCacheHitRateFloor:
+		return m.OldCacheHitRateFloor(ctx)
+	case group.FieldCacheHitRateJitter:
+		return m.OldCacheHitRateJitter(ctx)
+	case group.FieldCacheCompensateZero:
+		return m.OldCacheCompensateZero(ctx)
 	}
 	return nil, fmt.Errorf("unknown Group field %s", name)
 }
@@ -28505,6 +28679,27 @@ func (m *GroupMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetCacheHitRateLimit(v)
 		return nil
+	case group.FieldCacheHitRateFloor:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCacheHitRateFloor(v)
+		return nil
+	case group.FieldCacheHitRateJitter:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCacheHitRateJitter(v)
+		return nil
+	case group.FieldCacheCompensateZero:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCacheCompensateZero(v)
+		return nil
 	}
 	return fmt.Errorf("unknown Group field %s", name)
 }
@@ -28606,6 +28801,12 @@ func (m *GroupMutation) AddedFields() []string {
 	if m.addcache_hit_rate_limit != nil {
 		fields = append(fields, group.FieldCacheHitRateLimit)
 	}
+	if m.addcache_hit_rate_floor != nil {
+		fields = append(fields, group.FieldCacheHitRateFloor)
+	}
+	if m.addcache_hit_rate_jitter != nil {
+		fields = append(fields, group.FieldCacheHitRateJitter)
+	}
 	return fields
 }
 
@@ -28676,6 +28877,10 @@ func (m *GroupMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedProfitSafetyBuffer()
 	case group.FieldCacheHitRateLimit:
 		return m.AddedCacheHitRateLimit()
+	case group.FieldCacheHitRateFloor:
+		return m.AddedCacheHitRateFloor()
+	case group.FieldCacheHitRateJitter:
+		return m.AddedCacheHitRateJitter()
 	}
 	return nil, false
 }
@@ -28901,6 +29106,20 @@ func (m *GroupMutation) AddField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddCacheHitRateLimit(v)
+		return nil
+	case group.FieldCacheHitRateFloor:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCacheHitRateFloor(v)
+		return nil
+	case group.FieldCacheHitRateJitter:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCacheHitRateJitter(v)
 		return nil
 	}
 	return fmt.Errorf("unknown Group numeric field %s", name)
@@ -29309,6 +29528,15 @@ func (m *GroupMutation) ResetField(name string) error {
 		return nil
 	case group.FieldCacheHitRateLimit:
 		m.ResetCacheHitRateLimit()
+		return nil
+	case group.FieldCacheHitRateFloor:
+		m.ResetCacheHitRateFloor()
+		return nil
+	case group.FieldCacheHitRateJitter:
+		m.ResetCacheHitRateJitter()
+		return nil
+	case group.FieldCacheCompensateZero:
+		m.ResetCacheCompensateZero()
 		return nil
 	}
 	return fmt.Errorf("unknown Group field %s", name)

@@ -48,7 +48,7 @@ func TestChannelMonitorV2SegmentedAggregationIntegration(t *testing.T) {
 		_, err := db.ExecContext(ctx, query, args...)
 		require.NoError(t, err)
 	}
-	for _, migration := range []string{"194_channel_monitor_v2.sql", "196_channel_monitor_v2_ignored_error_categories.sql", "198_channel_monitor_v2_health_thresholds.sql", "199_channel_monitor_v2_fixed_rollups.sql", "263_channel_monitor_v2_cache_eligibility.sql", "316_channel_monitor_output_tps.sql", "380_channel_monitor_v2_group_sources.sql"} {
+	for _, migration := range []string{"194_channel_monitor_v2.sql", "196_channel_monitor_v2_ignored_error_categories.sql", "198_channel_monitor_v2_health_thresholds.sql", "199_channel_monitor_v2_fixed_rollups.sql", "263_channel_monitor_v2_cache_eligibility.sql", "316_channel_monitor_output_tps.sql", "380_channel_monitor_v2_group_sources.sql", "411_channel_monitor_v2_cache_billing_delta.sql"} {
 		raw, err := os.ReadFile("../../migrations/" + migration)
 		require.NoError(t, err)
 		exec(t, string(raw))
@@ -56,7 +56,7 @@ func TestChannelMonitorV2SegmentedAggregationIntegration(t *testing.T) {
 	exec(t, `CREATE TABLE groups (id BIGINT,platform TEXT,name TEXT DEFAULT 'GPT-Pro',status TEXT DEFAULT 'active',deleted_at TIMESTAMPTZ,rate_multiplier NUMERIC DEFAULT 1);
 CREATE TABLE accounts (id BIGINT,platform TEXT);
 CREATE TABLE channel_quality_group_sets(id bigserial primary key, group_ids bigint[] unique);
-CREATE TABLE usage_logs (quality_group_set_id bigint, quality_usage jsonb,id BIGSERIAL,http_status smallint,created_at TIMESTAMPTZ,group_id BIGINT DEFAULT 8,account_id BIGINT DEFAULT 62,user_id BIGINT DEFAULT 7,api_key_id BIGINT DEFAULT 1,
+CREATE TABLE usage_logs (upstream_cache_read_tokens INT, quality_group_set_id bigint, quality_usage jsonb,id BIGSERIAL,http_status smallint,created_at TIMESTAMPTZ,group_id BIGINT DEFAULT 8,account_id BIGINT DEFAULT 62,user_id BIGINT DEFAULT 7,api_key_id BIGINT DEFAULT 1,
  model TEXT DEFAULT 'model-a',requested_model TEXT,request_id TEXT,request_type INT DEFAULT 2,stream BOOLEAN DEFAULT true,openai_ws_mode BOOLEAN DEFAULT false,
  actual_cost NUMERIC DEFAULT 1,input_tokens BIGINT DEFAULT 10,output_tokens BIGINT DEFAULT 10,cache_creation_tokens BIGINT DEFAULT 0,cache_read_tokens BIGINT DEFAULT 90,
  first_token_ms INT DEFAULT 100,duration_ms INT DEFAULT 1100,image_count INT DEFAULT 0,video_count INT DEFAULT 0,image_output_tokens INT DEFAULT 0,
@@ -141,6 +141,65 @@ INSERT INTO groups VALUES (8,'openai'); INSERT INTO accounts VALUES (62,'openai'
 		require.Len(t, matrix.Items, 1)
 		require.EqualValues(t, 6, matrix.Items[0].Metrics.SuccessRequests)
 		require.Nil(t, matrix.Items[0].Metrics.OutputTPS)
+	})
+
+	t.Run("admin and customer cache rates retain separate counts and health after rollup", func(t *testing.T) {
+		reset(t)
+		start := now.Add(-time.Hour).Truncate(time.Hour)
+		end := start.Add(5 * time.Minute)
+		exec(t, `CREATE TABLE IF NOT EXISTS users(id BIGINT PRIMARY KEY, email TEXT, username TEXT)`)
+		exec(t, `INSERT INTO usage_logs(created_at,request_id,input_tokens,cache_read_tokens,upstream_cache_read_tokens) VALUES
+ ($1,'capped',80,20,90), ($1,'floor',60,40,0), ($1,'unchanged',10,90,NULL)`, start)
+		require.NoError(t, repo.RecomputeRange(ctx, start, end))
+		// Only the minute facts and fixed rollups remain. Neither viewer should
+		// need the original usage rows to determine their cache hit rate.
+		exec(t, `DELETE FROM usage_logs`)
+		cfg := service.ChannelMonitorV2Config{
+			Platforms:        []service.ChannelMonitorV2PlatformConfig{{Platform: "openai", Enabled: true}},
+			HealthThresholds: service.DefaultChannelMonitorV2HealthThresholds(),
+		}
+		cfg.HealthThresholds.MinimumSample = 1
+		cfg.HealthThresholds.WarningCacheRate = 0.55
+		cfg.HealthThresholds.CriticalCacheRate = 0.25
+		for _, bucket := range []time.Duration{time.Minute, 5 * time.Minute} {
+			filter := service.ChannelMonitorV2Filter{Start: start, End: end, Bucket: bucket}
+			for _, tc := range []struct {
+				admin  bool
+				reads  int64
+				health string
+			}{
+				{true, 180, "healthy"},
+				{false, 150, "warning"},
+			} {
+				check := func(metric service.ChannelMonitorV2Metric) {
+					t.Helper()
+					require.Equal(t, tc.reads, metric.CacheReadTokens)
+					require.Equal(t, 300-tc.reads, metric.InputTokens)
+					require.EqualValues(t, 330, metric.TokenCount)
+					require.Equal(t, float64(tc.reads)/300, metric.CacheRate)
+				}
+				matrix, err := repo.GetMatrix(ctx, filter, cfg, service.ChannelMonitorV2GroupByPlatformGroup, tc.admin)
+				require.NoError(t, err)
+				require.Len(t, matrix.Items, 1)
+				check(matrix.Items[0].Metrics)
+				require.Equal(t, tc.health, matrix.Items[0].Health.Cache)
+				require.Len(t, matrix.Items[0].Buckets, 1)
+				check(matrix.Items[0].Buckets[0].Metrics)
+				require.Equal(t, tc.health, matrix.Items[0].Buckets[0].Health.Cache)
+				snapshot, err := repo.GetSnapshot(ctx, filter, cfg, tc.admin)
+				require.NoError(t, err)
+				check(snapshot.Metrics)
+				require.Equal(t, tc.health, snapshot.Health.Cache)
+				models, err := repo.GetModels(ctx, filter, cfg, tc.admin)
+				require.NoError(t, err)
+				require.Len(t, models.Items, 1)
+				check(models.Items[0].Metrics)
+				users, err := repo.GetUsers(ctx, filter, cfg, tc.admin)
+				require.NoError(t, err)
+				require.Len(t, users.Items, 1)
+				check(users.Items[0].Metrics)
+			}
+		}
 	})
 
 	t.Run("upgrade rebuilds the health strip with streaming and websocket traffic only", func(t *testing.T) {

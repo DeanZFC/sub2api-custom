@@ -1335,11 +1335,15 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 		}
 	}
 
-	usageValue, hasFinalUsage := extractOpenAIUsageFromJSONBytes(finalPayload)
-	if !hasFinalUsage && openAIUsageHasBillableTokens(consumedUsage) {
-		usageValue = consumedUsage
+	// The wire aggregate sums numeric fields by JSON path. A single turn
+	// with an explicit zero can hide missing evidence in the other turns,
+	// and adapters can mix aliases. Use the parsed per-turn totals instead.
+	usageValue := consumedUsage
+	if len(turnUsages) == 0 {
+		usageValue, _ = extractOpenAIUsageFromJSONBytes(finalPayload)
 	}
 	if c != nil && c.Writer != nil {
+		cacheResponseState(c).setSourceUsage(usageValue)
 		if lastRespHeader != nil {
 			responseheaders.WriteFilteredHeaders(c.Writer.Header(), lastRespHeader, s.responseHeaderFilter)
 		}
@@ -2000,6 +2004,12 @@ func (s *OpenAIGatewayService) extractOpenAIVideoTurnResponseJSON(
 			turnUsage = sseUsage
 			hasTurnUsage = true
 		}
+		if hasSSEUsage {
+			// Reattaching progressive usage to a terminal envelope does
+			// not turn it into a confirmed cache measurement.
+			turnUsage.CacheReadKnown = turnUsage.CacheReadKnown && sseUsage.CacheReadKnown
+			turnUsage.cacheReadMediaObserved = sseUsage.cacheReadMediaObserved
+		}
 		commitSSEObservation((hasTurnUsage && openAIUsageHasBillableTokens(turnUsage)) || openAIVideoTurnPayloadIsUsable(corrected))
 		return corrected, turnUsage, hasTurnUsage, observedTier, nil
 	}
@@ -2099,6 +2109,14 @@ func openAIUsageHasBillableTokens(u OpenAIUsage) bool {
 func accumulateOpenAIUsage(dst *OpenAIUsage, add OpenAIUsage) {
 	if dst == nil {
 		return
+	}
+	if add.InputTokens > 0 {
+		dst.CacheReadKnown = (dst.InputTokens == 0 || dst.CacheReadKnown) && add.CacheReadKnown
+	}
+	dst.CacheUsageReported = dst.CacheUsageReported || add.CacheUsageReported
+	dst.cacheReadMediaObserved = dst.cacheReadMediaObserved || add.hasImageUsage()
+	if dst.cacheReadMediaObserved {
+		dst.CacheReadKnown = false
 	}
 	dst.InputTokens += add.InputTokens
 	dst.ImageInputTokens += add.ImageInputTokens

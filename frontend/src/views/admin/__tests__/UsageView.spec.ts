@@ -920,6 +920,26 @@ describe('admin UsageView Excel export', () => {
 		])
 	})
 
+	it('appends original input and cache reads, keeping reported zero distinct from missing data', async () => {
+		exportList.mockResolvedValueOnce({
+			items: [
+				{ input_tokens: 400, cache_read_tokens: 600, upstream_input_tokens: 1000, upstream_cache_read_tokens: 0 },
+				{ input_tokens: 200, cache_read_tokens: 800, upstream_input_tokens: 0, upstream_cache_read_tokens: 1000 },
+				{ input_tokens: 100, cache_read_tokens: 900 },
+			],
+			total: 3,
+		})
+		const wrapper = mountRouteFilteredUsageView()
+		await (wrapper.vm as any).exportToExcel()
+		const headers = aoaToSheet.mock.calls[0][0][0]
+		expect(headers.slice(-2)).toEqual(['admin.usage.upstreamInputTokens', 'admin.usage.upstreamCacheReadTokens'])
+		const input = headers.indexOf('admin.usage.inputTokens')
+		const reads = headers.indexOf('admin.usage.cacheReadTokens')
+		expect(sheetAddAoa.mock.calls[0][1].map(row => [row[input], row[reads], ...row.slice(-2)])).toEqual([
+			[400, 600, 1000, 0], [200, 800, 0, 1000], [100, 900, '', ''],
+		])
+	})
+
 	it('exports numeric cost components for image and text-only requests', async () => {
 		exportList.mockResolvedValueOnce({
 			items: [

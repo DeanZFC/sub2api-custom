@@ -4,13 +4,14 @@ import { createI18n } from 'vue-i18n'
 import zh from '@/i18n/locales/zh/channelMonitorV2'
 import common from '@/i18n/locales/zh/common'
 import resources from '@/i18n/locales/zh/admin/resources'
-import type { AdminGroup, AccountListItem, TestPlan } from '@/types'
+import type { AdminGroup, AccountListItem, IntelligenceQuestion, TestPlan } from '@/types'
 import IntelligencePolicyPanel from '../IntelligencePolicyPanel.vue'
 import IntelligencePolicyResults from '../IntelligencePolicyResults.vue'
 
 const api = vi.hoisted(() => ({
   candidates: vi.fn(),
   scope: vi.fn(),
+  workflow: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
   run: vi.fn(),
@@ -29,7 +30,7 @@ vi.mock('@/api/admin', () => ({
 }))
 vi.mock('@/api/admin/intelligence', () => ({
   intelligenceScope: api.scope,
-  getIntelligenceWorkflow: async () => ({ revision: '', questions: [] }),
+  getIntelligenceWorkflow: api.workflow,
   policyOverview: api.overview,
   policyArtwork: api.art,
   releaseIntelligenceHold: api.release,
@@ -57,6 +58,16 @@ const accounts = [
   { id: 3, name: 'C', group_ids: [2] },
   { id: 4, name: 'Image Only', group_ids: [1, 2] },
 ] as AccountListItem[]
+const defaultQuestions: IntelligenceQuestion[] = [
+  { id: 'candy', kind: 'number', name: '糖果', prompt: '糖果题', answer: 21, enabled: true },
+  { id: 'pelican', kind: 'html', name: '鹈鹕', prompt: '鹈鹕题', enabled: true },
+]
+const workflowQuestions: IntelligenceQuestion[] = [
+  defaultQuestions[0],
+  { id: 'fingerprint', kind: 'fingerprint', name: '指纹', prompt: '', enabled: true },
+  { id: 'capability', kind: 'capability', name: '随机题', prompt: '', enabled: true },
+  defaultQuestions[1],
+]
 const plan = {
   id: 9,
   name: 'OpenAI',
@@ -120,6 +131,7 @@ beforeEach(() => {
     return id === 1 ? ['gpt-a', 'gpt-b', 'gpt-pro'] : ['gpt-a', 'gpt-b', 'outside']
   })
   api.scope.mockResolvedValue({ targets: 4, account_ids: [1, 2, 3], group_counts: { 1: 2, 2: 2 } })
+  api.workflow.mockResolvedValue({ revision: '', questions: defaultQuestions })
   api.create.mockResolvedValue(plan)
   api.budget.mockResolvedValue({ config: { budget_enabled: false } })
   api.overview.mockResolvedValue(defaults)
@@ -242,7 +254,7 @@ describe('intelligence monitoring policy', () => {
     expect(w.text()).toContain('答错一次或连续三轮返回 HTTP 429')
     expect(w.text()).toContain('行为指纹')
     expect(w.text()).not.toContain('Codex 状态')
-    await w.get('[role="switch"]').trigger('click')
+    await w.get('#intelligence-auto-isolate').trigger('click')
     expect(w.text()).toContain('也会影响 Other')
     expect(w.get<HTMLInputElement>('[data-pause-on-any]').element.checked).toBe(false)
     await w.get('[data-pause-on-any]').setValue(true)
@@ -325,7 +337,43 @@ describe('intelligence monitoring policy', () => {
     }))
     w.unmount()
   })
-  it('counts workflow probes once while preserving their paused independent schedules', async () => {
+  it('offers each enabled step in order, starts with all on and saves only disabled IDs for the chosen groups', async () => {
+    api.workflow.mockResolvedValue({ revision: 'v1', questions: [
+      ...workflowQuestions, { ...defaultQuestions[0], id: 'q-hidden', enabled: false },
+    ] })
+    const w = mountPanel()
+    await w.get('[data-new-policy]').trigger('click')
+    for (const id of [1, 2]) await w.get(`input[value="${id}"]`).setValue(true)
+    await flushPromises()
+    await w.get('input[value="gpt-a"]').setValue(true)
+    await flushPromises()
+    const steps = w.findAll('ol [role="switch"]')
+    expect(steps.map(step => step.attributes('id'))).toEqual(workflowQuestions.map(q => 'intelligence-step-' + q.id))
+    expect(steps.every(step => step.attributes('aria-checked') === 'true')).toBe(true)
+    expect(w.text()).toContain('已开启 4/4 项')
+    expect(w.get('aside').text()).toContain('糖果 → 指纹 → 随机题 → 鹈鹕')
+    expect(w.get('aside').text()).toContain('预计每天约 768 次请求')
+    await steps[1].trigger('click')
+    expect(w.get('aside').text()).toContain('糖果 → 随机题 → 鹈鹕')
+    expect(w.get('aside').text()).toContain('预计每天约 480 次请求')
+    expect(w.text()).not.toContain('独立诊断检测')
+    for (const index of [2, 3, 0]) await steps[index].trigger('click')
+    const save = w.get('[data-save-policy]')
+    expect(save.attributes('disabled')).toBeDefined()
+    expect(w.get('[role="alert"]').text()).toContain('请至少开启一项检测')
+    expect(w.get('aside').text()).not.toContain('预计每天约')
+    await steps[2].trigger('click')
+    expect(save.attributes('disabled')).toBeUndefined()
+    expect(w.get('aside').text()).toContain('预计每天约 288 次请求')
+    await save.trigger('click')
+    await flushPromises()
+    expect(api.create.mock.calls[0][0]).toMatchObject({
+      group_ids: [1, 2],
+      protection: { intelligence: { disabled_question_ids: ['candy', 'fingerprint', 'pelican'] } },
+    })
+    w.unmount()
+  })
+  it('counts workflow probes once and clears a paused independent schedule only when its step is disabled', async () => {
     const schedules = {
       fingerprint_probe_enabled: true, fingerprint_interval_hours: 48,
       capability_probe_enabled: true, capability_interval_hours: 72,
@@ -334,22 +382,18 @@ describe('intelligence monitoring policy', () => {
       ...plan,
       protection: { ...plan.protection!, intelligence: {
         ...plan.protection!.intelligence!, ...schedules,
-        questions: [
-          { id: 'candy', kind: 'number', name: '糖果', prompt: '糖果题', answer: 21, enabled: true },
-          { id: 'fingerprint', kind: 'fingerprint', name: '指纹', prompt: '', enabled: true },
-          { id: 'capability', kind: 'capability', name: '随机题', prompt: '', enabled: true },
-          { id: 'pelican', kind: 'html', name: '鹈鹕', prompt: '鹈鹕题', enabled: true },
-        ],
+        questions: workflowQuestions,
       } },
     }
+    api.workflow.mockResolvedValue({ revision: 'v1', questions: workflowQuestions })
     const w = mountPanel([inline])
     await w.get('[data-edit-policy]').trigger('click')
     await flushPromises()
     for (const kind of ['fingerprint', 'capability']) {
-      expect(w.get(`#intelligence-${kind}-probe`).attributes('disabled')).toBeDefined()
-      expect(w.get(`[data-${kind}-interval]`).attributes('disabled')).toBeDefined()
+      expect(w.find(`#intelligence-${kind}-probe`).exists()).toBe(false)
+      expect(w.find(`[data-${kind}-interval]`).exists()).toBe(false)
     }
-    expect(w.text()).toContain('独立定时暂停')
+    expect(w.text()).not.toContain('独立诊断检测')
     expect(w.text()).toContain('糖果 → 指纹 → 随机题 → 鹈鹕')
     expect(w.text()).toContain('预计每天约 768 次请求')
     expect(w.text()).not.toContain('新增诊断请求约')
@@ -357,6 +401,86 @@ describe('intelligence monitoring policy', () => {
     await w.get('[data-save-policy]').trigger('click')
     await flushPromises()
     expect(api.update.mock.calls[0][1].protection.intelligence).toMatchObject(schedules)
+    await w.get('[data-edit-policy]').trigger('click')
+    await flushPromises()
+    await w.get('#intelligence-step-fingerprint').trigger('click')
+    expect(w.text()).not.toContain('独立诊断检测')
+    expect(w.text()).not.toContain('新增诊断请求约')
+    api.update.mockResolvedValueOnce(inline)
+    await w.get('[data-save-policy]').trigger('click')
+    await flushPromises()
+    expect(api.update.mock.calls[1][1].protection.intelligence).toMatchObject({
+      ...schedules, fingerprint_probe_enabled: false, disabled_question_ids: ['fingerprint'],
+    })
+    w.unmount()
+  })
+  it('restores skipped checks by ID from the latest workflow and allows enabling them again', async () => {
+    const existing = {
+      ...plan,
+      protection: { ...plan.protection!, intelligence: {
+        ...plan.protection!.intelligence!, questions: [defaultQuestions[0]], disabled_question_ids: ['pelican'],
+      } },
+    }
+    api.workflow.mockResolvedValue({ revision: 'v2', questions: [
+      { ...defaultQuestions[1], name: '新题名' }, workflowQuestions[2], defaultQuestions[0],
+    ] })
+    const w = mountPanel([existing])
+    const row = w.get('[data-policy-id="9"]')
+    expect(row.text()).toContain('糖果')
+    expect(row.text()).not.toContain('鹈鹕')
+    await w.get('[data-edit-policy]').trigger('click')
+    await flushPromises()
+    const step = w.get('#intelligence-step-pelican')
+    expect(step.attributes('aria-checked')).toBe('false')
+    expect(w.get('aside').text()).toContain('随机题 → 糖果')
+    expect(w.get('#intelligence-fingerprint-probe').attributes('disabled')).toBeUndefined()
+    expect(w.find('#intelligence-capability-probe').exists()).toBe(false)
+    await step.trigger('click')
+    expect(w.get('aside').text()).toContain('新题名 → 随机题 → 糖果')
+    api.update.mockResolvedValueOnce(plan)
+    await w.get('[data-save-policy]').trigger('click')
+    await flushPromises()
+    const saved = api.update.mock.calls[0][1].protection.intelligence
+    expect(saved.disabled_question_ids).toEqual([])
+    expect(saved).not.toHaveProperty('questions')
+    w.unmount()
+  })
+  it('keeps skips for temporarily unchecked questions without blocking independent diagnostics', async () => {
+    api.workflow.mockResolvedValue({ revision: 'v3', questions: workflowQuestions.map(q =>
+      q.kind === 'capability' ? { ...q, enabled: false } : q,
+    ) })
+    const w = mountPanel([{ ...plan, protection: { ...plan.protection!, intelligence: {
+      ...plan.protection!.intelligence!, disabled_question_ids: ['capability'],
+    } } }])
+    await w.get('[data-edit-policy]').trigger('click')
+    await flushPromises()
+    expect(w.find('#intelligence-step-capability').exists()).toBe(false)
+    await w.get('#intelligence-capability-probe').trigger('click')
+    api.update.mockResolvedValueOnce(plan)
+    await w.get('[data-save-policy]').trigger('click')
+    await flushPromises()
+    expect(api.update.mock.calls[0][1].protection.intelligence).toMatchObject({
+      capability_probe_enabled: true, disabled_question_ids: ['capability'],
+    })
+    w.unmount()
+  })
+  it('blocks saving until the workflow loads and supports skipping a default step after retry', async () => {
+    api.workflow.mockRejectedValueOnce(new Error('offline'))
+    const w = mountPanel([plan])
+    await w.get('[data-edit-policy]').trigger('click')
+    await flushPromises()
+    expect(w.get('[data-save-policy]').attributes('disabled')).toBeDefined()
+    expect(w.find('#intelligence-capability-probe').exists()).toBe(false)
+    await w.get('[data-retry-workflow]').trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('已开启 2/2 项')
+    await w.get('#intelligence-step-candy').trigger('click')
+    expect(w.text()).not.toContain('糖果题参考答案')
+    expect(w.get('aside').text()).toContain('预计每天约 96 次请求')
+    api.update.mockResolvedValueOnce(plan)
+    await w.get('[data-save-policy]').trigger('click')
+    await flushPromises()
+    expect(api.update.mock.calls[0][1].protection.intelligence.disabled_question_ids).toEqual(['candy'])
     w.unmount()
   })
   it('keeps a failed edit in the dialog and updates the list only after a successful retry', async () => {
@@ -521,6 +645,7 @@ describe('intelligence monitoring policy', () => {
     expect(w.find('[data-policy-id="20"]').exists()).toBe(false)
     expect(w.findComponent(IntelligencePolicyResults).exists()).toBe(false)
     const row = w.get('[data-policy-id="15"]')
+    expect(row.text()).toContain('糖果题 → 鹈鹕')
     api.update.mockImplementation(async (id, payload) => ({ ...second, ...payload, id }))
     await row.get('[data-toggle-policy]').trigger('click')
     await flushPromises()

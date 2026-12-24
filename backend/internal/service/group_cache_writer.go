@@ -15,11 +15,12 @@ type cacheUsageWriter struct {
 	rewrite     func([]byte) []byte
 	maxLineSize int
 
-	mu       sync.Mutex
-	started  bool
-	sse      bool
-	pending  []byte
-	skipLine bool
+	mu        sync.Mutex
+	started   bool
+	sse       bool
+	eventType string
+	pending   []byte
+	skipLine  bool
 }
 
 func (w *cacheUsageWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
@@ -148,6 +149,10 @@ func (w *cacheUsageWriter) writeSSE(p []byte) error {
 }
 
 func (w *cacheUsageWriter) rewriteLine(line []byte) []byte {
+	if bytes.HasPrefix(line, []byte("event:")) {
+		w.eventType = string(bytes.TrimSpace(line[len("event:"):]))
+		return line
+	}
 	if !bytes.HasPrefix(line, []byte("data:")) {
 		return line
 	}
@@ -157,6 +162,7 @@ func (w *cacheUsageWriter) rewriteLine(line []byte) []byte {
 		return line
 	}
 	out := w.rewrite(payload)
+	w.eventType = ""
 	if bytes.Equal(out, payload) {
 		return line
 	}

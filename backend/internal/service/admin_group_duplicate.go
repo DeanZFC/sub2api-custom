@@ -94,11 +94,7 @@ func cloneGroupMessagesDispatchModelConfig(value OpenAIMessagesDispatchModelConf
 }
 
 func cloneGroupForDuplicate(source *Group, operationID string) *Group {
-	cacheEnabled, cacheLimit := source.CacheControlEnabled, source.CacheHitRateLimit
-	if source.Platform != PlatformOpenAI {
-		cacheEnabled, cacheLimit = false, defaultCacheHitRateLimit
-	}
-	return &Group{
+	duplicate := &Group{
 		Name:                            duplicateGroupName(source.Name, 1),
 		Description:                     source.Description,
 		I18n:                            cloneGroupI18nForDuplicate(source.I18n),
@@ -111,8 +107,7 @@ func cloneGroupForDuplicate(source *Group, operationID string) *Group {
 		ProfitControlEnabled:            source.ProfitControlEnabled,
 		ProfitMinMargin:                 source.ProfitMinMargin,
 		ProfitSafetyBuffer:              source.ProfitSafetyBuffer,
-		CacheControlEnabled:             cacheEnabled,
-		CacheHitRateLimit:               cacheLimit,
+		CacheHitRateLimit:               defaultCacheHitRateLimit,
 		IsExclusive:                     source.IsExclusive,
 		Status:                          duplicateGroupInactiveStatus,
 		DuplicateOperationID:            operationID,
@@ -178,6 +173,14 @@ func cloneGroupForDuplicate(source *Group, operationID string) *Group {
 		MaxReasoningEffortOverLimit: source.MaxReasoningEffortOverLimit,
 		ReasoningEffortMappings:     append([]ReasoningEffortMapping(nil), source.ReasoningEffortMappings...),
 	}
+	if source.Platform == PlatformOpenAI {
+		duplicate.CacheControlEnabled = source.CacheControlEnabled
+		duplicate.CacheHitRateLimit = source.CacheHitRateLimit
+		duplicate.CacheHitRateFloor = source.CacheHitRateFloor
+		duplicate.CacheHitRateJitter = cloneGroupValuePointer(source.CacheHitRateJitter)
+		duplicate.CacheCompensateZero = source.CacheCompensateZero
+	}
+	return duplicate
 }
 
 // RecoverDuplicateGroup performs a read-only lookup for a copy that was already

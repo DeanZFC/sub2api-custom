@@ -1034,6 +1034,9 @@ var (
 		{Name: "profit_safety_buffer", Type: field.TypeFloat64, Default: 0, SchemaType: map[string]string{"postgres": "decimal(10,4)"}},
 		{Name: "cache_control_enabled", Type: field.TypeBool, Default: false},
 		{Name: "cache_hit_rate_limit", Type: field.TypeFloat64, Default: 100, SchemaType: map[string]string{"postgres": "decimal(5,2)"}},
+		{Name: "cache_hit_rate_floor", Type: field.TypeFloat64, Default: 0, SchemaType: map[string]string{"postgres": "decimal(5,2)"}},
+		{Name: "cache_hit_rate_jitter", Type: field.TypeFloat64, Default: 1, SchemaType: map[string]string{"postgres": "decimal(5,2)"}},
+		{Name: "cache_compensate_zero", Type: field.TypeBool, Default: false},
 	}
 	// GroupsTable holds the schema information for the "groups" table.
 	GroupsTable = &schema.Table{

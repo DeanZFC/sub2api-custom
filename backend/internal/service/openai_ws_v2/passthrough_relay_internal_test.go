@@ -376,8 +376,8 @@ func TestRelayCacheReadFallbackPreservesCanonicalZeroAndEvidence(t *testing.T) {
 	t.Parallel()
 	legacy := []byte(`{"usage":{"input_tokens":100,"output_tokens":5,"prompt_cache_hit_tokens":95}}`)
 	require.Zero(t, parseUsageAndAccumulate(&relayState{}, legacy, "response.completed", nil).CacheReadInputTokens)
-	state := &relayState{cacheReadFallback: func(node gjson.Result, _ []byte) int {
-		return int(node.Get("prompt_cache_hit_tokens").Int())
+	state := &relayState{cacheReadFallback: func(node gjson.Result) (int, bool) {
+		return int(node.Get("prompt_cache_hit_tokens").Int()), false
 	}}
 	got := parseUsageAndAccumulate(state, legacy, "response.completed", nil)
 	require.Equal(t, 95, got.CacheReadInputTokens)

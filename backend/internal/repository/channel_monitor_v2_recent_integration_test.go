@@ -45,7 +45,7 @@ func TestChannelMonitorV2RecentRequestsIntegration(t *testing.T) {
 CREATE TABLE groups (id bigint PRIMARY KEY, platform text);
 CREATE TABLE accounts (id bigint PRIMARY KEY, platform text);
 CREATE TABLE channel_quality_group_sets(id bigserial primary key, group_ids bigint[] unique);
-CREATE TABLE usage_logs (quality_group_set_id bigint, quality_usage jsonb,id bigserial PRIMARY KEY,http_status smallint, created_at timestamptz, group_id bigint, account_id bigint DEFAULT 1, api_key_id bigint DEFAULT 1, request_id text, model text, requested_model text, request_type int DEFAULT 2, actual_cost numeric DEFAULT 1, first_token_ms int DEFAULT 1000,
+CREATE TABLE usage_logs (upstream_cache_read_tokens INT, quality_group_set_id bigint, quality_usage jsonb,id bigserial PRIMARY KEY,http_status smallint, created_at timestamptz, group_id bigint, account_id bigint DEFAULT 1, api_key_id bigint DEFAULT 1, request_id text, model text, requested_model text, request_type int DEFAULT 2, actual_cost numeric DEFAULT 1, first_token_ms int DEFAULT 1000,
  duration_ms int DEFAULT 3500, output_tokens int DEFAULT 100, image_count int DEFAULT 0, video_count int DEFAULT 0, image_output_tokens int DEFAULT 0, billing_mode text,inbound_endpoint text, upstream_endpoint text, native_compaction_v2 boolean DEFAULT false, input_tokens int DEFAULT 100, cache_creation_tokens int DEFAULT 100, cache_read_tokens int DEFAULT 800, stream boolean DEFAULT true, openai_ws_mode boolean DEFAULT false);
 CREATE TABLE ops_error_logs (quality_group_set_id bigint,id bigserial PRIMARY KEY, created_at timestamptz, group_id bigint, account_id bigint DEFAULT 1, api_key_id bigint DEFAULT 1, request_id text, client_request_id text, request_type int DEFAULT 2, stream boolean DEFAULT false, platform text DEFAULT 'openai', model text DEFAULT 'gpt-named', requested_model text, is_count_tokens boolean DEFAULT false, status_code int DEFAULT 503, upstream_status_code int, error_type text DEFAULT 'upstream', error_owner text, error_source text, error_message text, upstream_error_message text, upstream_error_detail text, error_body text,
  duration_ms int, time_to_first_token_ms bigint, error_phase text, is_business_limited boolean DEFAULT false, upstream_errors jsonb);
@@ -75,7 +75,7 @@ INSERT INTO ops_error_logs(created_at,group_id,request_id,request_type,stream) V
  ('2026-10-20T00:57:00Z',7,'final-error',1,true),('2026-10-20T00:58:00Z',7,'seven-24',1,true);
 INSERT INTO ops_error_logs(created_at,group_id,request_id,is_count_tokens,error_type) VALUES('2026-10-20T00:54:00Z',7,'token-count',true,'count-token-error');
 UPDATE usage_logs SET input_tokens=0, cache_creation_tokens=0, cache_read_tokens=0 WHERE request_id='seven-20';
-UPDATE usage_logs SET cache_read_tokens=0, first_token_ms=0, duration_ms=0 WHERE request_id='seven-21';
+UPDATE usage_logs SET upstream_cache_read_tokens=0, input_tokens=50, cache_read_tokens=50, first_token_ms=0, duration_ms=0 WHERE request_id='seven-21';
 UPDATE usage_logs SET request_type=1, stream=false WHERE request_id='seven-22';
 UPDATE usage_logs SET request_type=0, stream=false WHERE request_id='seven-23';
 UPDATE usage_logs SET request_type=3, stream=false, openai_ws_mode=true WHERE request_id='seven-24';
@@ -132,7 +132,7 @@ UPDATE ops_error_logs SET upstream_error_detail='Credential expired', error_mess
 				case 22 * time.Minute, 23 * time.Minute:
 					t.Fatalf("synchronous request at %s leaked into recent requests", request.OccurredAt)
 				case 21 * time.Minute:
-					require.Zero(t, *request.CacheRate) // known zero is distinct from missing data
+					require.Equal(t, 0.25, *request.CacheRate) // 50 billed reads out of 200 input tokens
 					require.Zero(t, *request.TTFTMs)
 					require.Zero(t, *request.DurationMs)
 				default:
@@ -159,7 +159,12 @@ UPDATE ops_error_logs SET upstream_error_detail='Credential expired', error_mess
 	require.Len(t, items[1].RecentRequests, 20)
 	require.Len(t, items[2].RecentRequests, 2)
 	require.Equal(t, "error", items[2].RecentRequests[1].Status)
+	var sawZero bool
 	for _, request := range items[0].RecentRequests {
+		if request.OccurredAt.Equal(start.Add(21 * time.Minute)) {
+			sawZero = true
+			require.Equal(t, new(0.0), request.CacheRate) // explicit upstream zero
+		}
 		switch request.Status {
 		case "error":
 			require.NotNil(t, request.Error)
@@ -179,6 +184,7 @@ UPDATE ops_error_logs SET upstream_error_detail='Credential expired', error_mess
 			require.Nil(t, request.Error)
 		}
 	}
+	require.True(t, sawZero)
 	require.Empty(t, items[2].RecentRequests[1].Error.Message) // No invented cause for a missing message.
 	filter.RestrictGroups = true
 	filter.Models = []string{"actual-unnamed"}

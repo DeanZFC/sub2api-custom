@@ -1257,7 +1257,11 @@
         <GroupCacheControlFields
           v-if="createForm.platform === 'openai'"
           v-model:enabled="createCacheControl.enabled"
+          v-model:floor="createCacheControl.floor"
           v-model:limit="createCacheControl.limit"
+          v-model:jitter-enabled="createCacheControl.jitterEnabled"
+          v-model:jitter="createCacheControl.jitter"
+          v-model:compensate-zero="createCacheControl.compensateZero"
         />
 
         <!-- 分组利润控制（token 请求） -->
@@ -2911,7 +2915,11 @@
         <GroupCacheControlFields
           v-if="editForm.platform === 'openai'"
           v-model:enabled="editCacheControl.enabled"
+          v-model:floor="editCacheControl.floor"
           v-model:limit="editCacheControl.limit"
+          v-model:jitter-enabled="editCacheControl.jitterEnabled"
+          v-model:jitter="editCacheControl.jitter"
+          v-model:compensate-zero="editCacheControl.compensateZero"
         />
 
         <!-- 分组利润控制（token 请求） -->
@@ -4360,7 +4368,7 @@ import Pagination from "@/components/common/Pagination.vue";
 import Toggle from "@/components/common/Toggle.vue";
 import GroupCacheControlFields from "@/components/admin/group/GroupCacheControlFields.vue";
 import GroupOpenAIFastRoutingField from "@/components/admin/group/GroupOpenAIFastRoutingField.vue";
-import { parseCacheHitRateLimit } from "@/utils/cacheHitRate";
+import { parseCacheControlRates } from "@/utils/cacheHitRate";
 import GroupUnavailableFallbackField from "@/components/admin/group/GroupUnavailableFallbackField.vue";
 import StrictFailoverFields from "@/components/admin/group/StrictFailoverFields.vue";
 import HelpTooltip from "@/components/common/HelpTooltip.vue";
@@ -5021,7 +5029,17 @@ const submitEditAllowlistCustomEntry = () => {
   }
 };
 
-const defaultCacheControl = () => ({ enabled: false, limit: "" as number | "" });
+const defaultCacheControl = (group?: AdminGroup) => {
+  const jitter = group?.cache_hit_rate_jitter ?? 1;
+  return {
+    enabled: group?.cache_control_enabled ?? false,
+    floor: (group?.cache_hit_rate_floor ?? 0) as number | "",
+    limit: (group?.cache_hit_rate_limit ?? "") as number | "",
+    jitterEnabled: jitter > 0,
+    jitter: (jitter || 1) as number | "",
+    compensateZero: group?.cache_compensate_zero ?? false,
+  };
+};
 const createCacheControl = ref(defaultCacheControl());
 const editCacheControl = ref(defaultCacheControl());
 
@@ -5030,12 +5048,27 @@ const cacheControlPayload = (
   form: ReturnType<typeof defaultCacheControl>,
 ) => {
   if (authStore.isSimpleMode || platform !== "openai") return {};
-  const limit = parseCacheHitRateLimit(form.limit);
-  if (form.enabled && limit === undefined) {
-    appStore.showError(t("admin.groups.cacheControl.invalidLimit"));
+  const { floor, limit, jitter, invalidRange } = parseCacheControlRates(
+    form.floor, form.limit, form.jitterEnabled ? form.jitter : 0,
+  );
+  let error = "";
+  if (floor === undefined) error = t("admin.groups.cacheControl.invalidFloor");
+  else if (limit === undefined) error = t("admin.groups.cacheControl.invalidLimit");
+  else if (invalidRange) error = t("admin.groups.cacheControl.invalidRange");
+  else if (jitter === undefined) error = t("admin.groups.cacheControl.invalidJitter");
+  if (error) {
+    // Turning off the control must remain possible with an unfinished draft.
+    if (!form.enabled) return { cache_control_enabled: false };
+    appStore.showError(error);
     return null;
   }
-  return { cache_control_enabled: form.enabled, cache_hit_rate_limit: limit };
+  return {
+    cache_control_enabled: form.enabled,
+    cache_hit_rate_floor: floor,
+    cache_hit_rate_limit: limit,
+    cache_hit_rate_jitter: jitter,
+    cache_compensate_zero: form.compensateZero,
+  };
 };
 
 const createForm = reactive({
@@ -6280,10 +6313,7 @@ const handleEdit = async (group: AdminGroup) => {
   editForm.peak_start = group.peak_start ?? "";
   editForm.peak_end = group.peak_end ?? "";
   editForm.peak_rate_multiplier = group.peak_rate_multiplier ?? 1.0;
-  editCacheControl.value = {
-    enabled: group.cache_control_enabled ?? false,
-    limit: group.cache_hit_rate_limit ?? "",
-  };
+  editCacheControl.value = defaultCacheControl(group);
   editForm.profit_control_enabled = group.profit_control_enabled ?? false;
   editForm.profit_min_margin_percent = decimalToPercent(
     group.profit_min_margin ?? 0,

@@ -77,12 +77,14 @@ func TestOpenAIWSCacheControlUsesTurnBillingKeyAndResponseID(t *testing.T) {
 			// must neither affect the next text turn nor enable the alias fallback.
 			off := &APIKey{ID: 51, Group: &Group{ID: 9, Platform: PlatformOpenAI}}
 			on := &APIKey{ID: 51, Group: &Group{ID: 9, Platform: PlatformOpenAI, CacheControlEnabled: true, CacheHitRateLimit: 80}}
+			floor := &APIKey{ID: 51, Group: &Group{ID: 9, Platform: PlatformOpenAI, CacheControlEnabled: true, CacheHitRateLimit: 100, CacheHitRateFloor: 60, CacheCompensateZero: true}}
 			turns := []struct {
-				key         *APIKey
-				alias, skip bool
-				model       string
-				image, low  bool
-				early       string
+				key          *APIKey
+				alias, skip  bool
+				model        string
+				image, low   bool
+				zero, absent bool
+				early        string
 			}{
 				{key: off, model: "gpt-5.1"},
 				{key: on, model: "gpt-5.1"},
@@ -93,6 +95,11 @@ func TestOpenAIWSCacheControlUsesTurnBillingKeyAndResponseID(t *testing.T) {
 				{key: on, model: "gpt-5.1", skip: true, early: `{"type":"response.in_progress","response":{"usage":{"input_tokens_details":{"image_tokens":1}}}}`},
 				{key: on, model: "gpt-5.1", alias: true},
 				{key: on, model: "gpt-5.1", alias: true, low: true},
+				{key: floor, model: "gpt-5.1", low: true},
+				{key: floor, model: "gpt-5.1", low: true, alias: true},
+				{key: floor, model: "gpt-5.1", zero: true},
+				{key: floor, model: "gpt-5.1", zero: true, alias: true},
+				{key: floor, model: "gpt-5.1", absent: true},
 				{key: off, model: "gpt-5.1", alias: true},
 			}
 			results := make(chan *OpenAIForwardResult, len(turns)+1)
@@ -116,12 +123,19 @@ func TestOpenAIWSCacheControlUsesTurnBillingKeyAndResponseID(t *testing.T) {
 					// The relay resolves response_id ahead of an unrelated event id.
 					idField = fmt.Sprintf(`"response_id":%q,"id":"evt_unrelated","response":{`, id)
 				}
-				counter := `"input_tokens_details":{"cached_tokens":9500}`
-				if turn.alias {
-					counter = `"prompt_cache_hit_tokens":9500`
-				}
+				reads := 9500
 				if turn.low {
-					counter = `"prompt_cache_hit_tokens":3000`
+					reads = 3000
+				}
+				if turn.zero {
+					reads = 0
+				}
+				counter := fmt.Sprintf(`"input_tokens_details":{"cached_tokens":%d}`, reads)
+				if turn.alias {
+					counter = fmt.Sprintf(`"prompt_cache_hit_tokens":%d`, reads)
+				}
+				if turn.absent {
+					counter = `"input_tokens_details":{}`
 				}
 				if turn.image {
 					counter += `,"input_tokens_details":{"image_tokens":100}`
@@ -178,18 +192,34 @@ func TestOpenAIWSCacheControlUsesTurnBillingKeyAndResponseID(t *testing.T) {
 				if turn.low {
 					original = 3000
 				}
-				if !turn.key.Group.CacheControlEnabled || turn.skip || turn.low {
+				if turn.zero || turn.absent {
+					original = 0
+				}
+				if !turn.key.Group.CacheControlEnabled || turn.skip {
 					require.Equal(t, original, read)
 					if turn.alias && mode == OpenAIWSIngressModePassthrough {
 						require.Zero(t, result.Usage.CacheReadInputTokens, "excluded passthrough preserves its original canonical-only parser")
 						continue
 					}
+				} else if turn.absent {
+					require.False(t, usage.Get("input_tokens_details.cached_tokens").Exists())
+					require.False(t, result.Usage.CacheReadKnown)
+				} else if turn.key == floor {
+					require.True(t, result.Usage.CacheReadKnown)
+					require.Equal(t, controlledCacheReads(turn.key, result.RequestID, 10000, original), read)
+					require.GreaterOrEqual(t, read, 6000)
+					require.LessOrEqual(t, read, 6100)
+				} else if turn.low {
+					require.Equal(t, original, read)
 				} else {
 					require.Equal(t, controlledCacheReads(turn.key, result.RequestID, 10000, 9500), read)
 					require.GreaterOrEqual(t, read, 8000)
 					require.LessOrEqual(t, read, 8100)
 				}
 				require.Equal(t, original, result.Usage.CacheReadInputTokens, "RecordUsage must receive the unmodified upstream value")
+				billed := *result
+				billed.controlCacheReads(turn.key, result.RequestID)
+				require.Equal(t, read, billed.Usage.CacheReadInputTokens)
 			}
 		})
 	}

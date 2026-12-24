@@ -135,6 +135,9 @@ func TestAdminGroupCacheControl(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, created.CacheControlEnabled)
 	require.Equal(t, 100.0, created.CacheHitRateLimit)
+	require.Zero(t, created.CacheHitRateFloor)
+	require.Equal(t, 1.0, created.CacheHitRateJitterOrDefault())
+	require.False(t, created.CacheCompensateZero)
 
 	input.CacheControlEnabled = true
 	input.CacheHitRateLimit = new(80.01)
@@ -165,21 +168,96 @@ func TestAdminGroupCacheControl(t *testing.T) {
 	require.Equal(t, 100.0, updated.CacheHitRateLimit)
 }
 
+func TestAdminGroupCacheControlFloorAndPartialEdits(t *testing.T) {
+	ctx := context.Background()
+	repo := &groupRepoStubForAdmin{createID: 1}
+	svc := &adminServiceImpl{groupRepo: repo}
+	group, err := svc.CreateGroup(ctx, &CreateGroupInput{
+		Name: "floor only", Platform: PlatformOpenAI, RateMultiplier: 1,
+		CacheControlEnabled: true, CacheHitRateFloor: new(60.25),
+		CacheHitRateJitter: new(0.0), CacheCompensateZero: true,
+	})
+	require.NoError(t, err)
+	require.True(t, group.CacheControlEnabled)
+	require.Equal(t, 100.0, group.CacheHitRateLimit)
+	require.Equal(t, 60.25, group.CacheHitRateFloor)
+	require.Zero(t, group.CacheHitRateJitterOrDefault())
+	require.True(t, group.CacheCompensateZero)
+	repo.getByID = group
+
+	// A patch containing just one end of the range still validates both.
+	_, err = svc.UpdateGroup(ctx, group.ID, &UpdateGroupInput{CacheHitRateLimit: new(60.24)})
+	require.Equal(t, "INVALID_CACHE_HIT_RATE_FLOOR", infraerrors.Reason(err))
+	require.Nil(t, repo.updated)
+
+	updated, err := svc.UpdateGroup(ctx, group.ID, &UpdateGroupInput{CacheHitRateLimit: new(60.25)})
+	require.NoError(t, err)
+	require.Equal(t, 60.25, updated.CacheHitRateLimit)
+	require.Equal(t, 60.25, updated.CacheHitRateFloor)
+	require.Zero(t, updated.CacheHitRateJitterOrDefault())
+	require.True(t, updated.CacheCompensateZero)
+
+	updated, err = svc.UpdateGroup(ctx, group.ID, &UpdateGroupInput{
+		CacheHitRateFloor: new(0.0), CacheHitRateJitter: new(0.75), CacheCompensateZero: new(false),
+	})
+	require.NoError(t, err)
+	require.Zero(t, updated.CacheHitRateFloor)
+	require.Equal(t, 0.75, updated.CacheHitRateJitterOrDefault())
+	require.False(t, updated.CacheCompensateZero)
+}
+
+func TestAdminGroupCacheControlInvalidFloorOrJitter(t *testing.T) {
+	for _, tc := range []struct {
+		floor, jitter float64
+		reason        string
+	}{
+		{-0.01, 1, "INVALID_CACHE_HIT_RATE_FLOOR"},
+		{60.111, 1, "INVALID_CACHE_HIT_RATE_FLOOR"},
+		{90.01, 1, "INVALID_CACHE_HIT_RATE_FLOOR"},
+		{60, -0.01, "INVALID_CACHE_HIT_RATE_JITTER"},
+		{60, 1.001, "INVALID_CACHE_HIT_RATE_JITTER"},
+		{60, 100.01, "INVALID_CACHE_HIT_RATE_JITTER"},
+	} {
+		repo := &groupRepoStubForAdmin{getByID: &Group{ID: 1, Platform: PlatformOpenAI, CacheHitRateLimit: 90}}
+		svc := &adminServiceImpl{groupRepo: repo}
+		_, err := svc.CreateGroup(context.Background(), &CreateGroupInput{
+			Name: "invalid", Platform: PlatformOpenAI, RateMultiplier: 1,
+			CacheControlEnabled: true, CacheHitRateLimit: new(90.0),
+			CacheHitRateFloor: &tc.floor, CacheHitRateJitter: &tc.jitter,
+		})
+		require.Equal(t, tc.reason, infraerrors.Reason(err))
+		require.Nil(t, repo.created)
+		_, err = svc.UpdateGroup(context.Background(), 1, &UpdateGroupInput{
+			CacheHitRateFloor: &tc.floor, CacheHitRateJitter: &tc.jitter,
+		})
+		require.Equal(t, tc.reason, infraerrors.Reason(err))
+		require.Nil(t, repo.updated)
+	}
+}
+
 func TestAdminGroupCacheControlOnlyOpenAI(t *testing.T) {
 	for _, platform := range []string{PlatformAnthropic, PlatformGemini, PlatformComposite, PlatformGrok} {
 		repo := &groupRepoStubForAdmin{createID: 1}
 		svc := &adminServiceImpl{groupRepo: repo}
 		ctx := context.Background()
 		created, err := svc.CreateGroup(ctx, &CreateGroupInput{Name: "other", Platform: platform, RateMultiplier: 1,
-			CacheControlEnabled: true, CacheHitRateLimit: new(80.0)})
+			CacheControlEnabled: true, CacheHitRateLimit: new(80.0),
+			CacheHitRateFloor: new(40.0), CacheHitRateJitter: new(0.0), CacheCompensateZero: true})
 		require.NoError(t, err)
 		require.False(t, created.CacheControlEnabled)
 		require.Equal(t, 100.0, created.CacheHitRateLimit)
-		repo.getByID = &Group{ID: 1, Platform: PlatformOpenAI, CacheControlEnabled: true, CacheHitRateLimit: 80}
+		require.Zero(t, created.CacheHitRateFloor)
+		require.Equal(t, 1.0, created.CacheHitRateJitterOrDefault())
+		require.False(t, created.CacheCompensateZero)
+		repo.getByID = &Group{ID: 1, Platform: PlatformOpenAI, CacheControlEnabled: true, CacheHitRateLimit: 80,
+			CacheHitRateFloor: 40, CacheHitRateJitter: new(0.0), CacheCompensateZero: true}
 		updated, err := svc.UpdateGroup(ctx, 1, &UpdateGroupInput{Platform: platform})
 		require.NoError(t, err)
 		require.False(t, updated.CacheControlEnabled)
 		require.Equal(t, 100.0, updated.CacheHitRateLimit)
+		require.Zero(t, updated.CacheHitRateFloor)
+		require.Equal(t, 1.0, updated.CacheHitRateJitterOrDefault())
+		require.False(t, updated.CacheCompensateZero)
 	}
 }
 

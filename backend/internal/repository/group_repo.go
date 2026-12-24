@@ -163,6 +163,9 @@ func createGroupRecord(ctx context.Context, client *dbent.Client, groupIn *servi
 		SetPeakRateMultiplier(groupIn.PeakRateMultiplier).
 		SetCacheControlEnabled(groupIn.CacheControlEnabled).
 		SetCacheHitRateLimit(groupIn.CacheHitRateLimit).
+		SetCacheHitRateFloor(groupIn.CacheHitRateFloor).
+		SetCacheHitRateJitter(groupIn.CacheHitRateJitterOrDefault()).
+		SetCacheCompensateZero(groupIn.CacheCompensateZero).
 		SetProfitControlEnabled(groupIn.ProfitControlEnabled).
 		SetProfitMinMargin(groupIn.ProfitMinMargin).
 		SetProfitSafetyBuffer(groupIn.ProfitSafetyBuffer)
@@ -357,6 +360,9 @@ func (r *groupRepository) Update(ctx context.Context, groupIn *service.Group) er
 		SetPeakRateMultiplier(groupIn.PeakRateMultiplier).
 		SetCacheControlEnabled(groupIn.CacheControlEnabled).
 		SetCacheHitRateLimit(groupIn.CacheHitRateLimit).
+		SetCacheHitRateFloor(groupIn.CacheHitRateFloor).
+		SetCacheHitRateJitter(groupIn.CacheHitRateJitterOrDefault()).
+		SetCacheCompensateZero(groupIn.CacheCompensateZero).
 		SetProfitControlEnabled(groupIn.ProfitControlEnabled).
 		SetProfitMinMargin(groupIn.ProfitMinMargin).
 		SetProfitSafetyBuffer(groupIn.ProfitSafetyBuffer)

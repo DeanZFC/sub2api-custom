@@ -659,7 +659,15 @@ export interface Group {
 export type GroupOpenAIServiceTier = '' | 'priority' | 'ultrafast'
 export type GroupOpenAIFastRoutingPolicy = 'preserve' | 'prefer_free' | 'free_only'
 
-export interface AdminGroup extends Group {
+interface GroupCacheControl {
+  cache_control_enabled?: boolean
+  cache_hit_rate_floor?: number // 百分数，80 表示 80%
+  cache_hit_rate_limit?: number
+  cache_hit_rate_jitter?: number // 百分点，0 表示关闭浮动
+  cache_compensate_zero?: boolean
+}
+
+export interface AdminGroup extends Group, GroupCacheControl {
   fallback_group_id_on_unavailable?: number | null
   // 管理端的 name / description 始终是原字段，各语言译文另放在 i18n 里
   i18n?: GroupI18n
@@ -670,8 +678,6 @@ export interface AdminGroup extends Group {
   openai_fast_routing_policy?: GroupOpenAIFastRoutingPolicy
   free_openai_ultrafast: boolean
   model_pricing: import('@/api/admin/channels').ChannelModelPricing[]
-  cache_control_enabled?: boolean
-  cache_hit_rate_limit?: number // 百分数，80 表示 80%
   // 分组利润控制，profit_min_margin 和 profit_safety_buffer 按小数存储。
   // 仅管理员可见：与 rate_multiplier 相乘即可反推上游成本上限，不得下放到 Group。
   profit_control_enabled: boolean
@@ -846,7 +852,7 @@ export interface UpdateApiKeyRequest {
   reset_rate_limit_usage?: boolean
 }
 
-export interface CreateGroupRequest {
+export interface CreateGroupRequest extends GroupCacheControl {
   name: string
   description?: string | null
   i18n?: GroupI18n
@@ -891,8 +897,6 @@ export interface CreateGroupRequest {
   peak_start?: string
   peak_end?: string
   peak_rate_multiplier?: number
-  cache_control_enabled?: boolean
-  cache_hit_rate_limit?: number
   // 分组利润控制，profit_min_margin 和 profit_safety_buffer 按小数提交。
   profit_control_enabled?: boolean
   profit_min_margin?: number
@@ -923,7 +927,7 @@ export interface CreateGroupRequest {
   copy_accounts_from_group_ids?: number[]
 }
 
-export interface UpdateGroupRequest {
+export interface UpdateGroupRequest extends GroupCacheControl {
   name?: string
   description?: string | null
   i18n?: GroupI18n
@@ -969,8 +973,6 @@ export interface UpdateGroupRequest {
   peak_start?: string
   peak_end?: string
   peak_rate_multiplier?: number
-  cache_control_enabled?: boolean
-  cache_hit_rate_limit?: number
   // 分组利润控制，profit_min_margin 和 profit_safety_buffer 按小数提交。
   profit_control_enabled?: boolean
   profit_min_margin?: number
@@ -2000,6 +2002,9 @@ export interface UsageLogAccountSummary {
 
 export interface AdminUsageLog extends UsageLog {
   account_id?: number | null
+  // 仅缓存控制调整过的记录返回。普通输入不含缓存读取和写入，明确的 0 是有效值。
+  upstream_input_tokens?: number | null
+  upstream_cache_read_tokens?: number | null
   // 从网关收到请求到写完响应。历史记录可能没有采集。
   request_duration_ms?: number | null
   // 请求发生时的渠道标签，0 表示未标记。仅管理端返回。
@@ -2866,6 +2871,7 @@ export interface IntelligenceWorkflow {
 }
 export interface IntelligencePolicy {
   questions?: IntelligenceQuestion[]
+  disabled_question_ids?: string[]
   version?: string
   auto_isolate: boolean
   pause_on_any?: boolean

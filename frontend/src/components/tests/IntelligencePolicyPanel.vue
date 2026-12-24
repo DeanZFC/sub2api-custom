@@ -20,6 +20,7 @@
               <th scope="col">{{ t('common.name') }}</th>
               <th scope="col">{{ tr('group') }}</th>
               <th scope="col">{{ tr('modelScope') }}</th>
+              <th scope="col">{{ tr('policyChecks') }}</th>
               <th scope="col">{{ t('common.status') }}</th>
               <th scope="col">{{ t('common.actions') }}</th>
             </tr>
@@ -35,6 +36,9 @@
               </td>
               <td>{{ p.group_ids?.map(groupName).join(' / ') || '—' }}</td>
               <td>{{ p.model_ids?.join(' / ') || p.model_id || '—' }}</td>
+              <td class="min-w-44 max-w-sm break-words">
+                {{ p.protection?.intelligence?.questions?.map(q => q.name).join(' → ') || defaultWorkflow }}
+              </td>
               <td>
                 <span :class="p.enabled ? 'badge-success' : 'badge-gray'" class="badge whitespace-nowrap">
                   {{ t(p.enabled ? 'common.enabled' : 'common.disabled') }}
@@ -53,6 +57,17 @@
                   </button>
                   <button type="button" class="row-action" data-toggle-policy :disabled="busy" @click="toggle(p)">
                     <Icon :name="p.enabled ? 'ban' : 'checkCircle'" size="sm" />{{ t(p.enabled ? 'admin.tests.disablePlan' : 'admin.tests.enablePlan') }}
+                  </button>
+                  <button
+                    type="button"
+                    class="row-action text-red-600 hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-900/20 dark:hover:text-red-400"
+                    data-delete-policy
+                    :disabled="busy"
+                    :aria-label="`${t('common.delete')} ${p.name || '#' + p.id}`"
+                    :title="t('common.delete')"
+                    @click="remove(p)"
+                  >
+                    <Icon name="trash" size="sm" />{{ t('common.delete') }}
                   </button>
                 </div>
               </td>
@@ -105,6 +120,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
+import { requestConfirmation } from '@/composables/useDialogRequest'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import type { AccountListItem, AdminGroup, TestPlan } from '@/types'
@@ -137,6 +153,8 @@ const error = ref('')
 const notice = ref('')
 const busy = ref(false)
 const groupName = (id: number) => props.groups.find((group) => group.id === id)?.name || '#' + id
+// Plans using the original two checks have no ordered snapshot.
+const defaultWorkflow = computed(() => [t('channelMonitorV2.tests.candy'), t('channelMonitorV2.tests.pelican')].join(' → '))
 
 function showList() {
   editorOpen.value = false
@@ -177,6 +195,28 @@ async function toggle(plan: TestPlan) {
   notice.value = ''
   try {
     updateRow(await adminAPI.tests.updatePlan(plan.id, { enabled: !plan.enabled }))
+  } catch (e) {
+    error.value = extractApiErrorMessage(e, tr('saveError'))
+  } finally {
+    busy.value = false
+  }
+}
+async function remove(plan: TestPlan) {
+  if (busy.value) return
+  const confirmed = await requestConfirmation(
+    tr('deletePolicyConfirm', { name: plan.name || `#${plan.id}`, id: plan.id }),
+    { danger: true, confirmText: t('common.delete') },
+  )
+  if (!confirmed || busy.value) return
+  busy.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    await adminAPI.tests.deletePlan(plan.id)
+    policies.value = policies.value.filter((item) => item.id !== plan.id)
+    if (resultPlanId.value === plan.id) resultPlanId.value = undefined
+    emit('changed')
+    notice.value = tr('policyDeleted')
   } catch (e) {
     error.value = extractApiErrorMessage(e, tr('saveError'))
   } finally {

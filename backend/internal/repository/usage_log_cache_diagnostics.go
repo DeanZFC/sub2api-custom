@@ -13,7 +13,8 @@ const cacheDiagnosticColumns = `
 	group_id, account_id, NULLIF(BTRIM(session_id), '') AS session_id,
 	model, COALESCE(NULLIF(BTRIM(requested_model), ''), model) AS requested_model,
 	upstream_model, NULLIF(BTRIM(inbound_endpoint), '') AS inbound_endpoint, upstream_endpoint,
-	upstream_request_id, native_compaction_v2, input_tokens, cache_creation_tokens, cache_read_tokens,
+	upstream_request_id, native_compaction_v2, ` + upstreamInputSQL + ` AS input_tokens,
+	cache_creation_tokens, ` + upstreamReadsSQL + ` AS cache_read_tokens,
 	output_tokens, duration_ms, cache_diagnostics`
 
 // Read both rows from one snapshot. The previous lookup uses the existing

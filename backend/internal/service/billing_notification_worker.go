@@ -82,7 +82,7 @@ func (s *BalanceNotifyService) submitUsageNotifications(p *postUsageBillingParam
 		return
 	}
 	balanceEnabled := !p.IsSubscriptionBill && p.Cost.ActualCost > 0 && s.canNotifyBalance(p.User)
-	quotaEnabled := p.Cost.TotalCost > 0 && p.Account != nil && p.Account.SupportsAccountQuota() && p.Account.HasAnyQuotaLimit()
+	quotaEnabled := p.shouldUpdateAccountQuota()
 	if !balanceEnabled && !quotaEnabled {
 		return
 	}

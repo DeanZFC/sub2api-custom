@@ -63,6 +63,36 @@
             {{ tr('includeLegacyAccounts') }}
           </label>
         </div>
+        <fieldset class="min-w-0" :aria-busy="flowPending">
+          <legend class="input-label flex w-full items-center justify-between gap-3">
+            {{ tr('policyChecks') }}
+            <span v-if="flowQuestions.length" class="text-xs font-normal text-gray-500 dark:text-dark-400">
+              {{ tr('policyChecksCount', { count: selectedQuestions.length, total: flowQuestions.length }) }}
+            </span>
+          </legend>
+          <p v-if="flowPending" class="input-hint">{{ t('common.loading') }}</p>
+          <p v-else-if="!flowQuestions.length" role="alert" class="text-sm text-red-600 dark:text-red-400">
+            {{ tr('workflowPreviewUnavailable') }}
+            <button type="button" class="underline" data-retry-workflow @click="loadWorkflow">{{ t('common.retry') }}</button>
+          </p>
+          <template v-else>
+            <p class="input-hint mb-2">{{ tr('policyChecksHint') }}</p>
+            <ol class="divide-y divide-gray-100 rounded-xl border border-gray-200 dark:divide-dark-700 dark:border-dark-700">
+              <li v-for="q in flowQuestions" :key="q.id" class="flex items-center justify-between gap-3 px-3 py-2">
+                <label :for="'intelligence-step-' + q.id" class="min-w-0 cursor-pointer break-words text-sm">{{ q.name }}</label>
+                <Toggle
+                  :id="'intelligence-step-' + q.id"
+                  :model-value="!disabledQuestionIds.has(q.id)"
+                  :disabled="busy"
+                  @update:model-value="setQuestionEnabled(q.id, $event)"
+                />
+              </li>
+            </ol>
+            <p v-if="!selectedQuestions.length" role="alert" class="mt-1 text-sm text-red-600 dark:text-red-400">
+              {{ tr('policyChecksRequired') }}
+            </p>
+          </template>
+        </fieldset>
         <div class="border-t border-gray-100 pt-4 dark:border-dark-700">
           <div class="flex items-center justify-between gap-3">
             <label for="intelligence-auto-isolate" class="input-label mb-0">{{ tr('autoIsolate') }}</label>
@@ -72,8 +102,8 @@
         </div>
         <details class="rounded-xl border border-gray-200 p-3 dark:border-dark-700">
           <summary class="cursor-pointer text-sm font-medium">{{ tr('advanced') }}</summary>
-          <p class="input-hint mt-2">{{ flowQuestions?.length ? flowQuestions.map(q => q.name).join(' → ') : tr(flowLoaded ? 'rules' : 'workflowPreviewUnavailable') }}</p>
-          <p v-if="inlineFingerprint || inlineCapability" class="input-hint mt-1">{{ tr('workflowProbeHint') }}</p>
+          <p v-if="workflow?.revision === '' && !disabledQuestionIds.has('candy')" class="input-hint mt-2">{{ tr('rules') }}</p>
+          <p v-if="selectedQuestions.some(isProbe)" class="input-hint mt-1">{{ tr('workflowProbeHint') }}</p>
           <label v-if="settings.auto_isolate && modelIds.length > 1" class="mt-3 flex items-center gap-2 text-sm">
             <input v-model="settings.pause_on_any" type="checkbox" data-pause-on-any :disabled="busy" />{{ tr('pauseOnAny') }}
           </label>
@@ -97,16 +127,15 @@
               }}<input v-model.number="settings.recovery_passes" type="number" min="1" max="10" class="input w-full" :disabled="busy"
             /></label>
           </div>
-          <fieldset class="mt-4 space-y-3 border-t pt-3 dark:border-dark-700">
+          <fieldset v-if="flowQuestions.length && (!inlineFingerprint || !inlineCapability)" class="mt-4 space-y-3 border-t pt-3 dark:border-dark-700">
             <legend class="input-label">{{ tr('diagnosticChecks') }}</legend>
             <p class="input-hint">{{ tr('diagnosticChecksHint') }}</p>
             <p class="input-hint">{{ tr('probeRetryHint') }}</p>
-            <div class="rounded-lg border border-gray-200 p-3 dark:border-dark-700">
+            <div v-if="!inlineFingerprint" class="rounded-lg border border-gray-200 p-3 dark:border-dark-700">
               <div class="flex items-center justify-between gap-3">
                 <label for="intelligence-fingerprint-probe" class="text-sm font-medium">{{ tr('fingerprintProbe') }}</label>
-                <Toggle id="intelligence-fingerprint-probe" v-model="settings.fingerprint_probe_enabled" :disabled="busy || inlineFingerprint" />
+                <Toggle id="intelligence-fingerprint-probe" v-model="settings.fingerprint_probe_enabled" :disabled="busy" />
               </div>
-              <p v-if="inlineFingerprint" class="mt-1 text-xs text-primary-700 dark:text-primary-300">{{ tr('workflowProbeSchedule') }}</p>
               <p class="input-hint mt-1">{{ tr('fingerprintProbeHint') }}</p>
               <label class="input-label mt-2 block">
                 {{ tr('probeIntervalHours') }}
@@ -114,12 +143,11 @@
                   class="input mt-1 w-full" data-fingerprint-interval :disabled="busy || !independentFingerprint" />
               </label>
             </div>
-            <div class="rounded-lg border border-gray-200 p-3 dark:border-dark-700">
+            <div v-if="!inlineCapability" class="rounded-lg border border-gray-200 p-3 dark:border-dark-700">
               <div class="flex items-center justify-between gap-3">
                 <label for="intelligence-capability-probe" class="text-sm font-medium">{{ tr('capabilityProbe') }}</label>
-                <Toggle id="intelligence-capability-probe" v-model="settings.capability_probe_enabled" :disabled="busy || inlineCapability" />
+                <Toggle id="intelligence-capability-probe" v-model="settings.capability_probe_enabled" :disabled="busy" />
               </div>
-              <p v-if="inlineCapability" class="mt-1 text-xs text-primary-700 dark:text-primary-300">{{ tr('workflowProbeSchedule') }}</p>
               <p class="input-hint mt-1">{{ tr('capabilityProbeHint') }}</p>
               <label class="input-label mt-2 block">
                 {{ tr('probeIntervalHours') }}
@@ -133,7 +161,7 @@
           </fieldset>
         </details>
       </div>
-      <aside class="min-w-0 space-y-2 rounded-xl bg-gray-50 p-4 text-sm text-gray-700 dark:bg-dark-900/50 dark:text-dark-200">
+      <aside class="min-w-0 space-y-2 rounded-xl bg-gray-50 p-4 text-sm text-gray-700 dark:bg-dark-900/50 dark:text-dark-200 md:sticky md:top-0">
         <h3 class="font-semibold">{{ tr('scope') }}</h3>
         <p v-if="coverage">
           {{ tr('scopeSize', { accounts: coverage.account_ids.length, models: modelIds.length, total: coverage.targets }) }}
@@ -168,7 +196,11 @@
         <p v-if="overlap.length" class="text-xs text-amber-700 dark:text-amber-300">
           {{ tr('overlap', { plans: overlap.map((p) => p.name || '#' + p.id).join(' / ') }) }}
         </p>
-        <p v-if="coverage && flowLoaded" class="border-t pt-2 text-xs dark:border-dark-700">{{ tr('estimate', { count: dailyEstimate }) }}</p>
+        <div v-if="selectedQuestions.length" class="space-y-1 border-t pt-2 dark:border-dark-700">
+          <h3 class="font-semibold">{{ tr('workflow') }}</h3>
+          <p class="break-words">{{ selectedQuestions.map(q => q.name).join(' → ') }}</p>
+          <p v-if="coverage" class="text-xs">{{ tr('estimate', { count: dailyEstimate }) }}</p>
+        </div>
         <p v-if="budget === undefined" class="input-hint">{{ t('common.loading') }}</p>
         <p v-else-if="budget?.budget_enabled === false" class="input-hint">{{ t('admin.tests.experience.budgetOff') }}</p>
         <p v-else-if="budget?.budget_enabled" class="text-xs">
@@ -194,7 +226,7 @@ import { getIntelligenceWorkflow, intelligenceScope, type IntelligenceScope } fr
 import { qualityOperationsAPI, type QualityOperationsConfig } from '@/api/admin/qualityOperations'
 import Toggle from '@/components/common/Toggle.vue'
 import { isKnownPlatform, platformDisplayName } from '@/constants/platformCatalog'
-import type { AdminGroup, AccountListItem, IntelligenceQuestion, TestPlan, CreateTestPlanRequest } from '@/types'
+import type { AdminGroup, AccountListItem, IntelligenceQuestion, IntelligenceWorkflow, TestPlan, CreateTestPlanRequest } from '@/types'
 import { extractApiErrorMessage } from '@/utils/apiError'
 
 const props = defineProps<{
@@ -283,15 +315,26 @@ const overlap = computed(() =>
   ),
 )
 const targets = computed(() => coverage.value?.targets || 0)
-const flowQuestions = ref<IntelligenceQuestion[] | undefined>(settings.value.questions)
-const flowLoaded = ref(!!props.plan)
-const inlineFingerprint = computed(() => flowQuestions.value?.some(q => q.kind === 'fingerprint') ?? false)
-const inlineCapability = computed(() => flowQuestions.value?.some(q => q.kind === 'capability') ?? false)
+const workflow = ref<IntelligenceWorkflow>()
+const flowPending = ref(false)
+const disabledQuestionIds = ref(new Set(settings.value.disabled_question_ids))
+const flowQuestions = computed(() => workflow.value?.questions.filter(q => q.enabled) ?? [])
+const selectedQuestions = computed(() => flowQuestions.value.filter(q => !disabledQuestionIds.value.has(q.id)))
+function setQuestionEnabled(id: string, enabled: boolean) {
+  if (enabled) disabledQuestionIds.value.delete(id)
+  else disabledQuestionIds.value.add(id)
+}
+function isProbe(q: IntelligenceQuestion) {
+  return q.kind === 'fingerprint' || q.kind === 'capability'
+}
+// A step skipped by this policy is still in the site workflow and cannot run independently.
+const inlineFingerprint = computed(() => flowQuestions.value.some(q => q.kind === 'fingerprint'))
+const inlineCapability = computed(() => flowQuestions.value.some(q => q.kind === 'capability'))
 const independentFingerprint = computed(() => !inlineFingerprint.value && settings.value.fingerprint_probe_enabled)
 const independentCapability = computed(() => !inlineCapability.value && settings.value.capability_probe_enabled)
-const requestsPerRound = computed(() => flowQuestions.value?.reduce(
-  (total, q) => total + (q.kind === 'fingerprint' || q.kind === 'capability' ? 3 : 1), 0,
-) ?? 2)
+const requestsPerRound = computed(() => selectedQuestions.value.reduce(
+  (total, q) => total + (isProbe(q) ? 3 : 1), 0,
+))
 const dailyEstimate = computed(() =>
   settings.value.interval_minutes > 0 ? Math.ceil(1440 / settings.value.interval_minutes) * targets.value * requestsPerRound.value : '—',
 )
@@ -325,13 +368,14 @@ const canSave = computed(
     props.catalogReady &&
     (!props.plan || props.plans.some((p) => p.id === props.plan?.id)) &&
     canPreview.value &&
+    selectedQuestions.value.length > 0 &&
     !scopePending.value &&
     !!coverage.value &&
     validInt(settings.value.interval_minutes, 1440) &&
     validInt(settings.value.cooldown_minutes, 1440) &&
     validInt(settings.value.recovery_passes, 10) &&
-    (!settings.value.fingerprint_probe_enabled || validInt(settings.value.fingerprint_interval_hours, 720)) &&
-    (!settings.value.capability_probe_enabled || validInt(settings.value.capability_interval_hours, 720)),
+    (!independentFingerprint.value || validInt(settings.value.fingerprint_interval_hours, 720)) &&
+    (!independentCapability.value || validInt(settings.value.capability_interval_hours, 720)),
 )
 watch(
   [selectedGroups, catalogRefresh],
@@ -387,7 +431,7 @@ watch(
   { immediate: true },
 )
 async function save() {
-  if (!canSave.value || busy.value) return
+  if (!canSave.value || busy.value || !workflow.value) return
   busy.value = true
   error.value = ''
   try {
@@ -399,10 +443,15 @@ async function save() {
       capability_interval_hours,
       ...baseSettings
     } = settings.value
+    // The server rebuilds the execution snapshot. Retain exclusions for steps temporarily outside the workflow.
+    delete baseSettings.questions
+    if (disabledQuestionIds.value.size || baseSettings.disabled_question_ids?.length) {
+      baseSettings.disabled_question_ids = workflow.value.questions.filter(q => disabledQuestionIds.value.has(q.id)).map(q => q.id)
+    }
     const diagnostics = fingerprint_probe_enabled || capability_probe_enabled ? {
-      fingerprint_probe_enabled,
+      fingerprint_probe_enabled: fingerprint_probe_enabled && !(inlineFingerprint.value && disabledQuestionIds.value.has('fingerprint')),
       fingerprint_interval_hours,
-      capability_probe_enabled,
+      capability_probe_enabled: capability_probe_enabled && !(inlineCapability.value && disabledQuestionIds.value.has('capability')),
       capability_interval_hours,
     } : {}
     const config = {
@@ -439,21 +488,26 @@ async function loadBudget() {
     if (request === budgetRequest) budget.value = null
   }
 }
+async function loadWorkflow() {
+  if (flowPending.value || busy.value) return
+  flowPending.value = true
+  workflow.value = undefined
+  try {
+    workflow.value = await getIntelligenceWorkflow()
+  } catch {
+    workflow.value = undefined
+  } finally {
+    flowPending.value = false
+  }
+}
 function refresh() {
   catalogRefresh.value++
   void loadBudget()
+  void loadWorkflow()
 }
-onMounted(async () => {
+onMounted(() => {
   void loadBudget()
-  if (!props.plan) {
-    try {
-      const config = await getIntelligenceWorkflow()
-      if (config.revision) flowQuestions.value = config.questions.filter(q => q.enabled)
-      flowLoaded.value = true
-    } catch {
-      flowLoaded.value = false
-    }
-  }
+  void loadWorkflow()
 })
 defineExpose({ refresh, busy, canSave })
 </script>

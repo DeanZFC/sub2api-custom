@@ -212,6 +212,7 @@ func (s *OpenAIGatewayService) bufferChatCompletionsAsResponses(
 	if s.responseHeaderFilter != nil {
 		responseheaders.WriteFilteredHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
 	}
+	cacheResponseState(c).setSourceUsage(usage)
 	c.JSON(http.StatusOK, responsesResp)
 
 	return &OpenAIForwardResult{
@@ -337,6 +338,10 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsResponses(
 		}
 	}
 	s.cacheReasoningItemsFromEvents(finalEvents)
+	if protectionFailed {
+		scan.Usage.CacheReadKnown = false
+	}
+	cacheResponseState(c).setSourceUsage(scan.Usage)
 	writeEvents(finalEvents)
 	if !clientDisconnected {
 		writeStreamHeaders()
@@ -350,7 +355,7 @@ func (s *OpenAIGatewayService) streamChatCompletionsAsResponses(
 	if !scan.SawDone {
 		logCCStreamMissingDoneSentinel("openai responses chat fallback", requestID)
 	}
-	if !scan.SawDone || clientDisconnected || protectionFailed {
+	if !scan.SawDone || clientDisconnected {
 		scan.Usage.CacheReadKnown = false
 	}
 

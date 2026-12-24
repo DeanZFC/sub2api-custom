@@ -1297,6 +1297,18 @@ func init() {
 	groupDescCacheHitRateLimit := groupFields[74].Descriptor()
 	// group.DefaultCacheHitRateLimit holds the default value on creation for the cache_hit_rate_limit field.
 	group.DefaultCacheHitRateLimit = groupDescCacheHitRateLimit.Default.(float64)
+	// groupDescCacheHitRateFloor is the schema descriptor for cache_hit_rate_floor field.
+	groupDescCacheHitRateFloor := groupFields[75].Descriptor()
+	// group.DefaultCacheHitRateFloor holds the default value on creation for the cache_hit_rate_floor field.
+	group.DefaultCacheHitRateFloor = groupDescCacheHitRateFloor.Default.(float64)
+	// groupDescCacheHitRateJitter is the schema descriptor for cache_hit_rate_jitter field.
+	groupDescCacheHitRateJitter := groupFields[76].Descriptor()
+	// group.DefaultCacheHitRateJitter holds the default value on creation for the cache_hit_rate_jitter field.
+	group.DefaultCacheHitRateJitter = groupDescCacheHitRateJitter.Default.(float64)
+	// groupDescCacheCompensateZero is the schema descriptor for cache_compensate_zero field.
+	groupDescCacheCompensateZero := groupFields[77].Descriptor()
+	// group.DefaultCacheCompensateZero holds the default value on creation for the cache_compensate_zero field.
+	group.DefaultCacheCompensateZero = groupDescCacheCompensateZero.Default.(bool)
 	idempotencyrecordMixin := schema.IdempotencyRecord{}.Mixin()
 	idempotencyrecordMixinFields0 := idempotencyrecordMixin[0].Fields()
 	_ = idempotencyrecordMixinFields0

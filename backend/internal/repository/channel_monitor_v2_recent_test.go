@@ -17,13 +17,14 @@ func TestChannelMonitorV2RecentRequestsScopeAndModelMapping(t *testing.T) {
 	start := time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC)
 	filter := service.ChannelMonitorV2Filter{Start: start, End: start.Add(time.Hour), RestrictGroups: true, AllowedGroupIDs: []int64{7}, GroupIDs: []int64{7, 9}, Models: []string{"actual-unlisted"}}
 	cfg := service.ChannelMonitorV2Config{Platforms: []service.ChannelMonitorV2PlatformConfig{{Platform: "openai", Enabled: true, Models: []string{"gpt-named"}}}}
-	query, args, err := channelMonitorV2RecentQuery(filter, cfg, []service.ChannelMonitorV2MatrixRow{{Platform: "openai", GroupID: &groupID}}, false)
+	query, args, err := channelMonitorV2RecentQuery(filter, cfg, []service.ChannelMonitorV2MatrixRow{{Platform: "openai", GroupID: &groupID}}, false, false)
 	require.NoError(t, err)
 	// The same server-derived scope applies to BOTH sources, including platform views.
 	require.Contains(t, query, "ul.group_id = ANY($5)")
 	require.Contains(t, query, "current_error.group_id = ANY($5)")
 	require.Contains(t, query, "ul.actual_cost > 0")
 	require.Contains(t, query, "CASE WHEN "+channelMonitorV2CacheTelemetryUL+" THEN ul.cache_read_tokens")
+	require.NotContains(t, query, "upstream_cache_read_tokens")
 	require.Contains(t, query, "NOT current_error.is_count_tokens")
 	require.Equal(t, 3, strings.Count(query, "LIMIT 20"))
 	require.Contains(t, query, "tps_final_failure_keys")

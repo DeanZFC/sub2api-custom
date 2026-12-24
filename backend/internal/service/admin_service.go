@@ -329,6 +329,9 @@ type CreateGroupInput struct {
 	ProfitSafetyBuffer   *float64
 	CacheControlEnabled  bool
 	CacheHitRateLimit    *float64
+	CacheHitRateFloor    *float64
+	CacheHitRateJitter   *float64
+	CacheCompensateZero  bool
 	// 从指定分组复制账号（创建分组后在同一事务内绑定）
 	CopyAccountsFromGroupIDs []int64
 }
@@ -424,6 +427,9 @@ type UpdateGroupInput struct {
 	ProfitSafetyBuffer   *float64
 	CacheControlEnabled  *bool
 	CacheHitRateLimit    *float64
+	CacheHitRateFloor    *float64
+	CacheHitRateJitter   *float64
+	CacheCompensateZero  *bool
 	// 从指定分组复制账号（同步操作：先清空当前分组的账号绑定，再绑定源分组的账号）
 	CopyAccountsFromGroupIDs []int64
 }

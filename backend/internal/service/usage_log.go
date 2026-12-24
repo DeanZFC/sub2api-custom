@@ -174,6 +174,9 @@ type UsageLog struct {
 	OutputTokens        int
 	CacheCreationTokens int
 	CacheReadTokens     int
+	// Only populated when cache control changed the customer split. Ordinary
+	// input plus cache reads is conserved, so this also recovers raw input.
+	UpstreamCacheReadTokens *int `json:"-"`
 
 	CacheCreation5mTokens  int `gorm:"column:cache_creation_5m_tokens"`
 	CacheCreation1hTokens  int `gorm:"column:cache_creation_1h_tokens"`

@@ -1362,24 +1362,14 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			FirstMessageSent:                upstreamFirstMessageSent,
 			StartClientAfterFirstDownstream: true,
 			ReadClientFrame:                 readNextClientFrame,
-			CacheReadFallback: func(usage gjson.Result, frame []byte) int {
-				// The original relay ignores legacy aliases. Only supply the
-				// upstream count when the client will receive a capped value.
+			CacheReadFallback: func(usage gjson.Result) (int, bool) {
+				// Read the upstream aliases before rewriting the client copy,
+				// including explicit zero and rates already inside the interval.
 				policy := usageMeta.cacheControl.Load()
-				if policy == nil || policy.skipped() || openAICacheReadTokensFromUsage(usage) == 0 {
-					return 0
+				if policy == nil || policy.skipped() {
+					return 0, false
 				}
-				u, _ := openAIUsageFromGJSON(usage)
-				original := u.CacheReadInputTokens
-				id := firstValidTrimmedGJSONString(frame, "response.id", "response_id", "id")
-				if id == "" {
-					id = resolveUsageBillingRequestID(ctx, "")
-				}
-				u.controlCacheReads(policy.key, id)
-				if original == u.CacheReadInputTokens {
-					return 0
-				}
-				return original
+				return openAICacheReadTokensFromUsage(usage), openAICacheReadKnownFromUsage(usage)
 			},
 			OnUsageParseFailure: func(eventType string, usageRaw string) {
 				logOpenAIWSV2Passthrough(

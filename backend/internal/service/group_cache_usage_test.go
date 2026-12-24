@@ -131,7 +131,9 @@ func TestGroupCacheControlOpenAIResponseAndBilling(t *testing.T) {
 		require.Equal(t, "client:cache-client", cmd.RequestID)
 		require.Equal(t, usage.CacheReadInputTokens, cmd.CacheReadTokens)
 		require.Equal(t, usage.CacheReadInputTokens, log.CacheReadTokens)
-		require.Equal(t, usage.CacheReadInputTokens, result.TurnUsages[0].CacheReadInputTokens+result.TurnUsages[1].CacheReadInputTokens)
+		require.Equal(t, original.CacheReadInputTokens, result.TurnUsages[0].CacheReadInputTokens+result.TurnUsages[1].CacheReadInputTokens)
+		require.Equal(t, original, result.Usage)
+		require.Equal(t, new(original.CacheReadInputTokens), log.UpstreamCacheReadTokens)
 		require.Equal(t, 9800-usage.CacheReadInputTokens, log.InputTokens)
 		require.Equal(t, log.InputTokens, cmd.InputTokens)
 		require.Equal(t, 10062, log.TotalTokens())
@@ -139,7 +141,11 @@ func TestGroupCacheControlOpenAIResponseAndBilling(t *testing.T) {
 		require.InDelta(t, want.TotalCost, log.TotalCost, 1e-10)
 		require.Equal(t, QuantizeUsageBillingAmount(want.ActualCost), cmd.BalanceCost)
 		require.Equal(t, cmd.BalanceCost, cmd.APIKeyQuotaCost)
-		require.Equal(t, QuantizeUsageBillingAmount(want.TotalCost), cmd.AccountQuotaCost)
+		raw := expectedOpenAICost(t, svc, model, original, key.Group.RateMultiplier)
+		require.Equal(t, QuantizeUsageBillingAmount(raw.TotalCost), cmd.AccountQuotaCost)
+		require.NotNil(t, log.AccountStatsCost)
+		require.InDelta(t, raw.TotalCost, *log.AccountStatsCost, 1e-10)
+		require.Less(t, *log.AccountStatsCost, log.TotalCost)
 		require.Equal(t, cmd.BalanceCost, log.ActualCost)
 		if fingerprint != "" {
 			require.Equal(t, fingerprint, cmd.RequestFingerprint)
@@ -278,7 +284,7 @@ func TestGroupCacheControlOnlyOpenAIText(t *testing.T) {
 	}
 }
 
-func TestGroupCacheControlProbeUsesGroup(t *testing.T) {
+func TestGroupCacheControlProbeKeepsUpstreamUsage(t *testing.T) {
 	key := cacheControlTestKey(80)
 	for _, platform := range []string{PlatformOpenAI, PlatformAnthropic} {
 		budget := &groupProbeUsageBudget{}
@@ -293,9 +299,6 @@ func TestGroupCacheControlProbeUsesGroup(t *testing.T) {
 		meter.RecordUsage(GroupProbeResult{Success: true}, 200)
 		require.Len(t, budget.writes, 1)
 		reads := 19
-		if platform == PlatformOpenAI {
-			reads = 16
-		}
 		require.Equal(t, reads, budget.writes[0].Tokens.CacheReadTokens)
 		require.Equal(t, 20-reads, budget.writes[0].Tokens.InputTokens)
 		require.Equal(t, int64(reads), *budget.writes[0].Attempt.CacheReadTokens)
@@ -314,9 +317,18 @@ func TestGroupCacheControlRealForward(t *testing.T) {
 	for _, tc := range []struct {
 		name, path, tool, early                  string
 		history, chatUpstream, imageTokens, keep bool
+		floor, zero, missing                     bool
 	}{
 		{name: "text", path: responses},
 		{name: "chat", path: chat},
+		{name: "floor responses", path: responses, floor: true},
+		{name: "floor raw chat", path: chat, chatUpstream: true, floor: true},
+		{name: "floor responses to chat", path: chat, floor: true},
+		{name: "floor chat to responses", path: responses, chatUpstream: true, floor: true},
+		{name: "zero responses to chat", path: chat, floor: true, zero: true},
+		{name: "zero chat to responses", path: responses, chatUpstream: true, floor: true, zero: true},
+		{name: "unknown responses to chat", path: chat, floor: true, missing: true},
+		{name: "unknown chat to responses", path: responses, chatUpstream: true, floor: true, missing: true},
 		{name: "messages", path: messages, keep: true},
 		{name: "history", path: responses, history: true},
 		{name: "chat history", path: chat, history: true},
@@ -334,10 +346,22 @@ func TestGroupCacheControlRealForward(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/stream=%t", tc.name, stream), func(t *testing.T) {
 				path := tc.path
 				key := cacheControlTestKey(98)
+				original := 9990
+				if tc.floor {
+					key.Group.CacheHitRateLimit = 100
+					key.Group.CacheHitRateFloor = 60
+					key.Group.CacheCompensateZero = true
+					original = 1000
+				}
+				if tc.zero || tc.missing {
+					original = 0
+				}
 				ctx := WithAPIKeyForUsageContext(context.WithValue(context.Background(), ctxkey.ClientRequestID, "cache-test"), key)
-				details := `{"cached_tokens":9990}`
+				details := fmt.Sprintf(`{"cached_tokens":%d}`, original)
 				if tc.imageTokens {
 					details = `{"cached_tokens":9990,"image_tokens":5}`
+				} else if tc.missing {
+					details = `{}`
 				}
 				response := `{"id":"resp_1","model":"gpt-5.1","status":"completed","object":"response","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],` + tc.tool +
 					`"usage":{"input_tokens":10000,"input_tokens_details":` + details + `,"output_tokens":12,"total_tokens":10012}}`
@@ -351,6 +375,8 @@ func TestGroupCacheControlRealForward(t *testing.T) {
 					if stream {
 						payload = "data: " + `{"id":"chatcmpl_1","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}` +
 							"\n\ndata: " + `{"choices":[],` + usage + "}\n\ndata: [DONE]\n\n"
+					} else {
+						contentType = "application/json"
 					}
 				}
 				history := ""
@@ -393,16 +419,22 @@ func TestGroupCacheControlRealForward(t *testing.T) {
 				require.NoError(t, err)
 				require.Same(t, writer, c.Writer)
 				require.NotNil(t, result)
+				require.Equal(t, original, result.Usage.CacheReadInputTokens)
 				require.NoError(t, svc.RecordUsage(ctx, &OpenAIRecordUsageInput{Result: result, Account: account, APIKey: key, User: &User{ID: 5}, InboundEndpoint: path}))
-				reads := controlledCacheReads(key, "client:cache-test", 10000, 9990)
-				if tc.keep {
-					reads = 9990
+				require.Equal(t, original, result.Usage.CacheReadInputTokens)
+				reads := controlledCacheReads(key, "client:cache-test", 10000, original)
+				if tc.keep || tc.missing {
+					reads = original
 				}
 				field := "cached_tokens"
 				if path == "/v1/messages" {
 					field = "cache_read_input_tokens"
 				}
-				require.Contains(t, rec.Body.String(), fmt.Sprintf(`"%s":%d`, field, reads))
+				if tc.missing {
+					require.NotContains(t, rec.Body.String(), `"cached_tokens"`)
+				} else {
+					require.Contains(t, rec.Body.String(), fmt.Sprintf(`"%s":%d`, field, reads))
+				}
 				require.Equal(t, reads, logs.lastLog.CacheReadTokens)
 				require.Equal(t, reads, bills.lastCmd.CacheReadTokens)
 				require.Equal(t, 10000-reads, bills.lastCmd.InputTokens)

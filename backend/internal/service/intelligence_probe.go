@@ -58,9 +58,10 @@ type IntelligenceProbeAdminResult struct {
 	Detail       json.RawMessage `json:"detail,omitempty"`
 }
 
-// PublicIntelligenceProbe is a reporting day, not a histogram of the pool.
+// PublicIntelligenceProbe groups samples for a single round or reporting day.
 // Only selected observations contribute timestamps, verdicts or evidence.
 type PublicIntelligenceProbe struct {
+	RunID   string                          `json:"run_id,omitempty"`
 	Day     string                          `json:"day"`
 	Kind    string                          `json:"kind"`
 	Samples []PublicIntelligenceProbeSample `json:"samples"`

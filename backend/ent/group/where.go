@@ -395,6 +395,21 @@ func CacheHitRateLimit(v float64) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldCacheHitRateLimit, v))
 }
 
+// CacheHitRateFloor applies equality check predicate on the "cache_hit_rate_floor" field. It's identical to CacheHitRateFloorEQ.
+func CacheHitRateFloor(v float64) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldCacheHitRateFloor, v))
+}
+
+// CacheHitRateJitter applies equality check predicate on the "cache_hit_rate_jitter" field. It's identical to CacheHitRateJitterEQ.
+func CacheHitRateJitter(v float64) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldCacheHitRateJitter, v))
+}
+
+// CacheCompensateZero applies equality check predicate on the "cache_compensate_zero" field. It's identical to CacheCompensateZeroEQ.
+func CacheCompensateZero(v bool) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldCacheCompensateZero, v))
+}
+
 // CreatedAtEQ applies the EQ predicate on the "created_at" field.
 func CreatedAtEQ(v time.Time) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldCreatedAt, v))
@@ -3048,6 +3063,96 @@ func CacheHitRateLimitLT(v float64) predicate.Group {
 // CacheHitRateLimitLTE applies the LTE predicate on the "cache_hit_rate_limit" field.
 func CacheHitRateLimitLTE(v float64) predicate.Group {
 	return predicate.Group(sql.FieldLTE(FieldCacheHitRateLimit, v))
+}
+
+// CacheHitRateFloorEQ applies the EQ predicate on the "cache_hit_rate_floor" field.
+func CacheHitRateFloorEQ(v float64) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldCacheHitRateFloor, v))
+}
+
+// CacheHitRateFloorNEQ applies the NEQ predicate on the "cache_hit_rate_floor" field.
+func CacheHitRateFloorNEQ(v float64) predicate.Group {
+	return predicate.Group(sql.FieldNEQ(FieldCacheHitRateFloor, v))
+}
+
+// CacheHitRateFloorIn applies the In predicate on the "cache_hit_rate_floor" field.
+func CacheHitRateFloorIn(vs ...float64) predicate.Group {
+	return predicate.Group(sql.FieldIn(FieldCacheHitRateFloor, vs...))
+}
+
+// CacheHitRateFloorNotIn applies the NotIn predicate on the "cache_hit_rate_floor" field.
+func CacheHitRateFloorNotIn(vs ...float64) predicate.Group {
+	return predicate.Group(sql.FieldNotIn(FieldCacheHitRateFloor, vs...))
+}
+
+// CacheHitRateFloorGT applies the GT predicate on the "cache_hit_rate_floor" field.
+func CacheHitRateFloorGT(v float64) predicate.Group {
+	return predicate.Group(sql.FieldGT(FieldCacheHitRateFloor, v))
+}
+
+// CacheHitRateFloorGTE applies the GTE predicate on the "cache_hit_rate_floor" field.
+func CacheHitRateFloorGTE(v float64) predicate.Group {
+	return predicate.Group(sql.FieldGTE(FieldCacheHitRateFloor, v))
+}
+
+// CacheHitRateFloorLT applies the LT predicate on the "cache_hit_rate_floor" field.
+func CacheHitRateFloorLT(v float64) predicate.Group {
+	return predicate.Group(sql.FieldLT(FieldCacheHitRateFloor, v))
+}
+
+// CacheHitRateFloorLTE applies the LTE predicate on the "cache_hit_rate_floor" field.
+func CacheHitRateFloorLTE(v float64) predicate.Group {
+	return predicate.Group(sql.FieldLTE(FieldCacheHitRateFloor, v))
+}
+
+// CacheHitRateJitterEQ applies the EQ predicate on the "cache_hit_rate_jitter" field.
+func CacheHitRateJitterEQ(v float64) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldCacheHitRateJitter, v))
+}
+
+// CacheHitRateJitterNEQ applies the NEQ predicate on the "cache_hit_rate_jitter" field.
+func CacheHitRateJitterNEQ(v float64) predicate.Group {
+	return predicate.Group(sql.FieldNEQ(FieldCacheHitRateJitter, v))
+}
+
+// CacheHitRateJitterIn applies the In predicate on the "cache_hit_rate_jitter" field.
+func CacheHitRateJitterIn(vs ...float64) predicate.Group {
+	return predicate.Group(sql.FieldIn(FieldCacheHitRateJitter, vs...))
+}
+
+// CacheHitRateJitterNotIn applies the NotIn predicate on the "cache_hit_rate_jitter" field.
+func CacheHitRateJitterNotIn(vs ...float64) predicate.Group {
+	return predicate.Group(sql.FieldNotIn(FieldCacheHitRateJitter, vs...))
+}
+
+// CacheHitRateJitterGT applies the GT predicate on the "cache_hit_rate_jitter" field.
+func CacheHitRateJitterGT(v float64) predicate.Group {
+	return predicate.Group(sql.FieldGT(FieldCacheHitRateJitter, v))
+}
+
+// CacheHitRateJitterGTE applies the GTE predicate on the "cache_hit_rate_jitter" field.
+func CacheHitRateJitterGTE(v float64) predicate.Group {
+	return predicate.Group(sql.FieldGTE(FieldCacheHitRateJitter, v))
+}
+
+// CacheHitRateJitterLT applies the LT predicate on the "cache_hit_rate_jitter" field.
+func CacheHitRateJitterLT(v float64) predicate.Group {
+	return predicate.Group(sql.FieldLT(FieldCacheHitRateJitter, v))
+}
+
+// CacheHitRateJitterLTE applies the LTE predicate on the "cache_hit_rate_jitter" field.
+func CacheHitRateJitterLTE(v float64) predicate.Group {
+	return predicate.Group(sql.FieldLTE(FieldCacheHitRateJitter, v))
+}
+
+// CacheCompensateZeroEQ applies the EQ predicate on the "cache_compensate_zero" field.
+func CacheCompensateZeroEQ(v bool) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldCacheCompensateZero, v))
+}
+
+// CacheCompensateZeroNEQ applies the NEQ predicate on the "cache_compensate_zero" field.
+func CacheCompensateZeroNEQ(v bool) predicate.Group {
+	return predicate.Group(sql.FieldNEQ(FieldCacheCompensateZero, v))
 }
 
 // HasAPIKeys applies the HasEdge predicate on the "api_keys" edge.

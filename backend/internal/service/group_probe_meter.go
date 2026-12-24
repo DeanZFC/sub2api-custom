@@ -181,9 +181,7 @@ func (p *GroupProbeMeter) ObserveOpenAI(ctx context.Context, r *OpenAIForwardRes
 		p.settle(nil, "unknown")
 		return
 	}
-	if key, ok := APIKeyForUsageContext(ctx); ok && groupCacheControlEnabled(key.Group) && p.account.IsOpenAI() && cacheControlModelAllowed(p.model) {
-		r.controlCacheReads(key, resolveUsageBillingRequestID(ctx, r.RequestID))
-	}
+	// Probe budgets and quality samples always describe the upstream attempt.
 	tier := optionalStringValue(r.ServiceTier)
 	if p.billingAccount.waivesOpenAIServiceTierCost(tier) {
 		tier = ""

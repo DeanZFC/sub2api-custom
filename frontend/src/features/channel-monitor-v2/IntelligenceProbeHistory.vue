@@ -1,6 +1,6 @@
 <template>
   <section class="space-y-5 p-4 text-sm tabular-nums sm:p-6" :aria-label="tr(kind + 'Probe')">
-    <p v-if="!selected" class="py-6 text-center text-gray-500 dark:text-dark-400" role="status">
+    <p v-if="!entries.length" class="py-6 text-center text-gray-500 dark:text-dark-400" role="status">
       {{ tr('noProbeHistory') }}
     </p>
     <template v-else>
@@ -21,14 +21,23 @@
         </button>
       </div>
 
-      <article aria-live="polite" class="space-y-4">
-        <header class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h4 class="text-base font-semibold"><time :datetime="selected.day">{{ selected.day }}</time></h4>
+      <article
+        v-for="({ probe, round }, index) in entries" :key="round?.id ?? probe?.day"
+        :data-testid="round ? 'intelligence-round-row' : undefined" :data-round-id="round?.id"
+        :aria-live="round ? undefined : 'polite'" :class="{ 'border-t pt-5': index > 0 }"
+      >
+        <template v-if="round">
+          <p v-if="index === 0" class="mb-4 text-xs leading-5 text-gray-500 dark:text-dark-400">{{ label('sampleHint') }}</p>
+          <IntelligenceRoundHeader :round="round" clock />
+        </template>
+        <header v-else-if="probe" class="mb-4 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h4 class="text-base font-semibold"><time :datetime="probe.day">{{ probe.day }}</time></h4>
           <p class="text-xs text-gray-500 dark:text-dark-400">{{ label('sampleHint') }}</p>
         </header>
-        <div class="grid grid-cols-1 items-start gap-4" :class="{ 'lg:grid-cols-2': selected.samples.length > 1 }">
+        <p v-if="!probe" class="text-sm text-gray-500 dark:text-dark-400">{{ tr('noTypeResult') }}</p>
+        <div v-else class="grid grid-cols-1 items-start gap-4" :class="{ 'lg:grid-cols-2': probe.samples.length > 1 }">
           <section
-            v-for="sample in selected.samples" :key="sample.model"
+            v-for="sample in probe.samples" :key="sample.model"
             class="min-w-0 space-y-4 rounded-2xl border bg-white p-4 shadow-card dark:bg-dark-900 dark:shadow-none sm:p-5"
             data-testid="intelligence-probe-sample"
           >
@@ -40,9 +49,9 @@
               <div class="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-gray-500 dark:text-dark-400 sm:ml-auto">
                 <Icon name="clock" size="xs" aria-hidden="true" />
                 {{ label('localTime') }}
-                <time :datetime="sample.started_at">{{ localTime(sample.started_at) }}</time>
+                <time :datetime="sample.started_at">{{ localTime(sample.started_at, probe.day) }}</time>
                 –
-                <time :datetime="sample.finished_at">{{ localTime(sample.finished_at) }}</time>
+                <time :datetime="sample.finished_at">{{ localTime(sample.finished_at, probe.day) }}</time>
               </div>
             </div>
             <template v-if="isFingerprint && sample.fingerprint">
@@ -136,11 +145,13 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { IntelligenceProbe, IntelligenceProbeSample } from '@/api/intelligence'
+import type { IntelligenceProbe, IntelligenceProbeSample, IntelligenceRound } from '@/api/intelligence'
 import Icon from '@/components/icons/Icon.vue'
+import IntelligenceRoundHeader from './IntelligenceRoundHeader.vue'
 
 const props = defineProps<{
   probes: IntelligenceProbe[]
+  rounds: IntelligenceRound[]
   kind: IntelligenceProbe['kind']
 }>()
 const { t, locale } = useI18n()
@@ -181,17 +192,25 @@ function confidence(value?: number) {
 
 const selectedDate = ref<string>()
 const timeline = ref<HTMLElement>()
-const days = computed(() => props.probes.slice().reverse())
+// Older servers and independent checks have reporting dates only. Never
+// infer a round from the date, even when only one round is visible.
+const days = computed(() => props.probes.filter(probe => !probe.run_id).reverse())
 const selected = computed(() => days.value.find(day => day.day === selectedDate.value) ?? days.value[days.value.length - 1])
+const entries = computed<{ probe?: IntelligenceProbe; round?: IntelligenceRound }[]>(() => {
+  if (selected.value) return [{ probe: selected.value }]
+  if (!props.probes.length) return []
+  const byRun = new Map(props.probes.map(probe => [probe.run_id, probe]))
+  return props.rounds.map(round => ({ round, probe: byRun.get(round.id) }))
+})
 watch(() => selected.value?.day, async () => {
   await nextTick()
   timeline.value?.querySelector('[aria-pressed="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
 }, { immediate: true })
 
-function localTime(stamp: string) {
+function localTime(stamp: string, day: string) {
   const time = new Date(stamp)
   const date = [time.getFullYear(), time.getMonth() + 1, time.getDate()].map(n => String(n).padStart(2, '0')).join('-')
-  return date === selected.value.day ? time.toLocaleTimeString(locale.value) : time.toLocaleString(locale.value)
+  return date === day ? time.toLocaleTimeString(locale.value) : time.toLocaleString(locale.value)
 }
 </script>
 

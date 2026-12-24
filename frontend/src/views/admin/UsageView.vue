@@ -770,7 +770,8 @@ const exportToExcel = async () => {
       t('usage.rate'), t('usage.accountMultiplier'), t('usage.original'), t('usage.userBilled'), t('usage.accountBilled'),
       `${t('usage.firstToken')} (ms)`, `${t('admin.usage.forwardDuration')} (ms)`, `${t('admin.usage.requestDuration')} (ms)`,
       t('admin.usage.requestId'), t('admin.usage.upstreamRequestId'), t('usage.userAgent'), t('admin.usage.ipAddress'),
-      t('admin.usage.channelTags.label')
+      t('admin.usage.channelTags.label'),
+      t('admin.usage.upstreamInputTokens'), t('admin.usage.upstreamCacheReadTokens')
     ]
     const ws = XLSX.utils.aoa_to_sheet([headers])
     while (true) {
@@ -794,7 +795,8 @@ const exportToExcel = async () => {
           formatCost(log.total_cost), log.actual_cost?.toFixed(6) || '0.000000',
           accountBilledCost(log)?.toFixed(6) ?? '', log.first_token_ms ?? '', log.duration_ms, log.request_duration_ms ?? '',
           log.request_id || '', log.upstream_request_id || '', log.user_agent || '', log.ip_address || '',
-          channelTagName(log.channel_tag_id, tagNames)
+          channelTagName(log.channel_tag_id, tagNames),
+          log.upstream_input_tokens ?? '', log.upstream_cache_read_tokens ?? ''
         ]
       })
       if (rows.length) {

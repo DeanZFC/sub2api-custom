@@ -2,13 +2,7 @@
   <section ref="row" class="min-w-0 px-4 py-5 sm:px-6" :data-round-id="round.id" data-testid="intelligence-round-row">
     <IntelligenceCandyExample v-if="showCandyExample" />
     <p v-if="eager && candyEntries.length" class="mb-4 text-xs leading-5 text-gray-500 dark:text-dark-400">{{ tr('candySamples') }}</p>
-    <header class="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-      <h4 class="flex flex-wrap items-center text-sm font-semibold">
-        <Icon v-if="candyEntries.length" name="clock" size="sm" class="mr-1.5 text-gray-400" aria-hidden="true" />
-        {{ tr('testTime') }} <time class="ml-1 tabular-nums" :datetime="round.started_at">{{ time }}</time>
-      </h4>
-      <span class="text-xs text-gray-500 dark:text-gray-400">{{ tr('legend.' + round.state) }}</span>
-    </header>
+    <IntelligenceRoundHeader :round="round" :clock="!!candyEntries.length" />
     <div v-if="candyEntries.length" class="grid gap-3" :class="{ 'md:grid-cols-2': candyEntries.length > 1 }">
       <article v-for="{ sample, check, answer } in candyEntries" :key="sample.model"
         class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border bg-white px-4 py-3 text-sm shadow-card dark:bg-dark-800 dark:shadow-none"
@@ -72,6 +66,7 @@ import { intelligenceRound, type IntelligenceRound, type IntelligenceSample } fr
 import Icon from '@/components/icons/Icon.vue'
 import TestResultOutput from '@/components/tests/TestResultOutput.vue'
 import IntelligenceCandyExample from './IntelligenceCandyExample.vue'
+import IntelligenceRoundHeader from './IntelligenceRoundHeader.vue'
 
 const props = defineProps<{
   groupId: number
@@ -81,9 +76,8 @@ const props = defineProps<{
   eager: boolean
   refreshKey?: number
 }>()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const tr = (key: string) => t('channelMonitorV2.intelligence.' + key)
-const time = computed(() => new Date(props.round.started_at).toLocaleString(locale.value))
 
 const row = ref<HTMLElement>()
 const nearby = ref(false)

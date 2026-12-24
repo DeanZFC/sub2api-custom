@@ -71,8 +71,8 @@ func (r *usageLogRepository) GetChannelTagUsage(ctx context.Context, f UsageLogF
 	}
 	query := `WITH scoped AS (
    SELECT effective_channel_tag_id AS tag_id, account_id, COUNT(*) AS requests,
-   SUM(input_tokens) AS inputs, SUM(output_tokens) AS outputs,
-   SUM(cache_creation_tokens + cache_read_tokens) AS cache_tokens,
+   SUM(` + upstreamInputSQL + `) AS inputs, SUM(output_tokens) AS outputs,
+   SUM(cache_creation_tokens + ` + upstreamReadsSQL + `) AS cache_tokens,
    SUM(actual_cost) AS actual_cost,
    SUM(COALESCE(account_stats_cost,total_cost)*COALESCE(account_rate_multiplier,1)) AS account_cost
    FROM ` + taggedUsageLogs + ` t ` + buildWhere(conditions) + `

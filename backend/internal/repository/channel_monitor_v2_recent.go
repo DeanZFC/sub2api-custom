@@ -24,7 +24,7 @@ type channelMonitorV2RecentDimension struct {
 	Model    *string `json:"model"`
 }
 
-func channelMonitorV2RecentQuery(filter service.ChannelMonitorV2Filter, cfg service.ChannelMonitorV2Config, items []service.ChannelMonitorV2MatrixRow, outcomesOnly bool) (string, []any, error) {
+func channelMonitorV2RecentQuery(filter service.ChannelMonitorV2Filter, cfg service.ChannelMonitorV2Config, items []service.ChannelMonitorV2MatrixRow, outcomesOnly, admin bool) (string, []any, error) {
 	dimensions := make([]channelMonitorV2RecentDimension, 0, len(items))
 	for i, item := range items {
 		dimension := channelMonitorV2RecentDimension{Index: i, Platform: item.Platform}
@@ -96,11 +96,15 @@ func channelMonitorV2RecentQuery(filter service.ChannelMonitorV2Filter, cfg serv
         THEN min(recent.created_at) OVER (PARTITION BY d.idx) ELSE $1::timestamptz END AS window_start`
 		end = ""
 	}
+	reads := "ul.cache_read_tokens"
+	if admin {
+		reads = upstreamReadsUL
+	}
 	query := channelMonitorV2FinalFailureKeysSQL + "SELECT " + projection + `
   FROM jsonb_to_recordset($4::jsonb) AS d(idx integer, platform text, group_ids bigint[], model text)
   CROSS JOIN LATERAL (
     (SELECT ul.created_at, ul.id, ` + usageModel + ` AS model, FALSE AS is_error, ul.first_token_ms::bigint, ul.duration_ms::bigint,
-      CASE WHEN ` + channelMonitorV2CacheTelemetryUL + ` THEN ul.cache_read_tokens::double precision /
+      CASE WHEN ` + channelMonitorV2CacheTelemetryUL + ` THEN ` + reads + `::double precision /
         NULLIF(ul.input_tokens::bigint + ul.cache_creation_tokens::bigint + ul.cache_read_tokens::bigint, 0) END AS cache_rate,
       CASE WHEN ` + channelMonitorV2OutputTPSEligibleSQL + ` THEN ` + usageOutputTPSSQL + ` END AS output_tps,
       ''::text AS error_type, ''::text AS error_owner, ''::text AS error_source, 0 AS status_code, 0 AS upstream_status_code, ''::text AS message, ''::text AS error_summary
@@ -156,7 +160,7 @@ func (r *channelMonitorV2Repository) loadChannelMonitorV2RecentRequests(ctx cont
 	if len(items) == 0 || channelMonitorV2RestrictedGroupScopeEmpty(filter, cfg) {
 		return nil
 	}
-	query, args, err := channelMonitorV2RecentQuery(filter, cfg, items, false)
+	query, args, err := channelMonitorV2RecentQuery(filter, cfg, items, false, admin)
 	if err != nil {
 		return err
 	}
@@ -230,7 +234,7 @@ func (r *channelMonitorV2Repository) loadGroupOutcomes(ctx context.Context, filt
 	if len(dimensions) == 0 || channelMonitorV2RestrictedGroupScopeEmpty(filter, cfg) {
 		return nil
 	}
-	query, args, err := channelMonitorV2RecentQuery(filter, cfg, dimensions, true)
+	query, args, err := channelMonitorV2RecentQuery(filter, cfg, dimensions, true, false)
 	if err != nil {
 		return err
 	}

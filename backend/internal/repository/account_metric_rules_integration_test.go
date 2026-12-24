@@ -36,7 +36,7 @@ func metricRulesDB(t *testing.T) *sql.DB {
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	_, err = db.Exec(`CREATE TABLE accounts(id BIGINT PRIMARY KEY,deleted_at TIMESTAMPTZ,schedulable BOOLEAN DEFAULT false);
  CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT);
- CREATE TABLE usage_logs(id BIGSERIAL,account_id BIGINT DEFAULT 1,api_key_id BIGINT DEFAULT 1,request_id TEXT,created_at TIMESTAMPTZ,request_type INT DEFAULT 2,stream BOOLEAN DEFAULT true,openai_ws_mode BOOLEAN DEFAULT false,
+ CREATE TABLE usage_logs(upstream_cache_read_tokens INT, id BIGSERIAL,account_id BIGINT DEFAULT 1,api_key_id BIGINT DEFAULT 1,request_id TEXT,created_at TIMESTAMPTZ,request_type INT DEFAULT 2,stream BOOLEAN DEFAULT true,openai_ws_mode BOOLEAN DEFAULT false,
  actual_cost NUMERIC DEFAULT 0,input_tokens BIGINT DEFAULT 10,output_tokens BIGINT DEFAULT 10,cache_read_tokens BIGINT DEFAULT 90,cache_creation_tokens BIGINT DEFAULT 0,image_input_tokens BIGINT DEFAULT 0,first_token_ms BIGINT DEFAULT 100,duration_ms BIGINT DEFAULT 1000);
  CREATE TABLE ops_error_logs(id BIGSERIAL,account_id BIGINT DEFAULT 1,api_key_id BIGINT DEFAULT 1,request_id TEXT,client_request_id TEXT,created_at TIMESTAMPTZ,request_type INT DEFAULT 2,is_count_tokens BOOLEAN DEFAULT false,status_code INT DEFAULT 503);
  INSERT INTO accounts(id)VALUES(1),(2);`)

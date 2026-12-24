@@ -165,6 +165,9 @@ type APIKeyAuthGroupSnapshot struct {
 
 	CacheControlEnabled bool    `json:"cache_control_enabled"`
 	CacheHitRateLimit   float64 `json:"cache_hit_rate_limit"`
+	CacheHitRateFloor   float64 `json:"cache_hit_rate_floor"`
+	CacheHitRateJitter  float64 `json:"cache_hit_rate_jitter"`
+	CacheCompensateZero bool    `json:"cache_compensate_zero"`
 }
 
 // APIKeyAuthCacheEntry 缓存条目，支持负缓存

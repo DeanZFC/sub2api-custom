@@ -38,6 +38,7 @@
           :key="activeType"
           :kind="activeType"
           :probes="visibleProbes"
+          :rounds="rounds"
         />
         <IntelligenceRoundRow
           v-for="(round, index) in visibleRounds"
@@ -110,7 +111,7 @@ watch([needsProbes, () => props.roundId, () => props.refreshKey, retry], async (
   const request = new AbortController()
   cleanup(() => request.abort())
   try {
-    const rows = await intelligenceProbes(props.group.id, props.model, request.signal, run)
+    const rows = await intelligenceProbes(props.group.id, props.model, request.signal, run ? { run } : { view: 'rounds' })
     if (!request.signal.aborted) loadedProbes.value = rows
   } catch {
     if (!request.signal.aborted) probeError.value = true

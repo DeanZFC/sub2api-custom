@@ -103,24 +103,39 @@ func (r *scheduledTestResultRepository) IntelligenceProbeResults(ctx context.Con
 }
 
 func (r *scheduledTestResultRepository) PublicIntelligenceProbes(ctx context.Context, user, group int64, model string) ([]service.PublicIntelligenceProbe, error) {
-	return r.publicIntelligenceProbes(ctx, user, group, model, "")
+	return r.publicIntelligenceProbes(ctx, user, group, model, "", false)
+}
+
+func (r *scheduledTestResultRepository) PublicIntelligenceProbeRounds(ctx context.Context, user, group int64, model string) ([]service.PublicIntelligenceProbe, error) {
+	return r.publicIntelligenceProbes(ctx, user, group, model, "", true)
 }
 
 func (r *scheduledTestResultRepository) PublicIntelligenceRoundProbes(ctx context.Context, user, group int64, model, run string) ([]service.PublicIntelligenceProbe, error) {
 	if run == "" {
 		return nil, sql.ErrNoRows
 	}
-	return r.publicIntelligenceProbes(ctx, user, group, model, run)
+	return r.publicIntelligenceProbes(ctx, user, group, model, run, false)
 }
 
 // Prefer a passing observation, using the artwork selection to break ties.
-// Round requests stay within that round's eligible roster. Daily history also
-// includes independent observations without a corresponding regular round.
-func (r *scheduledTestResultRepository) publicIntelligenceProbes(ctx context.Context, user, group int64, model, run string) ([]service.PublicIntelligenceProbe, error) {
+// A selected round can include a same-day independent check. In the full
+// history only exact result links can place a sample under a round heading.
+func (r *scheduledTestResultRepository) publicIntelligenceProbes(ctx context.Context, user, group int64, model, run string, byRound bool) ([]service.PublicIntelligenceProbe, error) {
 	rows, err := r.db.QueryContext(ctx, publicIntelligenceWindow+`, published AS MATERIALIZED (
  SELECT b.run_id,b.plan_id,b.finished_at,s.model,s.result_id,r.account_id
  FROM recent b `+publicIntelligenceSampleJoins+`
  WHERE s.result_id IS NOT NULL AND ($4='' OR b.run_id=$4)
+ ), linked AS (
+ -- A diagnostic can finish even if a later step fails or no artwork was
+ -- requested. Use the frozen round roster and only prefer published artwork.
+ SELECT b.run_id,b.finished_at AS period,x.id,x.kind,x.model,x.account_id,x.plan_id,x.source_result_id,x.finished_at,
+  a.finished_at AS selected_at,true AS exact_result
+ FROM recent b JOIN targets t ON t.run_id=b.run_id
+ JOIN intelligence_probe_results x ON x.source_result_id=t.result_id AND x.group_id=$2
+  AND x.plan_id=b.plan_id AND x.model=t.model
+ JOIN scheduled_test_results r ON r.id=t.result_id AND r.account_id=x.account_id
+ LEFT JOIN published a ON a.run_id=b.run_id AND a.result_id=t.result_id
+ WHERE $5
  ), eligible AS (
  SELECT plan_id,finished_at,model,result_id,account_id,true AS selected FROM published
  UNION ALL
@@ -135,13 +150,18 @@ func (r *scheduledTestResultRepository) publicIntelligenceProbes(ctx context.Con
  FROM intelligence_probe_results x JOIN entitled e ON e.id=x.group_id
  JOIN scheduled_test_plans p ON p.id=x.plan_id AND e.id=ANY(p.group_ids)
  WHERE x.group_id=$2 AND ($3='' OR x.model=$3) AND `+intelligencePlanVisible+`
+ AND (NOT $5 OR (x.source_result_id IS NULL AND NOT EXISTS (SELECT 1 FROM linked l WHERE l.kind=x.kind)))
  -- Do not rotate through a partially finished roster as results arrive.
  AND NOT EXISTS (
   SELECT 1 FROM intelligence_round_targets t JOIN intelligence_rounds b USING(run_id)
   WHERE t.result_id=x.source_result_id AND t.group_id=x.group_id AND b.finished_at IS NULL
  )
  ), candidates AS (
- SELECT x.*,CASE WHEN a.selected THEN a.finished_at END AS selected_at,
+ SELECT * FROM linked
+ UNION ALL
+ -- Preserve daily history for independent or legacy kinds without a round link.
+ SELECT '' AS run_id,x.day AS period,x.id,x.kind,x.model,x.account_id,x.plan_id,x.source_result_id,x.finished_at,
+  CASE WHEN a.selected THEN a.finished_at END AS selected_at,
   x.source_result_id IS NOT NULL AND a.result_id IS NOT NULL AS exact_result
  FROM visible x LEFT JOIN eligible a
    ON a.plan_id=x.plan_id AND a.model=x.model AND a.account_id=x.account_id
@@ -151,37 +171,37 @@ func (r *scheduledTestResultRepository) publicIntelligenceProbes(ctx context.Con
  ), latest AS (
  -- Retain the latest retry per source. Independent checks and distinct
  -- workflow rounds compete on their own merits, even on the same account.
- SELECT DISTINCT ON (kind,day,model,account_id,plan_id,source_result_id)
-  id,kind,day,model,account_id,exact_result,selected_at,
-  dense_rank() OVER (PARTITION BY kind ORDER BY day DESC) AS recency
- FROM candidates ORDER BY kind,day DESC,model,account_id,plan_id,source_result_id,
+ SELECT DISTINCT ON (kind,period,run_id,model,account_id,plan_id,source_result_id)
+  id,kind,period,run_id,model,account_id,exact_result,selected_at,
+  dense_rank() OVER (PARTITION BY kind ORDER BY period DESC) AS recency
+ FROM candidates ORDER BY kind,period DESC,run_id,model,account_id,plan_id,source_result_id,
   finished_at DESC,id DESC,selected_at DESC NULLS LAST
  ), scored AS (
  SELECT l.*,CASE WHEN x.detail @> '{"execution_failed":true}' OR x.detail @> '{"deferred":true}'
   THEN 'unknown' ELSE `+intelligenceProbeStatusSQL+` END AS status
  FROM latest l JOIN intelligence_probe_results x ON x.id=l.id WHERE l.recency<=20
  ), chosen AS (
- SELECT DISTINCT ON (kind,day,model) kind,day,model,id,status
- FROM scored ORDER BY kind,day,model,
+ SELECT DISTINCT ON (kind,period,run_id,model) kind,period,run_id,model,id,status
+ FROM scored ORDER BY kind,period,run_id,model,
   CASE status WHEN 'pass' THEN 0 WHEN 'fail' THEN 1 ELSE 2 END,
   (selected_at IS NOT NULL) DESC,exact_result DESC,selected_at DESC NULLS LAST,
-  md5($2::bigint::text || ':' || to_char(day,'YYYY-MM-DD') || ':' || account_id::text),id DESC
+  md5($2::bigint::text || ':' || to_char(period,'YYYY-MM-DD') || ':' || account_id::text),id DESC
  ), samples AS (
- SELECT *,row_number() OVER (PARTITION BY kind,day ORDER BY (status='pass') DESC,model) AS slot FROM chosen
+ SELECT *,row_number() OVER (PARTITION BY kind,period,run_id ORDER BY (status='pass') DESC,model) AS slot FROM chosen
  )
- SELECT to_char(s.day,'YYYY-MM-DD'),s.kind,s.model,s.status,x.started_at,x.finished_at,x.status,x.detail
+ SELECT s.run_id,to_char(s.period,'YYYY-MM-DD'),s.kind,s.model,s.status,x.started_at,x.finished_at,x.status,x.detail
  FROM samples s JOIN intelligence_probe_results x ON x.id=s.id
- WHERE s.slot<=2 ORDER BY s.day DESC,s.kind,s.model`, user, group, model, run)
+ WHERE s.slot<=2 ORDER BY s.period DESC,s.run_id DESC,s.kind,s.model`, user, group, model, run, byRound)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := make([]service.PublicIntelligenceProbe, 0)
 	for rows.Next() {
-		var day, kind, originalStatus string
+		var runID, day, kind, originalStatus string
 		var sample service.PublicIntelligenceProbeSample
 		var detail []byte
-		if err = rows.Scan(&day, &kind, &sample.Model, &sample.Status, &sample.StartedAt, &sample.FinishedAt, &originalStatus, &detail); err != nil {
+		if err = rows.Scan(&runID, &day, &kind, &sample.Model, &sample.Status, &sample.StartedAt, &sample.FinishedAt, &originalStatus, &detail); err != nil {
 			return nil, err
 		}
 		if sample.Status != "unknown" {
@@ -192,8 +212,8 @@ func (r *scheduledTestResultRepository) publicIntelligenceProbes(ctx context.Con
 				sample.Capability = service.NewPublicIntelligenceCapability(detail)
 			}
 		}
-		if len(out) == 0 || out[len(out)-1].Day != day || out[len(out)-1].Kind != kind {
-			out = append(out, service.PublicIntelligenceProbe{Day: day, Kind: kind})
+		if len(out) == 0 || out[len(out)-1].RunID != runID || out[len(out)-1].Day != day || out[len(out)-1].Kind != kind {
+			out = append(out, service.PublicIntelligenceProbe{RunID: runID, Day: day, Kind: kind})
 		}
 		current := &out[len(out)-1]
 		current.Samples = append(current.Samples, sample)

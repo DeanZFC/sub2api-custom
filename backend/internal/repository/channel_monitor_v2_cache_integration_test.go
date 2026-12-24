@@ -52,7 +52,14 @@ func TestChannelMonitorV2StreamingCacheRateIntegration(t *testing.T) {
 		require.NoError(t, err)
 		exec(string(raw))
 	}
-	t.Run("TPS migration preserves retained history without original logs", func(t *testing.T) {
+	applyMetricMigrations := func() {
+		for _, migration := range []string{"316_channel_monitor_output_tps.sql", "411_channel_monitor_v2_cache_billing_delta.sql"} {
+			raw, err := os.ReadFile("../../migrations/" + migration)
+			require.NoError(t, err)
+			exec(string(raw))
+		}
+	}
+	t.Run("TPS and billing delta migrations preserve retained history without original logs", func(t *testing.T) {
 		historical := time.Now().UTC().Add(-60 * 24 * time.Hour).Truncate(time.Hour)
 		tables := []string{"channel_monitor_v2_metrics_1m", "channel_monitor_v2_user_metrics_1m", "channel_monitor_v2_metrics_rollup", "channel_monitor_v2_user_metrics_rollup"}
 		before := make(map[string]string)
@@ -73,14 +80,13 @@ func TestChannelMonitorV2StreamingCacheRateIntegration(t *testing.T) {
 		exec(`UPDATE channel_monitor_v2_watermarks SET usage_coverage_start=$1,error_coverage_start=$1,backfill_cursor=$1,data_through=$2,last_successful_at=$2`, historical, historical.Add(time.Hour))
 		var watermark string
 		require.NoError(t, db.QueryRowContext(ctx, `SELECT to_jsonb(w)::text FROM channel_monitor_v2_watermarks w WHERE id=1`).Scan(&watermark))
-		raw, err := os.ReadFile("../../migrations/316_channel_monitor_output_tps.sql")
-		require.NoError(t, err)
-		exec(string(raw))
+		applyMetricMigrations()
 		for _, table := range tables {
 			var encoded string
-			var tokens, duration, samples int64
-			require.NoError(t, db.QueryRowContext(ctx, `SELECT (to_jsonb(m)-'tps_output_tokens'-'tps_generation_ms'-'tps_samples')::text,tps_output_tokens,tps_generation_ms,tps_samples FROM `+table+` m`).Scan(&encoded, &tokens, &duration, &samples))
+			var tokens, duration, samples, delta int64
+			require.NoError(t, db.QueryRowContext(ctx, `SELECT (to_jsonb(m)-'tps_output_tokens'-'tps_generation_ms'-'tps_samples'-'billed_cache_read_delta')::text,tps_output_tokens,tps_generation_ms,tps_samples,billed_cache_read_delta FROM `+table+` m`).Scan(&encoded, &tokens, &duration, &samples, &delta))
 			require.JSONEq(t, before[table], encoded, "existing counters must survive even when raw logs have expired")
+			require.Zero(t, delta)
 			require.Zero(t, tokens)
 			require.Zero(t, duration)
 			require.Zero(t, samples)
@@ -89,15 +95,13 @@ func TestChannelMonitorV2StreamingCacheRateIntegration(t *testing.T) {
 		}
 		var after string
 		require.NoError(t, db.QueryRowContext(ctx, `SELECT to_jsonb(w)::text FROM channel_monitor_v2_watermarks w WHERE id=1`).Scan(&after))
-		require.JSONEq(t, watermark, after, "TPS must not restart the destructive full-metric historical backfill")
+		require.JSONEq(t, watermark, after, "migrations must not restart the destructive full-metric historical backfill")
 	})
-	rawTPS, err := os.ReadFile("../../migrations/316_channel_monitor_output_tps.sql")
-	require.NoError(t, err)
-	exec(string(rawTPS))
+	applyMetricMigrations()
 	exec(`CREATE TABLE groups (id BIGINT,platform TEXT);
 CREATE TABLE accounts (id BIGINT,platform TEXT);
 CREATE TABLE channel_quality_group_sets(id bigserial primary key, group_ids bigint[] unique);
-CREATE TABLE usage_logs (quality_group_set_id bigint, quality_usage jsonb,id BIGSERIAL,http_status smallint,created_at TIMESTAMPTZ,group_id BIGINT DEFAULT 8,account_id BIGINT DEFAULT 62,user_id BIGINT DEFAULT 7,api_key_id BIGINT DEFAULT 1,
+CREATE TABLE usage_logs (upstream_cache_read_tokens INT, quality_group_set_id bigint, quality_usage jsonb,id BIGSERIAL,http_status smallint,created_at TIMESTAMPTZ,group_id BIGINT DEFAULT 8,account_id BIGINT DEFAULT 62,user_id BIGINT DEFAULT 7,api_key_id BIGINT DEFAULT 1,
  model TEXT DEFAULT 'model-a', requested_model TEXT,request_id TEXT,request_type INT, stream BOOLEAN,openai_ws_mode BOOLEAN DEFAULT false,
  actual_cost NUMERIC DEFAULT 1,input_tokens BIGINT,output_tokens BIGINT DEFAULT 10,cache_creation_tokens BIGINT DEFAULT 0,cache_read_tokens BIGINT,
  first_token_ms INT,duration_ms INT,image_count INT DEFAULT 0,video_count INT DEFAULT 0,image_output_tokens INT DEFAULT 0,
@@ -111,6 +115,8 @@ INSERT INTO groups VALUES (8,'openai'); INSERT INTO accounts VALUES (62,'openai'
  ($1,'sync',1,false,false,1000,30,50),($1,'stream',2,false,false,10,10,90),($1,'ws',3,false,false,10,0,90),($1,'legacy-sync',0,false,false,2000,0,0),
  ($1,'stale-sync-flags',1,true,true,100,20,10),($1,'legacy-stream',0,true,false,0,0,100),
  ($1,'live',5,true,true,1000,1000,1000),($1,'unknown-type',9,true,true,1000,1000,1000)`, start)
+	// Change the billed split only. All monitor rollups must still see 90 upstream reads.
+	exec(`UPDATE usage_logs SET upstream_cache_read_tokens=90, input_tokens=80, cache_read_tokens=20 WHERE request_id='stream'`)
 	for _, query := range []string{channelMonitorV2UsageMetricsSQL, channelMonitorV2UserMetricsSQL} {
 		exec(fmt.Sprintf(query, channelMonitorV2PlatformSQL, channelMonitorV2ModelSQL), start, end)
 	}

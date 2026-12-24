@@ -440,3 +440,23 @@ func TestUsageLogApplyResponseModel(t *testing.T) {
 		})
 	}
 }
+
+func TestUsageUpstreamCacheSplitOnlyForAdmin(t *testing.T) {
+	log := &service.UsageLog{InputTokens: 35, CacheReadTokens: 60, CacheCreationTokens: 5, UpstreamCacheReadTokens: new(0)}
+	for _, upstream := range []int{0, 90} {
+		log.UpstreamCacheReadTokens = new(upstream)
+		admin := UsageLogFromServiceAdmin(log)
+		require.Equal(t, new(upstream), admin.UpstreamCacheReadTokens)
+		require.Equal(t, new(95-upstream), admin.UpstreamInputTokens)
+		user := UsageLogFromService(log)
+		require.Equal(t, 60, user.CacheReadTokens)
+		jsonBytes, err := json.Marshal(user)
+		require.NoError(t, err)
+		require.NotContains(t, string(jsonBytes), "upstream_cache_read_tokens")
+		require.NotContains(t, string(jsonBytes), "upstream_input_tokens")
+	}
+	log.UpstreamCacheReadTokens = nil
+	admin := UsageLogFromServiceAdmin(log)
+	require.Nil(t, admin.UpstreamCacheReadTokens)
+	require.Nil(t, admin.UpstreamInputTokens)
+}

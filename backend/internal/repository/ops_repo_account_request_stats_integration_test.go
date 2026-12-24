@@ -19,7 +19,7 @@ func TestOpsAccountRequestStatsFullHourIntegration(t *testing.T) {
 	require.NoError(t, err)
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	_, err = db.ExecContext(ctx, `CREATE TEMP TABLE usage_logs (
+	_, err = db.ExecContext(ctx, `CREATE TEMP TABLE usage_logs (upstream_cache_read_tokens INT,
  account_id BIGINT, created_at TIMESTAMPTZ, request_type SMALLINT, stream BOOLEAN,
  openai_ws_mode BOOLEAN, input_tokens BIGINT, cache_read_tokens BIGINT,
  cache_creation_tokens BIGINT, image_input_tokens BIGINT, first_token_ms BIGINT, duration_ms BIGINT,
@@ -51,6 +51,8 @@ func TestOpsAccountRequestStatsFullHourIntegration(t *testing.T) {
 	insert(4, start, 2, true, false, 100, 800, -1, 0, nil, nil)
 	insert(4, start, 2, true, false, 100, 800, 0, -1, nil, nil)
 
+	_, err = db.ExecContext(ctx, `UPDATE usage_logs SET upstream_cache_read_tokens=0, input_tokens=40, cache_read_tokens=60 WHERE account_id=2 AND input_tokens=100`)
+	require.NoError(t, err)
 	stats, err := (&opsRepository{db: db}).GetAccountRequestStats(ctx, []int64{1, 2, 3, 4, 5}, start, end)
 	require.NoError(t, err)
 	require.Len(t, stats, 4)

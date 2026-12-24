@@ -216,6 +216,9 @@ type CreateGroupRequest struct {
 	ProfitSafetyBuffer              *float64                      `json:"profit_safety_buffer"`
 	CacheControlEnabled             bool                          `json:"cache_control_enabled"`
 	CacheHitRateLimit               *float64                      `json:"cache_hit_rate_limit"`
+	CacheHitRateFloor               *float64                      `json:"cache_hit_rate_floor"`
+	CacheHitRateJitter              *float64                      `json:"cache_hit_rate_jitter"`
+	CacheCompensateZero             bool                          `json:"cache_compensate_zero"`
 	ImagePrice1K                    *float64                      `json:"image_price_1k"`
 	ImagePrice2K                    *float64                      `json:"image_price_2k"`
 	ImagePrice4K                    *float64                      `json:"image_price_4k"`
@@ -303,6 +306,9 @@ type UpdateGroupRequest struct {
 	ProfitSafetyBuffer              *float64                      `json:"profit_safety_buffer"`
 	CacheControlEnabled             *bool                         `json:"cache_control_enabled"`
 	CacheHitRateLimit               *float64                      `json:"cache_hit_rate_limit"`
+	CacheHitRateFloor               *float64                      `json:"cache_hit_rate_floor"`
+	CacheHitRateJitter              *float64                      `json:"cache_hit_rate_jitter"`
+	CacheCompensateZero             *bool                         `json:"cache_compensate_zero"`
 	ImagePrice1K                    *float64                      `json:"image_price_1k"`
 	ImagePrice2K                    *float64                      `json:"image_price_2k"`
 	ImagePrice4K                    *float64                      `json:"image_price_4k"`
@@ -747,6 +753,9 @@ func (h *GroupHandler) Create(c *gin.Context) {
 		ProfitSafetyBuffer:              req.ProfitSafetyBuffer,
 		CacheControlEnabled:             req.CacheControlEnabled,
 		CacheHitRateLimit:               req.CacheHitRateLimit,
+		CacheHitRateFloor:               req.CacheHitRateFloor,
+		CacheHitRateJitter:              req.CacheHitRateJitter,
+		CacheCompensateZero:             req.CacheCompensateZero,
 		ImagePrice1K:                    req.ImagePrice1K,
 		ImagePrice2K:                    req.ImagePrice2K,
 		ImagePrice4K:                    req.ImagePrice4K,
@@ -905,6 +914,9 @@ func (h *GroupHandler) Update(c *gin.Context) {
 		ProfitSafetyBuffer:              req.ProfitSafetyBuffer,
 		CacheControlEnabled:             req.CacheControlEnabled,
 		CacheHitRateLimit:               req.CacheHitRateLimit,
+		CacheHitRateFloor:               req.CacheHitRateFloor,
+		CacheHitRateJitter:              req.CacheHitRateJitter,
+		CacheCompensateZero:             req.CacheCompensateZero,
 		ImagePrice1K:                    req.ImagePrice1K,
 		ImagePrice2K:                    req.ImagePrice2K,
 		ImagePrice4K:                    req.ImagePrice4K,

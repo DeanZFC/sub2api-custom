@@ -113,15 +113,15 @@ func (r *usageLogRepository) GetAccountStatsAggregated(ctx context.Context, acco
 	query := `
 		SELECT
 			COUNT(*) as total_requests,
-			COALESCE(SUM(input_tokens), 0) as total_input_tokens,
+			COALESCE(SUM(` + upstreamInputSQL + `), 0) as total_input_tokens,
 			COALESCE(SUM(output_tokens), 0) as total_output_tokens,
-			COALESCE(SUM(cache_creation_tokens + cache_read_tokens), 0) as total_cache_tokens,
+			COALESCE(SUM(cache_creation_tokens + ` + upstreamReadsSQL + `), 0) as total_cache_tokens,
 			COALESCE(SUM(cache_creation_tokens), 0) as total_cache_creation_tokens,
-			COALESCE(SUM(cache_read_tokens), 0) as total_cache_read_tokens,
-			COALESCE(SUM(total_cost), 0) as total_cost,
+			COALESCE(SUM(` + upstreamReadsSQL + `), 0) as total_cache_read_tokens,
+			COALESCE(SUM(COALESCE(account_stats_cost, total_cost)), 0) as total_cost,
 			COALESCE(SUM(actual_cost), 0) as total_actual_cost,
 			COALESCE(AVG(COALESCE(duration_ms, 0)), 0) as avg_duration_ms,
-			` + usageLogCacheRateSQL + ` AS cache_hit_rate
+			` + usagestats.UpstreamCacheRateSQL + ` AS cache_hit_rate
 		FROM usage_logs
 		WHERE account_id = $1 AND created_at >= $2 AND created_at < $3
 	`
@@ -742,6 +742,7 @@ func (r *usageLogRepository) GetGlobalStats(ctx context.Context, startTime, endT
 // GetStatsWithFilters gets usage statistics with optional filters
 func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters UsageLogFilters) (*UsageStats, error) {
 	conditions, args := usageLogConditions(filters)
+	input, reads, _ := usageCacheExpressions(filters)
 
 	query := fmt.Sprintf(`
 		WITH scoped AS (
@@ -749,10 +750,10 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 				COALESCE(NULLIF(TRIM(inbound_endpoint), ''), 'unknown') AS inbound_endpoint,
 				COALESCE(NULLIF(TRIM(upstream_endpoint), ''), 'unknown') AS upstream_endpoint,
 				api_key_id, quality_usage, request_type, stream, openai_ws_mode, image_input_tokens,
-				input_tokens,
+				`+input+` AS input_tokens,
 				output_tokens,
 				cache_creation_tokens,
-				cache_read_tokens,
+				`+reads+` AS cache_read_tokens,
 				total_cost,
 				actual_cost,
 				COALESCE(account_stats_cost, total_cost) * COALESCE(account_rate_multiplier, 1) AS account_cost,

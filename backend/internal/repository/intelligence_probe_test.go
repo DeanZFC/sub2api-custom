@@ -37,11 +37,11 @@ func TestPublicProbeProjectionOmitsPoolAndPrivateEvidence(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	now := time.Now().UTC().Truncate(time.Second)
 	day := now.Format(time.DateOnly)
-	mock.ExpectQuery(`(?s)WITH entitled AS.*`).WithArgs(int64(7), int64(8), "", "").WillReturnRows(
-		sqlmock.NewRows([]string{"day", "kind", "model", "status", "started_at", "finished_at", "original", "detail"}).
-			AddRow(day, "capability", "a", "unknown", now, now, "fail", []byte(`{"execution_failed":true}`)).
-			AddRow(day, "fingerprint", "a", "pass", now, now, "pass", []byte(`{"status":"match","used":3,"candidates":[{"model":"private","probability":0.89}],"account_id":42}`)).
-			AddRow(day, "fingerprint", "b", "unknown", now, now, "fail", []byte(`{"execution_failed":true,"status":"deviation"}`)),
+	mock.ExpectQuery(`(?s)WITH entitled AS.*`).WithArgs(int64(7), int64(8), "", "", false).WillReturnRows(
+		sqlmock.NewRows([]string{"run_id", "day", "kind", "model", "status", "started_at", "finished_at", "original", "detail"}).
+			AddRow("", day, "capability", "a", "unknown", now, now, "fail", []byte(`{"execution_failed":true}`)).
+			AddRow("", day, "fingerprint", "a", "pass", now, now, "pass", []byte(`{"status":"match","used":3,"candidates":[{"model":"private","probability":0.89}],"account_id":42}`)).
+			AddRow("", day, "fingerprint", "b", "unknown", now, now, "fail", []byte(`{"execution_failed":true,"status":"deviation"}`)),
 	)
 	rows, err := (&scheduledTestResultRepository{db: db}).PublicIntelligenceProbes(context.Background(), 7, 8, "")
 	require.NoError(t, err)

@@ -161,6 +161,9 @@ func GroupFromServiceAdmin(g *service.Group) *AdminGroup {
 		ProfitSafetyBuffer:           g.ProfitSafetyBuffer,
 		CacheControlEnabled:          g.CacheControlEnabled,
 		CacheHitRateLimit:            g.CacheHitRateLimit,
+		CacheHitRateFloor:            g.CacheHitRateFloor,
+		CacheHitRateJitter:           g.CacheHitRateJitterOrDefault(),
+		CacheCompensateZero:          g.CacheCompensateZero,
 		ModelPricing:                 g.ModelPricing,
 		ModelRouting:                 g.ModelRouting,
 		ModelRoutingEnabled:          g.ModelRoutingEnabled,
@@ -828,6 +831,10 @@ func UsageLogFromServiceAdmin(l *service.UsageLog) *AdminUsageLog {
 	}
 	usageLog := usageLogFromServiceUser(l)
 	usageLog.UpstreamEndpoint = l.UpstreamEndpoint
+	var upstreamInput *int
+	if l.UpstreamCacheReadTokens != nil {
+		upstreamInput = new(l.InputTokens + l.CacheReadTokens - *l.UpstreamCacheReadTokens)
+	}
 	return &AdminUsageLog{
 		RequestDurationMs:       l.RequestDurationMs,
 		AccountID:               l.AccountID,
@@ -845,6 +852,8 @@ func UsageLogFromServiceAdmin(l *service.UsageLog) *AdminUsageLog {
 		AccountRateMultiplier:   l.AccountRateMultiplier,
 		GroupPrice:              l.GroupPrice,
 		AccountStatsCost:        l.AccountStatsCost,
+		UpstreamCacheReadTokens: l.UpstreamCacheReadTokens,
+		UpstreamInputTokens:     upstreamInput,
 		IPAddress:               l.IPAddress,
 		Account:                 AccountSummaryFromService(l.Account),
 	}

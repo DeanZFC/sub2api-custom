@@ -193,8 +193,44 @@ describe('intelligence history', () => {
     expect(wrapper.find('dialog').exists()).toBe(false)
   })
 
-  it('keeps fingerprint and capability samples inside their own tabs', async () => {
-    vi.mocked(api.intelligenceProbes).mockResolvedValue([fingerprint, capability])
+  it('shows each same-day round newest first in both diagnostic tabs with one shared request', async () => {
+    const morning = { ...round, started_at: '2026-10-27T09:00:00Z', finished_at: '2026-10-27T09:01:00Z' }
+    const afternoon = { ...newer, started_at: '2026-10-27T13:00:00Z', finished_at: '2026-10-27T13:01:00Z' }
+    vi.mocked(api.intelligenceRounds).mockResolvedValue([morning, afternoon])
+    // Deliberately return older evidence first, for the same model in both rounds.
+    vi.mocked(api.intelligenceProbes).mockResolvedValue([morning, afternoon].flatMap(run =>
+      [fingerprint, capability].map(probe => ({
+        ...probe, run_id: run.id,
+        samples: [{
+          ...probe.samples[0],
+          started_at: run.started_at.replace(':00Z', ':10Z'),
+          finished_at: run.started_at.replace(':00Z', ':30Z'),
+        }],
+      }))))
+    const wrapper = render()
+    await flushPromises()
+    await wrapper.get('[data-testid=intelligence-details]').trigger('click')
+    await flushPromises()
+    expect(api.intelligenceProbes).not.toHaveBeenCalled()
+    const panel = wrapper.get('[role=tabpanel]')
+    for (const [label, evidence] of [['模型行为指纹', '明确匹配'], ['随机能力检测', '最初有多少颗糖']]) {
+      await wrapper.findAll('[role=tab]').find(tab => tab.text() === label)!.trigger('click')
+      await flushPromises()
+      const rows = panel.findAll(rowSelector)
+      expect(rows.map(row => row.attributes('data-round-id'))).toEqual([afternoon.id, morning.id])
+      expect(rows.map(row => row.get('time').attributes('datetime'))).toEqual([afternoon.started_at, morning.started_at])
+      expect(rows.map(row => row.get(probeSelector).get('time').attributes('datetime')))
+        .toEqual(['2026-10-27T13:00:10Z', '2026-10-27T09:00:10Z'])
+      expect(panel.findAll(probeSelector)).toHaveLength(2)
+      for (const row of rows) expect(row.get(probeSelector).text()).toContain(evidence)
+      expect(panel.find('[role=group] button').exists()).toBe(false)
+    }
+    expect(api.intelligenceProbes).toHaveBeenCalledTimes(1)
+    expect(api.intelligenceProbes).toHaveBeenCalledWith(7, undefined, expect.any(AbortSignal), { view: 'rounds' })
+  })
+
+  it('keeps daily samples without round IDs inside their own tabs even with regular rounds', async () => {
+    vi.mocked(api.intelligenceProbes).mockResolvedValue([fingerprint, capability, { ...fingerprint, day: '2026-10-26' }])
     const wrapper = render()
     await flushPromises()
     expect(wrapper.find(probeSelector).exists()).toBe(false)
@@ -205,6 +241,8 @@ describe('intelligence history', () => {
     await tabs.find(tab => tab.text() === '模型行为指纹')!.trigger('click')
     await flushPromises()
     const panel = wrapper.get('[role=tabpanel]')
+    expect(panel.findAll('[role=group] button')).toHaveLength(2)
+    expect(panel.findAll(probeSelector)).toHaveLength(1)
     expect(panel.get(probeSelector).text()).toContain('明确匹配')
     expect(panel.find('iframe').exists()).toBe(false)
     expect(panel.text()).not.toContain('最初有多少颗糖')
@@ -214,10 +252,30 @@ describe('intelligence history', () => {
     expect(api.intelligenceProbes).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps a skipped round in place without copying the preceding fingerprint', async () => {
+    vi.mocked(api.intelligenceRounds).mockResolvedValue([round, { ...newer, state: 'degraded', types: [] }])
+    vi.mocked(api.intelligenceProbes).mockResolvedValue([{ ...fingerprint, run_id: round.id }, capability])
+    const wrapper = render()
+    await flushPromises()
+    await wrapper.get('[data-testid=intelligence-details]').trigger('click')
+    const tabs = wrapper.findAll('[role=tab]')
+    await tabs.find(tab => tab.text() === '模型行为指纹')!.trigger('click')
+    await flushPromises()
+    const rows = wrapper.findAll(rowSelector)
+    expect(rows).toHaveLength(2)
+    expect(rows[0].text()).toContain('全部模型未达标')
+    expect(rows[0].text()).toContain('本轮暂无此类型的检测结果')
+    expect(rows[0].find(probeSelector).exists()).toBe(false)
+    expect(rows[1].get(probeSelector).text()).toContain('明确匹配')
+    await tabs.find(tab => tab.text() === '随机能力检测')!.trigger('click')
+    expect(wrapper.find(rowSelector).exists()).toBe(false)
+    expect(wrapper.get(probeSelector).text()).toContain('最初有多少颗糖')
+  })
+
   it('requests only the clicked round and never substitutes a daily sample for missing evidence', async () => {
     vi.mocked(api.intelligenceRounds).mockResolvedValue([round, newer])
-    vi.mocked(api.intelligenceProbes).mockImplementation(async (_id, _model, _signal, run) =>
-      run === round.id ? [capability] : [fingerprint])
+    vi.mocked(api.intelligenceProbes).mockImplementation(async (_id, _model, _signal, scope) =>
+      scope && 'run' in scope && scope.run === round.id ? [capability] : [fingerprint])
     const wrapper = render()
     await wrapper.setProps({ model: 'm1' })
     await flushPromises()
@@ -227,7 +285,7 @@ describe('intelligence history', () => {
     const tabs = wrapper.findAll('[role=tab]')
     await tabs.find(tab => tab.text() === '模型行为指纹')!.trigger('click')
     await flushPromises()
-    expect(api.intelligenceProbes).toHaveBeenCalledWith(7, 'm1', expect.any(AbortSignal), round.id)
+    expect(api.intelligenceProbes).toHaveBeenCalledWith(7, 'm1', expect.any(AbortSignal), { run: round.id })
     expect(wrapper.get('[role=tabpanel]').text()).toContain('暂无此类检测记录')
     expect(wrapper.find(probeSelector).exists()).toBe(false)
     await tabs.find(tab => tab.text() === '随机能力检测')!.trigger('click')

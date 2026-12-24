@@ -14,6 +14,7 @@ export interface IntelligenceRound {
   types?: { key: string; name?: string }[]
 }
 export interface IntelligenceProbe {
+  run_id?: string
   kind: 'fingerprint' | 'capability'
   day: string
   samples: IntelligenceProbeSample[]
@@ -61,9 +62,11 @@ export async function intelligenceRounds(group: number, model?: string, signal?:
       .rounds || []
   )
 }
-export async function intelligenceProbes(group: number, model?: string, signal?: AbortSignal, run?: string) {
+export async function intelligenceProbes(
+  group: number, model?: string, signal?: AbortSignal, scope?: { run: string } | { view: 'rounds' },
+) {
   return (
-    await apiClient.get<{ probes: IntelligenceProbe[] }>(`${base}/${group}/probes`, { params: { model, run }, signal })
+    await apiClient.get<{ probes: IntelligenceProbe[] }>(`${base}/${group}/probes`, { params: { model, ...scope }, signal })
   ).data.probes || []
 }
 export async function intelligenceRound(group: number, run: string, model?: string, signal?: AbortSignal) {

@@ -12,7 +12,7 @@ import (
 	"github.com/dgraph-io/ristretto"
 )
 
-const apiKeyAuthSnapshotVersion = 37 // v37: include group openai_fast_routing_policy.
+const apiKeyAuthSnapshotVersion = 38 // v38: include group cache floor, jitter and zero-hit policy.
 
 type apiKeyAuthCacheConfig struct {
 	l1Size        int
@@ -406,6 +406,9 @@ func apiKeyAuthGroupSnapshotFromGroup(group *Group) *APIKeyAuthGroupSnapshot {
 		ProfitSafetyBuffer:              group.ProfitSafetyBuffer,
 		CacheControlEnabled:             group.CacheControlEnabled,
 		CacheHitRateLimit:               group.CacheHitRateLimit,
+		CacheHitRateFloor:               group.CacheHitRateFloor,
+		CacheHitRateJitter:              group.CacheHitRateJitterOrDefault(),
+		CacheCompensateZero:             group.CacheCompensateZero,
 	}
 }
 
@@ -488,6 +491,9 @@ func apiKeyAuthGroupFromSnapshot(snapshot *APIKeyAuthGroupSnapshot) *Group {
 		ProfitSafetyBuffer:              snapshot.ProfitSafetyBuffer,
 		CacheControlEnabled:             snapshot.CacheControlEnabled,
 		CacheHitRateLimit:               snapshot.CacheHitRateLimit,
+		CacheHitRateFloor:               snapshot.CacheHitRateFloor,
+		CacheHitRateJitter:              new(snapshot.CacheHitRateJitter),
+		CacheCompensateZero:             snapshot.CacheCompensateZero,
 	}
 }
 
@@ -615,6 +621,9 @@ func (s *APIKeyService) snapshotFromAPIKey(ctx context.Context, apiKey *APIKey) 
 			ProfitSafetyBuffer:              apiKey.Group.ProfitSafetyBuffer,
 			CacheControlEnabled:             apiKey.Group.CacheControlEnabled,
 			CacheHitRateLimit:               apiKey.Group.CacheHitRateLimit,
+			CacheHitRateFloor:               apiKey.Group.CacheHitRateFloor,
+			CacheHitRateJitter:              apiKey.Group.CacheHitRateJitterOrDefault(),
+			CacheCompensateZero:             apiKey.Group.CacheCompensateZero,
 		}
 	}
 	if apiKey.FallbackGroup != nil && apiKey.FallbackGroup.IsActive() && s.canUserBindGroup(ctx, apiKey.User, apiKey.FallbackGroup) {
@@ -744,6 +753,9 @@ func (s *APIKeyService) snapshotToAPIKey(key string, snapshot *APIKeyAuthSnapsho
 			ProfitSafetyBuffer:              snapshot.Group.ProfitSafetyBuffer,
 			CacheControlEnabled:             snapshot.Group.CacheControlEnabled,
 			CacheHitRateLimit:               snapshot.Group.CacheHitRateLimit,
+			CacheHitRateFloor:               snapshot.Group.CacheHitRateFloor,
+			CacheHitRateJitter:              new(snapshot.Group.CacheHitRateJitter),
+			CacheCompensateZero:             snapshot.Group.CacheCompensateZero,
 		}
 	}
 	if snapshot.FallbackGroup != nil {

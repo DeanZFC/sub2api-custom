@@ -378,6 +378,11 @@ func (h *ScheduledTestHandler) Update(c *gin.Context) {
 		existing.AutoRecover = *req.AutoRecover
 	}
 	if req.Protection != nil {
+		// Clients predating per-policy switches omit this field. Only an
+		// explicit empty list should turn every workflow step back on.
+		if cfg, old := req.Protection.Intelligence, existing.Protection.Intelligence; cfg != nil && old != nil && cfg.DisabledQuestionIDs == nil {
+			cfg.DisabledQuestionIDs = old.DisabledQuestionIDs
+		}
 		existing.Protection = *req.Protection
 	}
 

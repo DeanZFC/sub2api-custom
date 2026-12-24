@@ -362,6 +362,7 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 	refusalDetector := newOpenAIChatSilentRefusalDetector(requestBodyLen)
 	var terminal openAIRawStreamTerminalState
 	var protectionFinished, protectionIncomplete bool
+	cacheState := cacheResponseState(c)
 
 	writeLine := func(line string) {
 		if clientDisconnected {
@@ -409,6 +410,11 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 				usageOnlyChunk := isOpenAIChatUsageOnlyStreamChunk(payload)
 				if u := extractCCStreamUsage(payload); u != nil {
 					mergeOpenAICacheUsageEvidence(usage, u)
+					if cacheState != nil {
+						u.CacheReadKnown = u.CacheReadKnown && protectionFinished && !protectionIncomplete
+						cacheState.setSourceUsage(*u)
+					}
+					// A later finish without usage cannot confirm an earlier cache sample.
 					usage = *u
 				}
 				if firstTokenMs == nil && !usageOnlyChunk {
@@ -658,6 +664,7 @@ func (s *OpenAIGatewayService) bufferRawChatCompletions(
 		c.Writer.Header().Set("Content-Type", "application/json")
 	}
 	c.Writer.WriteHeader(http.StatusOK)
+	cacheResponseState(c).setSourceUsage(usage)
 	_, _ = c.Writer.Write(respBody)
 
 	return &OpenAIForwardResult{

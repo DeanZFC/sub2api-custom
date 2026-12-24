@@ -189,6 +189,9 @@ type AdminGroup struct {
 
 	CacheControlEnabled bool    `json:"cache_control_enabled"`
 	CacheHitRateLimit   float64 `json:"cache_hit_rate_limit"`
+	CacheHitRateFloor   float64 `json:"cache_hit_rate_floor"`
+	CacheHitRateJitter  float64 `json:"cache_hit_rate_jitter"`
+	CacheCompensateZero bool    `json:"cache_compensate_zero"`
 
 	// 分组利润控制（margin/buffer 为小数存储）。
 	// 仅管理员可见：这三个字段与同响应中的 rate_multiplier 相乘即可反推出
@@ -744,6 +747,10 @@ type AdminUsageLog struct {
 
 	// AccountRateMultiplier 账号计费倍率快照（nil 表示按 1.0 处理）
 	AccountRateMultiplier *float64 `json:"account_rate_multiplier"`
+	// UpstreamCacheReadTokens and UpstreamInputTokens are the pre-control
+	// split, present only on adjusted requests and only for administrators.
+	UpstreamCacheReadTokens *int `json:"upstream_cache_read_tokens,omitempty"`
+	UpstreamInputTokens     *int `json:"upstream_input_tokens,omitempty"`
 	// AccountStatsCost 自定义定价规则计算的账号统计费用（nil 表示使用默认公式）
 	AccountStatsCost *float64 `json:"account_stats_cost,omitempty"`
 

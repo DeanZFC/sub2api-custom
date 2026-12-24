@@ -146,6 +146,7 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 	router := gin.New()
 	handler := admin.NewScheduledTestHandler(svc)
 	router.POST("/admin/scheduled-test-plans", handler.Create)
+	router.PUT("/admin/scheduled-test-plans/:id", handler.Update)
 	create := func(model string, groups ...int64) *httptest.ResponseRecorder {
 		if len(groups) == 0 {
 			groups = []int64{g1, g2}
@@ -581,6 +582,96 @@ func TestIntelligenceStandardAdminCreateAndRun(t *testing.T) {
 	})
 	flow := initial
 	seven := intelligenceTestReply{200, "7"}
+	t.Run("policy switches filter the workflow without changing other groups", func(t *testing.T) {
+		// The built-in pair is selectable before the first site workflow save.
+		local, err := svc.CreatePlan(ctx, &service.ScheduledTestPlan{
+			GroupIDs: []int64{g1}, ModelIDs: []string{plan.ModelID}, Enabled: true,
+			Protection: service.ScheduledTestProtectionConfig{Intelligence: &service.IntelligencePolicy{
+				DisabledQuestionIDs: []string{"pelican"}, FingerprintProbeEnabled: true, CapabilityProbeEnabled: true,
+			}},
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { exec(`DELETE FROM scheduled_test_plans WHERE id=$1`, local.ID) })
+		require.Equal(t, []service.IntelligenceQuestion{number}, local.Protection.Intelligence.Questions)
+		candyID := id(`SELECT id FROM scheduled_test_definitions WHERE key='candy' AND deleted_at IS NULL`)
+		require.Equal(t, []int64{candyID}, local.TestDefinitionIDs)
+		load := func(policyID int64) *service.ScheduledTestPlan {
+			t.Helper()
+			p, err := svc.GetPlan(ctx, policyID)
+			require.NoError(t, err)
+			return p
+		}
+
+		fp := service.IntelligenceQuestion{ID: "fingerprint", Kind: "fingerprint", Name: "Fingerprint", Enabled: true}
+		capability := service.IntelligenceQuestion{ID: "capability", Kind: "capability", Name: "Capability", Enabled: true}
+		flow.Questions = []service.IntelligenceQuestion{number, fp, capability, picture}
+		flow = workflowRequest(http.MethodPut, flow, http.StatusOK)
+		local = load(local.ID)
+		require.Equal(t, flow.Questions[:3], local.Protection.Intelligence.Questions)
+		require.Equal(t, flow.Questions, load(plan.ID).Protection.Intelligence.Questions)
+
+		// A suspended independent timer must not take over when its workflow step is switched off.
+		update := func(settings string, status int) {
+			t.Helper()
+			body := fmt.Sprintf(`{"protection":{"intelligence":%s}}`, settings)
+			req := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/admin/scheduled-test-plans/%d", local.ID), strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			require.Equal(t, status, w.Code, w.Body.String())
+		}
+		update(`{"disabled_question_ids":["fingerprint","capability","pelican"],"fingerprint_probe_enabled":true,"capability_probe_enabled":true}`, http.StatusOK)
+		update(`{"disabled_question_ids":["candy","fingerprint","capability","pelican"]}`, http.StatusBadRequest)
+		update(`{"disabled_question_ids":["unknown"]}`, http.StatusBadRequest)
+		update(`{"disabled_question_ids":["candy","candy"]}`, http.StatusBadRequest)
+		filtered := load(local.ID)
+		cfg := filtered.Protection.Intelligence
+		require.NotEqual(t, local.Protection.Intelligence.Version, cfg.Version)
+		require.Equal(t, []service.IntelligenceQuestion{number}, cfg.Questions)
+		require.False(t, cfg.FingerprintProbeEnabled)
+		require.False(t, cfg.CapabilityProbeEnabled)
+		due, err := plans.(service.IntelligenceProbeDueRepository).HasDueIntelligenceProbes(ctx, local.ID, time.Now())
+		require.NoError(t, err)
+		require.False(t, due)
+		up.calls[both], up.replies[both] = 0, []intelligenceTestReply{correct}
+		runner.RunPlanNow(ctx, filtered)
+		require.Equal(t, 1, up.calls[both])
+		got, err := svc.IntelligenceOverview(ctx, local.ID)
+		require.NoError(t, err)
+		require.Len(t, got.Results, 1)
+		require.Equal(t, "pass", got.Results[0].Verdict)
+		require.Len(t, got.Results[0].Evidence.Checks, 1)
+		require.Empty(t, got.Probes)
+
+		// An older client changing the interval must not re-enable skipped steps.
+		update(`{"interval_minutes":30}`, http.StatusOK)
+		require.Equal(t, cfg.Questions, load(local.ID).Protection.Intelligence.Questions)
+
+		invalid := service.IntelligenceWorkflow{Revision: flow.Revision, Questions: []service.IntelligenceQuestion{picture}}
+		workflowRequest(http.MethodPut, invalid, http.StatusBadRequest)
+		require.Equal(t, flow, workflowRequest(http.MethodGet, nil, http.StatusOK))
+		require.Equal(t, flow.Questions, load(plan.ID).Protection.Intelligence.Questions)
+		for _, enabled := range []bool{false, true} {
+			fp.Enabled = enabled
+			flow.Questions = []service.IntelligenceQuestion{picture, capability, custom, fp, number}
+			flow = workflowRequest(http.MethodPut, flow, http.StatusOK)
+			current := load(local.ID)
+			require.ElementsMatch(t, []string{"fingerprint", "capability", "pelican"}, current.Protection.Intelligence.DisabledQuestionIDs)
+			require.Equal(t, []service.IntelligenceQuestion{custom, number}, current.Protection.Intelligence.Questions)
+			require.Equal(t, []int64{candyID}, current.TestDefinitionIDs)
+			require.Equal(t, flow.Selected(), load(plan.ID).Protection.Intelligence.Questions)
+		}
+		// Removing a skipped question from the bank prunes only its ID, without
+		// invalidating an unchanged execution or its retry history.
+		version := load(local.ID).Protection.Intelligence.Version
+		flow.Questions = flow.Questions[1:]
+		flow = workflowRequest(http.MethodPut, flow, http.StatusOK)
+		current := load(local.ID).Protection.Intelligence
+		require.Equal(t, version, current.Version)
+		require.ElementsMatch(t, []string{"fingerprint", "capability"}, current.DisabledQuestionIDs)
+		update(`{"disabled_question_ids":[]}`, http.StatusOK)
+		require.Equal(t, flow.Questions, load(local.ID).Protection.Intelligence.Questions)
+	})
 	for _, tc := range []struct {
 		name      string
 		questions []service.IntelligenceQuestion

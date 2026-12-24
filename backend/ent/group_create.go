@@ -1066,6 +1066,48 @@ func (_c *GroupCreate) SetNillableCacheHitRateLimit(v *float64) *GroupCreate {
 	return _c
 }
 
+// SetCacheHitRateFloor sets the "cache_hit_rate_floor" field.
+func (_c *GroupCreate) SetCacheHitRateFloor(v float64) *GroupCreate {
+	_c.mutation.SetCacheHitRateFloor(v)
+	return _c
+}
+
+// SetNillableCacheHitRateFloor sets the "cache_hit_rate_floor" field if the given value is not nil.
+func (_c *GroupCreate) SetNillableCacheHitRateFloor(v *float64) *GroupCreate {
+	if v != nil {
+		_c.SetCacheHitRateFloor(*v)
+	}
+	return _c
+}
+
+// SetCacheHitRateJitter sets the "cache_hit_rate_jitter" field.
+func (_c *GroupCreate) SetCacheHitRateJitter(v float64) *GroupCreate {
+	_c.mutation.SetCacheHitRateJitter(v)
+	return _c
+}
+
+// SetNillableCacheHitRateJitter sets the "cache_hit_rate_jitter" field if the given value is not nil.
+func (_c *GroupCreate) SetNillableCacheHitRateJitter(v *float64) *GroupCreate {
+	if v != nil {
+		_c.SetCacheHitRateJitter(*v)
+	}
+	return _c
+}
+
+// SetCacheCompensateZero sets the "cache_compensate_zero" field.
+func (_c *GroupCreate) SetCacheCompensateZero(v bool) *GroupCreate {
+	_c.mutation.SetCacheCompensateZero(v)
+	return _c
+}
+
+// SetNillableCacheCompensateZero sets the "cache_compensate_zero" field if the given value is not nil.
+func (_c *GroupCreate) SetNillableCacheCompensateZero(v *bool) *GroupCreate {
+	if v != nil {
+		_c.SetCacheCompensateZero(*v)
+	}
+	return _c
+}
+
 // AddAPIKeyIDs adds the "api_keys" edge to the APIKey entity by IDs.
 func (_c *GroupCreate) AddAPIKeyIDs(ids ...int64) *GroupCreate {
 	_c.mutation.AddAPIKeyIDs(ids...)
@@ -1426,6 +1468,18 @@ func (_c *GroupCreate) defaults() error {
 		v := group.DefaultCacheHitRateLimit
 		_c.mutation.SetCacheHitRateLimit(v)
 	}
+	if _, ok := _c.mutation.CacheHitRateFloor(); !ok {
+		v := group.DefaultCacheHitRateFloor
+		_c.mutation.SetCacheHitRateFloor(v)
+	}
+	if _, ok := _c.mutation.CacheHitRateJitter(); !ok {
+		v := group.DefaultCacheHitRateJitter
+		_c.mutation.SetCacheHitRateJitter(v)
+	}
+	if _, ok := _c.mutation.CacheCompensateZero(); !ok {
+		v := group.DefaultCacheCompensateZero
+		_c.mutation.SetCacheCompensateZero(v)
+	}
 	return nil
 }
 
@@ -1672,6 +1726,15 @@ func (_c *GroupCreate) check() error {
 	}
 	if _, ok := _c.mutation.CacheHitRateLimit(); !ok {
 		return &ValidationError{Name: "cache_hit_rate_limit", err: errors.New(`ent: missing required field "Group.cache_hit_rate_limit"`)}
+	}
+	if _, ok := _c.mutation.CacheHitRateFloor(); !ok {
+		return &ValidationError{Name: "cache_hit_rate_floor", err: errors.New(`ent: missing required field "Group.cache_hit_rate_floor"`)}
+	}
+	if _, ok := _c.mutation.CacheHitRateJitter(); !ok {
+		return &ValidationError{Name: "cache_hit_rate_jitter", err: errors.New(`ent: missing required field "Group.cache_hit_rate_jitter"`)}
+	}
+	if _, ok := _c.mutation.CacheCompensateZero(); !ok {
+		return &ValidationError{Name: "cache_compensate_zero", err: errors.New(`ent: missing required field "Group.cache_compensate_zero"`)}
 	}
 	return nil
 }
@@ -2011,6 +2074,18 @@ func (_c *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.CacheHitRateLimit(); ok {
 		_spec.SetField(group.FieldCacheHitRateLimit, field.TypeFloat64, value)
 		_node.CacheHitRateLimit = value
+	}
+	if value, ok := _c.mutation.CacheHitRateFloor(); ok {
+		_spec.SetField(group.FieldCacheHitRateFloor, field.TypeFloat64, value)
+		_node.CacheHitRateFloor = value
+	}
+	if value, ok := _c.mutation.CacheHitRateJitter(); ok {
+		_spec.SetField(group.FieldCacheHitRateJitter, field.TypeFloat64, value)
+		_node.CacheHitRateJitter = value
+	}
+	if value, ok := _c.mutation.CacheCompensateZero(); ok {
+		_spec.SetField(group.FieldCacheCompensateZero, field.TypeBool, value)
+		_node.CacheCompensateZero = value
 	}
 	if nodes := _c.mutation.APIKeysIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{
@@ -3417,6 +3492,54 @@ func (u *GroupUpsert) UpdateCacheHitRateLimit() *GroupUpsert {
 // AddCacheHitRateLimit adds v to the "cache_hit_rate_limit" field.
 func (u *GroupUpsert) AddCacheHitRateLimit(v float64) *GroupUpsert {
 	u.Add(group.FieldCacheHitRateLimit, v)
+	return u
+}
+
+// SetCacheHitRateFloor sets the "cache_hit_rate_floor" field.
+func (u *GroupUpsert) SetCacheHitRateFloor(v float64) *GroupUpsert {
+	u.Set(group.FieldCacheHitRateFloor, v)
+	return u
+}
+
+// UpdateCacheHitRateFloor sets the "cache_hit_rate_floor" field to the value that was provided on create.
+func (u *GroupUpsert) UpdateCacheHitRateFloor() *GroupUpsert {
+	u.SetExcluded(group.FieldCacheHitRateFloor)
+	return u
+}
+
+// AddCacheHitRateFloor adds v to the "cache_hit_rate_floor" field.
+func (u *GroupUpsert) AddCacheHitRateFloor(v float64) *GroupUpsert {
+	u.Add(group.FieldCacheHitRateFloor, v)
+	return u
+}
+
+// SetCacheHitRateJitter sets the "cache_hit_rate_jitter" field.
+func (u *GroupUpsert) SetCacheHitRateJitter(v float64) *GroupUpsert {
+	u.Set(group.FieldCacheHitRateJitter, v)
+	return u
+}
+
+// UpdateCacheHitRateJitter sets the "cache_hit_rate_jitter" field to the value that was provided on create.
+func (u *GroupUpsert) UpdateCacheHitRateJitter() *GroupUpsert {
+	u.SetExcluded(group.FieldCacheHitRateJitter)
+	return u
+}
+
+// AddCacheHitRateJitter adds v to the "cache_hit_rate_jitter" field.
+func (u *GroupUpsert) AddCacheHitRateJitter(v float64) *GroupUpsert {
+	u.Add(group.FieldCacheHitRateJitter, v)
+	return u
+}
+
+// SetCacheCompensateZero sets the "cache_compensate_zero" field.
+func (u *GroupUpsert) SetCacheCompensateZero(v bool) *GroupUpsert {
+	u.Set(group.FieldCacheCompensateZero, v)
+	return u
+}
+
+// UpdateCacheCompensateZero sets the "cache_compensate_zero" field to the value that was provided on create.
+func (u *GroupUpsert) UpdateCacheCompensateZero() *GroupUpsert {
+	u.SetExcluded(group.FieldCacheCompensateZero)
 	return u
 }
 
@@ -4907,6 +5030,62 @@ func (u *GroupUpsertOne) AddCacheHitRateLimit(v float64) *GroupUpsertOne {
 func (u *GroupUpsertOne) UpdateCacheHitRateLimit() *GroupUpsertOne {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateCacheHitRateLimit()
+	})
+}
+
+// SetCacheHitRateFloor sets the "cache_hit_rate_floor" field.
+func (u *GroupUpsertOne) SetCacheHitRateFloor(v float64) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetCacheHitRateFloor(v)
+	})
+}
+
+// AddCacheHitRateFloor adds v to the "cache_hit_rate_floor" field.
+func (u *GroupUpsertOne) AddCacheHitRateFloor(v float64) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.AddCacheHitRateFloor(v)
+	})
+}
+
+// UpdateCacheHitRateFloor sets the "cache_hit_rate_floor" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdateCacheHitRateFloor() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateCacheHitRateFloor()
+	})
+}
+
+// SetCacheHitRateJitter sets the "cache_hit_rate_jitter" field.
+func (u *GroupUpsertOne) SetCacheHitRateJitter(v float64) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetCacheHitRateJitter(v)
+	})
+}
+
+// AddCacheHitRateJitter adds v to the "cache_hit_rate_jitter" field.
+func (u *GroupUpsertOne) AddCacheHitRateJitter(v float64) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.AddCacheHitRateJitter(v)
+	})
+}
+
+// UpdateCacheHitRateJitter sets the "cache_hit_rate_jitter" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdateCacheHitRateJitter() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateCacheHitRateJitter()
+	})
+}
+
+// SetCacheCompensateZero sets the "cache_compensate_zero" field.
+func (u *GroupUpsertOne) SetCacheCompensateZero(v bool) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetCacheCompensateZero(v)
+	})
+}
+
+// UpdateCacheCompensateZero sets the "cache_compensate_zero" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdateCacheCompensateZero() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateCacheCompensateZero()
 	})
 }
 
@@ -6563,6 +6742,62 @@ func (u *GroupUpsertBulk) AddCacheHitRateLimit(v float64) *GroupUpsertBulk {
 func (u *GroupUpsertBulk) UpdateCacheHitRateLimit() *GroupUpsertBulk {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateCacheHitRateLimit()
+	})
+}
+
+// SetCacheHitRateFloor sets the "cache_hit_rate_floor" field.
+func (u *GroupUpsertBulk) SetCacheHitRateFloor(v float64) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetCacheHitRateFloor(v)
+	})
+}
+
+// AddCacheHitRateFloor adds v to the "cache_hit_rate_floor" field.
+func (u *GroupUpsertBulk) AddCacheHitRateFloor(v float64) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.AddCacheHitRateFloor(v)
+	})
+}
+
+// UpdateCacheHitRateFloor sets the "cache_hit_rate_floor" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdateCacheHitRateFloor() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateCacheHitRateFloor()
+	})
+}
+
+// SetCacheHitRateJitter sets the "cache_hit_rate_jitter" field.
+func (u *GroupUpsertBulk) SetCacheHitRateJitter(v float64) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetCacheHitRateJitter(v)
+	})
+}
+
+// AddCacheHitRateJitter adds v to the "cache_hit_rate_jitter" field.
+func (u *GroupUpsertBulk) AddCacheHitRateJitter(v float64) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.AddCacheHitRateJitter(v)
+	})
+}
+
+// UpdateCacheHitRateJitter sets the "cache_hit_rate_jitter" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdateCacheHitRateJitter() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateCacheHitRateJitter()
+	})
+}
+
+// SetCacheCompensateZero sets the "cache_compensate_zero" field.
+func (u *GroupUpsertBulk) SetCacheCompensateZero(v bool) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetCacheCompensateZero(v)
+	})
+}
+
+// UpdateCacheCompensateZero sets the "cache_compensate_zero" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdateCacheCompensateZero() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateCacheCompensateZero()
 	})
 }
 

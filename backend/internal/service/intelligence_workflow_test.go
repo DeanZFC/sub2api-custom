@@ -9,6 +9,38 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestIntelligencePolicyWorkflowSwitches(t *testing.T) {
+	fp := IntelligenceQuestion{ID: "fingerprint", Kind: "fingerprint", Name: "Fingerprint"}
+	first := IntelligenceQuestion{ID: "first", Kind: "html", Name: "Draw", Prompt: "first", Enabled: true}
+	second := IntelligenceQuestion{ID: "second", Kind: "html", Name: "Draw", Prompt: "second", Enabled: true}
+	w := IntelligenceWorkflow{Questions: []IntelligenceQuestion{first, fp, second}}
+	p := IntelligencePolicy{
+		DisabledQuestionIDs: []string{"second", "fingerprint"}, FingerprintProbeEnabled: true,
+		Questions: []IntelligenceQuestion{{ID: "untrusted"}}, CandyPrompt: "stale", ArtworkPrompt: "stale",
+	}
+	require.NoError(t, p.ApplyWorkflow(&w))
+	require.Equal(t, []IntelligenceQuestion{first}, p.Questions)
+	require.Empty(t, p.CandyPrompt)
+	require.Empty(t, p.ArtworkPrompt)
+	require.True(t, policyHasIndependentProbes(&p), "probe outside the workflow can run on its own timer")
+
+	// The step ID, not the duplicate label or its position, controls exclusion.
+	fp.Enabled, second.Name = true, "New name"
+	w.Questions = []IntelligenceQuestion{second, fp, first}
+	require.NoError(t, p.ApplyWorkflow(&w))
+	require.Equal(t, []IntelligenceQuestion{first}, p.Questions)
+	require.False(t, policyHasIndependentProbes(&p))
+	require.Equal(t, []string{"fingerprint", "second"}, p.DisabledQuestionIDs)
+	require.Equal(t, []IntelligenceQuestion{second, fp, first}, w.Selected())
+
+	w.Questions = []IntelligenceQuestion{second, fp}
+	require.ErrorContains(t, p.ApplyWorkflow(&w), "至少")
+	p.DisabledQuestionIDs = []string{}
+	require.NoError(t, p.ApplyWorkflow(&w))
+	require.Nil(t, p.DisabledQuestionIDs)
+	require.Equal(t, w.Selected(), p.Questions)
+}
+
 func TestIntelligenceArtworkFirstRetry(t *testing.T) {
 	answer := float64(7)
 	policy := &IntelligencePolicy{Version: "v1", Questions: []IntelligenceQuestion{

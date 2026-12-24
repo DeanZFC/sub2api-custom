@@ -8,6 +8,15 @@ export const parseCacheHitRateLimit = (value: number | ''): number | undefined =
     ? value
     : undefined
 
+/** Keep the live preview and submitted values in sync, including a floor-only policy. */
+export const parseCacheControlRates = (lower: number | '', upper: number | '', increase: number | '') => {
+  const floor = lower === '' ? 0 : parseCacheHitRateLimit(lower)
+  const limit = upper === '' && floor ? 100 : parseCacheHitRateLimit(upper)
+  const jitter = parseCacheHitRateLimit(increase)
+  const invalidRange = floor !== undefined && limit !== undefined && floor > limit
+  return { floor, limit, jitter, invalidRange }
+}
+
 const normalizeTokenCount = (value: TokenCount): number => {
   const numeric = Number(value)
   return Number.isFinite(numeric) && numeric > 0 ? numeric : 0

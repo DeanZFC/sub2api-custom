@@ -13,6 +13,8 @@ import (
 
 // The policy is embedded in the existing plan JSON. An absent policy retains the legacy execution contract.
 type IntelligencePolicy struct {
+	// Clients select steps by exclusion. Questions is the server-built execution snapshot.
+	DisabledQuestionIDs    []string               `json:"disabled_question_ids,omitempty"`
 	Questions              []IntelligenceQuestion `json:"questions,omitempty"`
 	ModelDefaultEffort     bool                   `json:"model_default_effort,omitempty"`
 	Version                string                 `json:"version,omitempty"`
@@ -80,8 +82,9 @@ func (s *ScheduledTestService) prepareIntelligencePolicy(ctx context.Context, p 
 	if err != nil {
 		return err
 	}
-	cfg.Questions = nil
-	if workflow.Revision == "" {
+	// Preserve the original candy + artwork behavior until a workflow or an opt-out is saved.
+	if workflow.Revision == "" && len(cfg.DisabledQuestionIDs) == 0 {
+		cfg.Questions, cfg.DisabledQuestionIDs = nil, nil
 		art, err := s.definitionRepo.GetByKey(ctx, "pelican")
 		if err != nil || art == nil || (p.Enabled && !art.Enabled) || art.OutputKind != "html" {
 			return fmt.Errorf("请启用内置鹈鹕 HTML 检测类型")
@@ -96,14 +99,22 @@ func (s *ScheduledTestService) prepareIntelligencePolicy(ctx context.Context, p 
 		cfg.ArtworkMaxOutputTokens = art.MaxOutputTokens
 		p.TestDefinitionIDs = []int64{art.ID}
 	} else {
-		cfg.Questions = workflow.Selected()
+		// Site edits may prune obsolete IDs. Policy edits must match the current bank.
+		disabled := len(cfg.DisabledQuestionIDs)
+		if disabled > len(workflow.Questions) {
+			return fmt.Errorf("关闭的检测项数量超过当前题库大小，请刷新后重试")
+		}
+		if err := cfg.ApplyWorkflow(workflow); err != nil {
+			return err
+		}
+		if len(cfg.DisabledQuestionIDs) != disabled {
+			return fmt.Errorf("关闭的检测项无效或重复，请刷新后重试")
+		}
 		anchor, err := s.definitionRepo.GetByKey(ctx, cfg.WorkflowAnchorKey())
 		if err != nil || anchor == nil {
 			return fmt.Errorf("监测结果类型不可用")
 		}
 		p.TestDefinitionIDs = []int64{anchor.ID}
-		cfg.CandyPrompt, cfg.ArtworkPrompt = "", ""
-		cfg.CandyMaxOutputTokens, cfg.ArtworkMaxOutputTokens = 0, 0
 	}
 	p.Protection = ScheduledTestProtectionConfig{Intelligence: cfg}
 	p.AutoRecover = false

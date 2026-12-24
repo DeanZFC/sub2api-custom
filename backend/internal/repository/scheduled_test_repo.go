@@ -318,8 +318,17 @@ func validateScheduledTestDefinitionsAvailable(ctx context.Context, tx *sql.Tx, 
 		if err != nil {
 			return err
 		}
-		if workflow.Revision != "" && !reflect.DeepEqual(cfg.Questions, workflow.Selected()) {
-			return fmt.Errorf("全站监测流程已更新，请刷新后重试")
+		if workflow.Revision == "" && len(cfg.DisabledQuestionIDs) > 0 {
+			workflow, err = defaultIntelligenceWorkflow(ctx, tx)
+			if err != nil {
+				return err
+			}
+		}
+		if workflow.Revision != "" || len(cfg.DisabledQuestionIDs) > 0 {
+			expected := *cfg
+			if err := expected.ApplyWorkflow(workflow); err != nil || !reflect.DeepEqual(expected, *cfg) {
+				return fmt.Errorf("全站监测流程已更新，请刷新后重试")
+			}
 		}
 	}
 	ids := slices.Clone(plan.TestDefinitionIDs)

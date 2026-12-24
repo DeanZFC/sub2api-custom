@@ -152,9 +152,12 @@ type Group struct {
 	ProfitMinMargin      float64 // 最低毛利率，小数存储（0.30=30%）
 	ProfitSafetyBuffer   float64 // 安全缓冲，小数，与 margin 相加后从 D 中扣除
 
-	// 缓存命中率上限以百分数表示（80 表示 80%）。
+	// 结算缓存命中率上下限以百分数表示（80 表示 80%），浮动幅度按百分点计。
 	CacheControlEnabled bool
 	CacheHitRateLimit   float64
+	CacheHitRateFloor   float64
+	CacheHitRateJitter  *float64
+	CacheCompensateZero bool
 
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -163,6 +166,15 @@ type Group struct {
 	AccountCount            int64
 	ActiveAccountCount      int64
 	RateLimitedAccountCount int64
+}
+
+// CacheHitRateJitterOrDefault preserves the previous one-point jitter for groups
+// without an explicit setting. An explicit zero disables it.
+func (g *Group) CacheHitRateJitterOrDefault() float64 {
+	if g == nil || g.CacheHitRateJitter == nil {
+		return 1
+	}
+	return *g.CacheHitRateJitter
 }
 
 // OpenAIFastRoutingPolicyOrDefault returns the stored setting, even while

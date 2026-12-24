@@ -103,6 +103,11 @@ func (h *UserHandler) IntelligenceProbes(c *gin.Context) {
 		intelligenceResponse(c, gin.H{"probes": v}, err)
 		return
 	}
+	if c.Query("view") == "rounds" {
+		v, err := q.repo.PublicIntelligenceProbeRounds(c.Request.Context(), q.userID, q.groupID, q.model)
+		intelligenceResponse(c, gin.H{"probes": v}, err)
+		return
+	}
 	v, err := q.repo.PublicIntelligenceProbes(c.Request.Context(), q.userID, q.groupID, q.model)
 	intelligenceResponse(c, gin.H{"probes": v}, err)
 }

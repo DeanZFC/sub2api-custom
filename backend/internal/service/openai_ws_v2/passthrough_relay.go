@@ -87,8 +87,9 @@ type RelayOptions struct {
 	StartClientAfterFirstDownstream bool
 	OnUsageParseFailure             func(eventType string, usageRaw string)
 	// CacheReadFallback applies only when both canonical counters are absent.
-	// A compatibility alias does not establish canonical cache telemetry.
-	CacheReadFallback func(usage gjson.Result, frame []byte) int
+	// Return the original reads and whether a valid counter was reported,
+	// allowing the caller to distinguish an explicit zero from missing usage.
+	CacheReadFallback func(usage gjson.Result) (int, bool)
 	OnTurnComplete    func(turn RelayTurnResult)
 	BeforeWriteClient func(msgType coderws.MessageType, payload []byte, wroteDownstream bool) error
 	// Returning nil for a nonempty frame consumes it without a downstream
@@ -119,7 +120,7 @@ type RelayTraceEvent struct {
 type relayState struct {
 	usage                   Usage
 	turnUsage               Usage
-	cacheReadFallback       func(usage gjson.Result, frame []byte) int
+	cacheReadFallback       func(usage gjson.Result) (int, bool)
 	turnWroteDownstream     atomic.Bool
 	requestModelMu          sync.RWMutex
 	requestModel            string
@@ -1204,8 +1205,10 @@ func parseUsageAndAccumulate(
 		// 解析失败时不做部分字段累加，避免计费 usage 出现“半有效”状态。
 		return Usage{}
 	}
+	cacheReadKnown := cachedResult.Exists() && cachedResult.Type == gjson.Number && cachedResult.Num >= 0 &&
+		cachedResult.Num < float64(int(^uint(0)>>1)) && math.Trunc(cachedResult.Num) == cachedResult.Num
 	if !cachedResult.Exists() && state.cacheReadFallback != nil {
-		cachedTokens = state.cacheReadFallback(usageResult, message)
+		cachedTokens, cacheReadKnown = state.cacheReadFallback(usageResult)
 	}
 	reasoningTokens := usageResult.Get("output_tokens_details.reasoning_tokens").Int()
 	if reasoningTokens == 0 {
@@ -1222,7 +1225,7 @@ func parseUsageAndAccumulate(
 		OutputTokens:             outputTokens,
 		CacheCreationInputTokens: openAICacheCreationTokensFromUsage(usageResult),
 		CacheReadInputTokens:     cachedTokens,
-		CacheReadKnown:           cachedResult.Exists() && cachedResult.Type == gjson.Number && cachedResult.Num >= 0 && cachedResult.Num < float64(int(^uint(0)>>1)) && math.Trunc(cachedResult.Num) == cachedResult.Num && (eventType == "response.completed" || eventType == "response.done"),
+		CacheReadKnown:           cacheReadKnown && (eventType == "response.completed" || eventType == "response.done"),
 		ImageOutputTokens:        int(imageTokens),
 	}
 

@@ -53,13 +53,21 @@ func (r *scheduledTestPlanRepository) IntelligenceWorkflow(ctx context.Context) 
 	if err != nil || w.Revision != "" {
 		return w, err
 	}
-	defs := &scheduledTestDefinitionRepository{db: r.db}
+	return defaultIntelligenceWorkflow(ctx, r.db)
+}
+
+func defaultIntelligenceWorkflow(ctx context.Context, db sqlQueryer) (*service.IntelligenceWorkflow, error) {
+	w := &service.IntelligenceWorkflow{}
 	for _, key := range []string{"candy", "pelican"} {
-		d, err := defs.GetByKey(ctx, key)
-		if err != nil {
+		q := service.IntelligenceQuestion{ID: key, Enabled: true}
+		if err := scanSingleRow(ctx, db, `SELECT name,output_kind,prompt,max_output_tokens
+ FROM scheduled_test_definitions WHERE key=$1 AND deleted_at IS NULL`, []any{key},
+			&q.Name, &q.Kind, &q.Prompt, &q.MaxOutputTokens); err != nil {
 			return nil, err
 		}
-		q := service.IntelligenceQuestion{ID: key, Name: d.Name, Kind: d.OutputKind, Prompt: d.Prompt, Enabled: true, MaxOutputTokens: d.MaxOutputTokens}
+		if (key == "candy" && q.Kind != "number") || (key == "pelican" && q.Kind != "html") {
+			return nil, fmt.Errorf("内置检测项 %s 的题型无效", key)
+		}
 		if key == "candy" {
 			answer := float64(21)
 			q.Answer = &answer
@@ -91,25 +99,8 @@ func (r *scheduledTestPlanRepository) SetIntelligenceWorkflow(ctx context.Contex
 	if reflect.DeepEqual(old.Questions, w.Questions) {
 		return tx.Commit()
 	}
-	selected := w.Selected()
-	if !reflect.DeepEqual(old.Selected(), selected) {
-		kind := (&service.IntelligencePolicy{Questions: selected}).WorkflowAnchorKey()
-		var anchor int64
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM scheduled_test_definitions WHERE key=$1 AND deleted_at IS NULL`, kind).Scan(&anchor); err != nil {
-			return err
-		}
-		raw, err := json.Marshal(selected)
-		if err != nil {
-			return err
-		}
-		// Install the ordered questions atomically and fence previous-version retries.
-		if _, err := tx.ExecContext(ctx, `UPDATE scheduled_test_plans SET test_definition_id=$1,
- test_definition_ids=ARRAY[$1]::bigint[], latest_run_id='', updated_at=NOW(),
- protection=jsonb_set(protection,'{intelligence}',((protection->'intelligence') - ARRAY['candy_prompt','candy_max_output_tokens','artwork_prompt','artwork_max_output_tokens'])
- || jsonb_build_object('questions',$2::jsonb,'version',gen_random_uuid()::text))
- WHERE jsonb_typeof(protection->'intelligence')='object'`, anchor, raw); err != nil {
-			return err
-		}
+	if err := syncIntelligencePolicies(ctx, tx, w); err != nil {
+		return err
 	}
 	next := *w
 	next.Revision = uuid.NewString()
@@ -125,5 +116,71 @@ func (r *scheduledTestPlanRepository) SetIntelligenceWorkflow(ctx context.Contex
 		return err
 	}
 	w.Revision = next.Revision
+	return nil
+}
+
+// The plan-write lock covers both the workflow and its per-policy snapshots.
+// Rebuild each snapshot before writing any of them: a policy left with no
+// questions would otherwise run the legacy pair of checks.
+func syncIntelligencePolicies(ctx context.Context, tx *sql.Tx, w *service.IntelligenceWorkflow) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id,name,protection->'intelligence' FROM scheduled_test_plans
+ WHERE jsonb_typeof(protection->'intelligence')='object' ORDER BY id FOR NO KEY UPDATE`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type update struct {
+		id           int64
+		policy       service.IntelligencePolicy
+		stepsChanged bool
+	}
+	var updates []update
+	for rows.Next() {
+		var u update
+		var name string
+		var raw []byte
+		if err := rows.Scan(&u.id, &name, &raw); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(raw, &u.policy); err != nil {
+			return err
+		}
+		before := u.policy
+		if err := u.policy.ApplyWorkflow(w); err != nil {
+			return fmt.Errorf("请先调整策略「%s」(#%d)：%w", name, u.id, err)
+		}
+		if !reflect.DeepEqual(before, u.policy) {
+			u.stepsChanged = !reflect.DeepEqual(before.Questions, u.policy.Questions)
+			updates = append(updates, u)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	// Only policies whose snapshot changed need a new version to fence retries.
+	anchors := make(map[string]int64)
+	for _, u := range updates {
+		key := u.policy.WorkflowAnchorKey()
+		anchor, ok := anchors[key]
+		if !ok {
+			if err := tx.QueryRowContext(ctx, `SELECT id FROM scheduled_test_definitions WHERE key=$1 AND deleted_at IS NULL`, key).Scan(&anchor); err != nil {
+				return err
+			}
+			anchors[key] = anchor
+		}
+		if u.stepsChanged {
+			u.policy.Version = uuid.NewString()
+		}
+		raw, err := json.Marshal(u.policy)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE scheduled_test_plans SET test_definition_id=$1,
+ test_definition_ids=ARRAY[$1]::bigint[], latest_run_id=CASE WHEN $4 THEN '' ELSE latest_run_id END, updated_at=NOW(),
+ protection=jsonb_set(protection,'{intelligence}',$2::jsonb) WHERE id=$3`, anchor, raw, u.id, u.stepsChanged); err != nil {
+			return err
+		}
+	}
 	return nil
 }

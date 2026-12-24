@@ -23,6 +23,7 @@ func TestAuthCacheInvalidationTrigger_ProfitControlColumns(t *testing.T) {
 	suffix := time.Now().UnixNano()
 	group := mustCreateGroup(t, integrationEntClient, &service.Group{
 		Name: fmt.Sprintf("profit-trigger-group-%d", suffix), Platform: service.PlatformOpenAI, RateMultiplier: 1,
+		CacheHitRateLimit: 100,
 	})
 	user := mustCreateUser(t, integrationEntClient, &service.User{
 		Email: fmt.Sprintf("profit-trigger-%d@example.com", suffix), Concurrency: 5,
@@ -89,6 +90,9 @@ func TestAuthCacheInvalidationTrigger_ProfitControlColumns(t *testing.T) {
 		"peak_rate_multiplier":  "peak_rate_multiplier = 1.2",
 		"cache_control_enabled": "cache_control_enabled = true",
 		"cache_hit_rate_limit":  "cache_hit_rate_limit = 81.25",
+		"cache_hit_rate_floor":  "cache_hit_rate_floor = 40.25",
+		"cache_hit_rate_jitter": "cache_hit_rate_jitter = 0",
+		"cache_compensate_zero": "cache_compensate_zero = true",
 	} {
 		t.Run(name, func(t *testing.T) {
 			clear()

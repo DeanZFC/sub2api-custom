@@ -1160,12 +1160,25 @@ export default {
       },
       cacheControl: {
         enable: 'Enable cache control',
-        hint: 'Applies to OpenAI text requests even when the conversation includes images or declares an image tool. Requests that explicitly select or invoke image generation, report image usage, or use Claude are unchanged. Excess cache reads count as regular input tokens in client responses, usage logs, user charges and account costs.',
+        hint: 'Adjusts client usage and customer billing per OpenAI text request. Account costs, account quotas and channel statistics use actual upstream usage.',
+        floor: 'Cache hit rate floor (%)',
+        floorHint: 'Leave blank or enter 0 to disable the floor.',
+        floorRange: 'For rates below {min}%, apply a random floor between {min}% and {max}%.',
+        fixedFloor: 'Raise rates below {min}% to {min}%.',
         limit: 'Cache hit rate limit (%)',
-        limitHint: 'Each request randomly increases the limit by up to 1 percentage point, capped at 100%.',
+        limitHint: 'When using only a floor, leave the limit blank for 100%.',
         range: 'Each request uses a random limit between {min}% and {max}%.',
+        fixedLimit: 'Cache reads above {min}% are billed as regular input.',
         fullRate: 'A 100% limit keeps all cache hits.',
-        invalidLimit: 'Enter a cache hit rate limit between 0 and 100 with up to two decimal places.'
+        jitterEnabled: 'Randomly increase the thresholds',
+        jitter: 'Maximum increase in percentage points (0 disables)',
+        compensateZero: 'Apply the floor when the upstream reports zero hits',
+        compensateZeroHint: 'By default, the floor applies only to requests with cache hits. Missing or invalid cache reads never qualify. Only regular input tokens can receive this discount, which may reduce margins.',
+        scope: 'Image history or a declared image tool alone does not exclude a request. Requests that select or invoke image generation, report image usage or use Claude are unchanged.',
+        invalidFloor: 'Enter a cache hit rate floor between 0 and 100 with up to two decimal places.',
+        invalidLimit: 'Enter a cache hit rate limit between 0 and 100 with up to two decimal places.',
+        invalidRange: 'The cache hit rate floor cannot exceed the limit.',
+        invalidJitter: 'Enter a maximum increase between 0 and 100 with up to two decimal places.'
       },
       profitControl: {
         enable: 'Enable profit control',

@@ -16,7 +16,10 @@ const cacheUsageResponseKey = "group_cache_usage_response"
 type cacheUsageResponse struct {
 	embeddings  bool
 	skip        bool
+	provisional bool
 	wsRequestID string
+	billingID   string
+	sourceUsage OpenAIUsage
 }
 
 // Only install a writer for an eligible OpenAI forward attempt. In particular
@@ -34,6 +37,8 @@ func (s *OpenAIGatewayService) beginCacheUsage(c *gin.Context, account *Account,
 		return nil
 	}
 	path := c.Request.URL.Path
+	responses := strings.HasSuffix(strings.TrimRight(path, "/"), "/responses") ||
+		strings.HasSuffix(strings.TrimRight(path, "/"), "/responses/compact")
 	requested, _ := RequestedPublicModelFromContext(ctx)
 	state := &cacheUsageResponse{embeddings: strings.HasSuffix(path, "/embeddings")}
 	state.skip = !cacheControlEndpointAllowed(path) || !cacheControlModelAllowed(requested) ||
@@ -70,6 +75,13 @@ func (s *OpenAIGatewayService) beginCacheUsage(c *gin.Context, account *Account,
 		if state.wsRequestID != "" {
 			id = state.wsRequestID
 		}
+		state.billingID = id
+		if w.sse && responses && key.Group.CacheHitRateFloor > 0 {
+			// Some providers use only the SSE event field to identify a
+			// partial response. Billing requires a successful terminal event.
+			event := effectiveOpenAISSEEventType(payload, w.eventType)
+			state.provisional = event != "response.completed" && event != "response.done"
+		}
 		return state.rewrite(payload, key, id)
 	}
 	c.Writer = w
@@ -77,9 +89,20 @@ func (s *OpenAIGatewayService) beginCacheUsage(c *gin.Context, account *Account,
 		w.finish()
 		c.Writer = w.ResponseWriter
 		c.Set(cacheUsageResponseKey, nil)
-		if *result != nil && state.skip {
-			(*result).skipCacheControl = true
+		if *result != nil {
+			(*result).skipCacheControl = (*result).skipCacheControl || state.skip
+			(*result).cacheControlRequestID = state.billingID
 		}
+	}
+}
+
+// A protocol conversion can omit a zero counter, or turn incomplete usage
+// into a normal-looking terminal object. Use the same upstream evidence as
+// billing whenever it is available before the converted response is written.
+func (s *cacheUsageResponse) setSourceUsage(usage OpenAIUsage) {
+	if s != nil {
+		s.sourceUsage = usage
+		s.skip = s.skip || usage.hasImageUsage()
 	}
 }
 
@@ -164,9 +187,27 @@ func rewriteCacheUsageJSON(payload []byte, key *APIKey, requestID string) []byte
 // Only patch known usage objects. Never re-encode client content, tool
 // arguments or unrelated numbers in the envelope.
 func (s *cacheUsageResponse) rewrite(payload []byte, key *APIKey, requestID string) []byte {
-	if !gjson.ValidBytes(payload) {
-		return payload
+	var u OpenAIUsage
+	if s.embeddings {
+		if !gjson.ValidBytes(payload) {
+			return payload
+		}
+		u = extractOpenAIEmbeddingsUsage(payload)
+	} else {
+		var ok bool
+		u, ok = extractOpenAIUsageFromJSONBytes(payload)
+		if !ok {
+			return payload
+		}
 	}
+	before := u.CacheReadInputTokens
+	if s.sourceUsage.InputTokens > 0 && s.sourceUsage.InputTokens == u.InputTokens {
+		u = s.sourceUsage
+	}
+	if s.provisional {
+		u.CacheReadKnown = false
+	}
+	u.controlCacheReads(key, requestID)
 	for _, path := range []string{"usage", "response.usage", "data.usage", "data.response.usage"} {
 		node := gjson.GetBytes(payload, path)
 		if !node.IsObject() {
@@ -176,14 +217,6 @@ func (s *cacheUsageResponse) rewrite(payload []byte, key *APIKey, requestID stri
 			s.skip = true
 			return payload
 		}
-		var u OpenAIUsage
-		if s.embeddings {
-			u = extractOpenAIEmbeddingsUsage(payload)
-		} else {
-			u, _ = openAIUsageFromGJSON(node)
-		}
-		before := u.CacheReadInputTokens
-		u.controlCacheReads(key, requestID)
 		if u.CacheReadInputTokens == before {
 			return payload
 		}
@@ -199,20 +232,32 @@ func (s *cacheUsageResponse) rewrite(payload []byte, key *APIKey, requestID stri
 // Update legacy counters alongside canonical ones, retaining the original shape.
 func updateCacheAliases(node gjson.Result, reads, excess int) []byte {
 	out := []byte(node.Raw)
+	written := false
 	for _, path := range []string{"input_tokens_details.cached_tokens", "prompt_tokens_details.cached_tokens",
 		"cache_read_input_tokens", "cache_read_tokens", "cached_tokens", "prompt_cache_hit_tokens", "cachedContentTokenCount"} {
 		value := node.Get(path)
 		switch value.Type {
 		case gjson.Number:
 			out, _ = sjson.SetBytes(out, path, reads)
+			written = true
 		case gjson.String:
 			if _, err := strconv.Atoi(value.Str); err == nil {
 				out, _ = sjson.SetBytes(out, path, strconv.Itoa(reads))
+				written = true
 			}
 		}
 	}
+	// Typed Chat ↔ Responses adapters drop zero-valued fields. Restore the
+	// appropriate canonical counter only when source usage was adjusted.
+	if !written {
+		path := "input_tokens_details.cached_tokens"
+		if node.Get("prompt_tokens").Exists() {
+			path = "prompt_tokens_details.cached_tokens"
+		}
+		out, _ = sjson.SetBytes(out, path, reads)
+	}
 	if miss := node.Get("prompt_cache_miss_tokens"); miss.Type == gjson.Number {
-		out, _ = sjson.SetBytes(out, "prompt_cache_miss_tokens", int(miss.Int())+excess)
+		out, _ = sjson.SetBytes(out, "prompt_cache_miss_tokens", max(0, int(miss.Int())+excess))
 	}
 	return out
 }

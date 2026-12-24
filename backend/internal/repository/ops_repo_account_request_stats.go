@@ -24,7 +24,8 @@ const opsAccountRequestStatsSQL = `WITH errors AS MATERIALIZED (
  ORDER BY e.account_id, COALESCE(e.api_key_id,0), COALESCE(NULLIF(e.request_id,''),NULLIF(e.client_request_id,''),'error:'||e.id::text), e.created_at DESC,e.id DESC
 ), usage AS MATERIALIZED (
  SELECT DISTINCT ON (ul.account_id,COALESCE(ul.api_key_id,0),COALESCE(NULLIF(ul.request_id,''),'usage:'||ul.id::text))
- ul.account_id,ul.cache_read_tokens,ul.first_token_ms,ul.duration_ms,ul.input_tokens,
+ ul.account_id,` + upstreamReadsUL + ` AS cache_read_tokens,ul.first_token_ms,ul.duration_ms,
+ ` + upstreamInputUL + ` AS input_tokens,
  ul.image_input_tokens,ul.cache_creation_tokens,ul.request_type,ul.stream,ul.openai_ws_mode
  FROM usage_logs ul
  WHERE ul.created_at >= $1 AND ul.created_at < $2 AND ul.account_id=ANY($3)
