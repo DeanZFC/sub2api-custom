@@ -782,6 +782,9 @@ type ServerConfig struct {
 	MaxRequestBodySize       int64     `mapstructure:"max_request_body_size"` // 全局最大请求体限制
 	H2C                      H2CConfig `mapstructure:"h2c"`                   // HTTP/2 Cleartext 配置
 
+	// 直连入口反向代理的实际 TCP 对端，独立于通用转发头设置，仅允许单个 IP。
+	DirectAccessProxyIP string `mapstructure:"direct_access_proxy_ip"`
+
 	// 优雅停机与进程级蓝绿平滑切换配置：
 	// - ShutdownDrainSeconds：收到外部停止信号后 /health 先返回 503 并继续服务该秒数（默认 0，供前置负载均衡切流）；
 	// - ShutdownTimeoutSeconds：整机收到 SIGTERM/SIGINT 停止时等待在途请求完成的最长时间（默认 5 秒）；
@@ -2208,6 +2211,7 @@ func setDefaults() {
 	viper.SetDefault("server.host", "0.0.0.0")
 	viper.SetDefault("server.port", 8080)
 	viper.SetDefault("server.mode", "release")
+	viper.SetDefault("server.direct_access_proxy_ip", "127.0.0.1")
 	viper.SetDefault("server.enable_server_timing", false)
 	viper.SetDefault("server.frontend_url", "")
 	viper.SetDefault("server.read_header_timeout", 10) // 10秒读取请求头

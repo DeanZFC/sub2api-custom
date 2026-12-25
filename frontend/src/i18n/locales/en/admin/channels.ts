@@ -1,4 +1,27 @@
 export default {
+    cacheReport: {
+      title: 'Cache Control Report',
+      description: 'See how cache caps and floors affect user billing and subscription usage',
+      channel: 'Channel', model: 'Requested model', date: 'Date',
+      allChannels: 'All channels', allUsers: 'All users', unassigned: 'Unassigned',
+      cap: 'Cap increase', floor: 'Floor discount', net: 'Net billing change',
+      capTokens: 'Capped tokens', floorTokens: 'Credited tokens',
+      capRequests: 'Cap requests', floorRequests: 'Floor requests',
+      requests: '{count} requests', tokens: '{count} tokens',
+      calculation: 'How this is calculated',
+      rules: 'Only adjusted requests with recorded upstream cache reads are included. Caps move cache reads to regular input. Floors move regular input to cache reads. Net change equals cap increases minus floor discounts, including user rates and waivers. Amounts include subscription usage and do not measure cash profit.',
+      history: 'New records use the difference between adjusted and original user charges. Older records use estimated average input and cache read prices. Records with missing rates count toward requests and tokens only. Unavailable amounts display as —. Earlier requests without recorded upstream reads are excluded.',
+      exactOnly: 'Use only exact amounts',
+      estimated: 'Estimable', skipped: 'Missing rates',
+      coverage: '{exact} exact · {estimated} estimable · {skipped} missing rates',
+      includesEstimates: 'Includes estimates', partial: 'Some amounts excluded', noAmounts: 'Only requests and tokens available',
+      trend: 'Daily trend', amounts: 'Amount', detail: 'Adjustment details',
+      days: 'Daily', channels: 'Channels', groups: 'Groups', models: 'Models',
+      failed: 'Could not load the cache control report', userFailed: 'User search failed. Try again.',
+      empty: 'No cache caps or floors match these filters',
+      invalidRange: 'Select a valid date range',
+      range: 'Date range', scope: 'Filters'
+    },
     availableChannels: {
       title: 'Available Channels',
       description: 'Aggregated view: each channel with its linked groups and supported models (wildcards expanded)',

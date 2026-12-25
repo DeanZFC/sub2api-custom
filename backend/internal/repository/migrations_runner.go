@@ -326,6 +326,8 @@ func prepareNonTransactionalMigration(ctx context.Context, db migrationConnectio
 		return dropInvalidIndexIfPresent(ctx, db, "intelligence_probe_comparison_accounts")
 	case "407_intelligence_probe_reporting_notx.sql":
 		return dropInvalidIndexIfPresent(ctx, db, "intelligence_probe_report_period")
+	case "413_usage_cache_control_report_notx.sql":
+		return dropInvalidIndexIfPresent(ctx, db, "idx_usage_logs_cache_control_created_at")
 	default:
 		return nil
 	}

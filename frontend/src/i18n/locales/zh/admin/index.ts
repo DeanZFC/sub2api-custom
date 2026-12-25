@@ -9,8 +9,10 @@ import settings from './settings'
 import audit from './audit'
 import promptAudit from './promptAudit'
 import plugins from './plugins'
+import directAccess from './directAccess'
 
 export default {
+  directAccess,
   userTags: {
     groupRateUsers: "用户专属倍率",
     groupRateTags: "标签专属倍率",

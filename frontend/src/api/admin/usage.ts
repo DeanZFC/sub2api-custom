@@ -156,6 +156,48 @@ export async function getCacheDiagnostics(id: number, signal?: AbortSignal): Pro
   return data
 }
 
+export interface CacheControlMetrics {
+  cap_requests: number
+  cap_tokens: number
+  cap_amount: number | null
+  floor_requests: number
+  floor_tokens: number
+  floor_amount: number | null
+  net_amount: number | null
+  estimated_requests: number
+  unpriced_requests: number
+}
+
+export interface CacheControlRow extends CacheControlMetrics {
+  key: string
+  name?: string
+}
+
+export interface CacheControlReport {
+  summary: CacheControlMetrics
+  days: CacheControlRow[]
+  channels: CacheControlRow[]
+  groups: CacheControlRow[]
+  models: CacheControlRow[]
+}
+
+export interface CacheControlQuery {
+  start_date: string
+  end_date: string
+  timezone: string
+  channel_id: number | null
+  group_id: number | null
+  model: string | null
+  user_id: number | null
+  billing_type: number | null
+  exact_only: boolean
+}
+
+export async function getCacheControlReport(params: CacheControlQuery, signal?: AbortSignal): Promise<CacheControlReport> {
+  const { data } = await apiClient.get<CacheControlReport>('/admin/usage/cache-control', { params, signal })
+  return data
+}
+
 export interface AdminUsageStatsParams {
   user_id?: number
   api_key_id?: number
@@ -322,6 +364,7 @@ export async function cancelCleanupTask(taskId: number): Promise<{ id: number; s
 export const adminUsageAPI = {
   list,
   getCacheDiagnostics,
+  getCacheControlReport,
   getStats,
   getChannelTagUsage,
   getChannelTagQuality,

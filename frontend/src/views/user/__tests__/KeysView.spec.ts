@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { nextTick } from 'vue'
+import { nextTick, reactive } from 'vue'
 
 import { keysAPI } from '@/api'
 import type { ApiKey, Group, GroupPlatform } from '@/types'
@@ -19,6 +19,7 @@ const {
   isCurrentStep,
   nextStep,
   getGroupOutcomes,
+  getDirectAccess,
 } = vi.hoisted(() => ({
   listKeys: vi.fn(),
   updateKey: vi.fn(),
@@ -32,6 +33,7 @@ const {
   isCurrentStep: vi.fn(),
   nextStep: vi.fn(),
   getGroupOutcomes: vi.fn(),
+  getDirectAccess: vi.fn(),
 }))
 
 const messages: Record<string, string> = {
@@ -94,11 +96,13 @@ vi.mock('@/stores/app', () => ({
   }),
 }))
 
+let mockAuth: { user: { id: number } | null }
 vi.mock('@/stores/auth', () => ({
-  useAuthStore: () => ({ user: { id: 1 } }),
+  useAuthStore: () => mockAuth,
 }))
 
 vi.mock('@/api/channelMonitorV2', () => ({ getGroupOutcomes }))
+vi.mock('@/api/directAccess', () => ({ directAccessAPI: { getState: getDirectAccess } }))
 
 vi.mock('@/stores/onboarding', () => ({
   useOnboardingStore: () => ({
@@ -323,6 +327,8 @@ const getButtonByText = (wrapper: VueWrapper, text: string) => {
 describe('user KeysView', () => {
   beforeEach(() => {
     localStorage.clear()
+    mockAuth = reactive({ user: { id: 1 } })
+    getDirectAccess.mockReset().mockResolvedValue({ data: { enabled: false } })
 
     listKeys.mockReset()
     updateKey.mockReset()
@@ -588,6 +594,28 @@ describe('user KeysView', () => {
     wrapper.unmount()
   })
 
+  it('clears the previous direct endpoint immediately on account changes and logout', async () => {
+    const endpoint = 'https://direct.example.org'
+    getDirectAccess.mockResolvedValueOnce({
+      data: { enabled: true, endpoint, active: { id: 10, user_id: 1, ips: ['8.8.8.8'], status: 'approved' } }
+    })
+    const wrapper = await mountView()
+    expect(wrapper.text()).toContain(endpoint)
+    let finish!: (response: unknown) => void
+    getDirectAccess.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    mockAuth.user = { id: 2 }
+    await nextTick()
+    expect(wrapper.html()).not.toContain(endpoint)
+    expect(getDirectAccess).toHaveBeenCalledTimes(2)
+    mockAuth.user = null
+    await nextTick()
+    finish({ data: { enabled: true, endpoint, active: { id: 12, user_id: 2, ips: ['9.9.9.9'], status: 'approved' } } })
+    await flushPromises()
+    expect(wrapper.find('[data-test="direct-action"]').exists()).toBe(false)
+    expect(wrapper.html()).not.toContain(endpoint)
+    wrapper.unmount()
+  })
+
   it('drops keys that are no longer visible after a refresh', async () => {
     const wrapper = await mountView()
     const table = wrapper.findComponent({ name: 'DataTable' })
@@ -596,6 +624,7 @@ describe('user KeysView', () => {
     listKeys.mockResolvedValue({ items: [], total: 0, pages: 0 })
     await wrapper.get('button[title="Refresh"]').trigger('click')
     await flushPromises()
+    expect(getDirectAccess).toHaveBeenCalledTimes(2)
     expect(table.props('selectedKeys')).toEqual([])
     wrapper.unmount()
   })

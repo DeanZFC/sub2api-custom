@@ -82,10 +82,13 @@ func TestGroupCacheControlIndependentUpstreamPricing(t *testing.T) {
 				require.Equal(t, rawCmd.AccountQuotaCost, cmd.AccountQuotaCost)
 				if tc.billed == tc.original {
 					require.Nil(t, adjusted.UpstreamCacheReadTokens)
+					require.Nil(t, adjusted.CacheControlCostDelta)
 					require.Equal(t, base.ActualCost, adjusted.ActualCost)
 					return
 				}
 				require.Equal(t, new(tc.original), adjusted.UpstreamCacheReadTokens)
+				require.NotNil(t, adjusted.CacheControlCostDelta)
+				require.InDelta(t, adjusted.ActualCost-base.ActualCost, *adjusted.CacheControlCostDelta, 1e-12)
 				expected := base.TotalCost
 				if base.AccountStatsCost != nil {
 					expected = *base.AccountStatsCost
@@ -145,4 +148,37 @@ func TestGroupCacheControlResponsePricingComparesBothSplits(t *testing.T) {
 	require.InDelta(t, 1.9, bills.lastCmd.AccountQuotaCost, 1e-10)
 	require.NotNil(t, logs.lastLog.AccountStatsCost)
 	require.InDelta(t, 1.9, *logs.lastLog.AccountStatsCost, 1e-10)
+	require.NotNil(t, logs.lastLog.CacheControlCostDelta)
+	require.InDelta(t, (3.5-1.9)*key.Group.RateMultiplier, *logs.lastLog.CacheControlCostDelta, 1e-10)
+}
+
+func TestGroupCacheControlReportUsesSettledSubscriptionAmounts(t *testing.T) {
+	logs := &openAIRecordUsageLogRepoStub{}
+	bills := &openAIRecordUsageBillingRepoStub{}
+	svc := newOpenAIRecordUsageServiceWithBillingRepoForTest(logs, bills, nil, nil, nil)
+	key := cacheControlTestKey(50)
+	key.Group.SubscriptionType = SubscriptionTypeSubscription
+	key.Group.CacheHitRateJitter = new(0.0)
+	input := &OpenAIRecordUsageInput{
+		Result: &OpenAIForwardResult{Model: "gpt-5.1", RequestID: "cache-sub",
+			Usage: OpenAIUsage{InputTokens: 121, CacheReadInputTokens: 111, CacheReadKnown: true}},
+		APIKey: key, User: &User{ID: 1}, Account: &Account{ID: 3, Platform: PlatformOpenAI},
+		Subscription: &UserSubscription{ID: 4},
+	}
+	ctx := context.Background()
+	key.Group.CacheControlEnabled = false
+	require.NoError(t, svc.RecordUsage(ctx, input))
+	base := bills.lastCmd.SubscriptionCost
+	key.Group.CacheControlEnabled = true
+	require.NoError(t, svc.RecordUsage(ctx, input))
+	require.Greater(t, bills.lastCmd.SubscriptionCost, base)
+	require.Zero(t, bills.lastCmd.BalanceCost)
+	require.Equal(t, new(QuantizeUsageBillingAmount(bills.lastCmd.SubscriptionCost-base)), logs.lastLog.CacheControlCostDelta)
+
+	bills.result = &UsageBillingApplyResult{Applied: false}
+	require.NoError(t, svc.RecordUsage(ctx, input))
+	require.Equal(t, new(0.0), logs.lastLog.CacheControlCostDelta)
+	bills.err = context.DeadlineExceeded
+	require.ErrorIs(t, svc.RecordUsage(ctx, input), bills.err)
+	require.Equal(t, new(0.0), logs.lastLog.CacheControlCostDelta)
 }

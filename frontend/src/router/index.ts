@@ -528,6 +528,18 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/admin/direct-access',
+    name: 'AdminDirectAccess',
+    component: () => import('@/views/admin/DirectAccessView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'Direct API Access',
+      titleKey: 'admin.directAccess.title',
+      descriptionKey: 'admin.directAccess.description'
+    }
+  },
+  {
     path: '/admin/user-tags',
     name: 'AdminUserTags',
     component: () => import('@/views/admin/UserTagsView.vue'),
@@ -559,6 +571,18 @@ const routes: RouteRecordRaw[] = [
       title: 'Channel Management',
       titleKey: 'admin.channels.title',
       descriptionKey: 'admin.channels.description'
+    }
+  },
+  {
+    path: '/admin/channels/cache-control',
+    name: 'AdminCacheControlReport',
+    component: () => import('@/views/admin/CacheControlReportView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'Cache Control Report',
+      titleKey: 'admin.cacheReport.title',
+      descriptionKey: 'admin.cacheReport.description'
     }
   },
   {

@@ -676,6 +676,7 @@ const adminNavItems = computed((): NavItem[] => {
     { path: '/admin/dashboard', label: t('nav.dashboard'), shortLabel: t('nav.dashboardShortcut'), icon: DashboardIcon },
     { path: '/admin/ops', label: t('nav.ops'), icon: ActivityIcon, featureFlag: flagOpsMonitoring },
     { path: '/admin/users', label: t('nav.users'), icon: UsersIcon, hideInSimpleMode: true },
+    { path: '/admin/direct-access', label: t('admin.directAccess.title'), icon: KeyIcon },
     { path: '/admin/user-tags', label: t('admin.userTags.title'), icon: PriceTagIcon, hideInSimpleMode: true },
     { path: '/admin/groups', label: t('nav.groups'), icon: FolderIcon },
     {
@@ -687,6 +688,7 @@ const adminNavItems = computed((): NavItem[] => {
       children: [
         { path: '/admin/channels/pricing', label: t('nav.channelPricing'), icon: PriceTagIcon },
         monitor,
+        { path: '/admin/channels/cache-control', label: t('admin.cacheReport.title'), icon: ChartIcon },
         { path: '/admin/tests', label: t('nav.tests'), icon: TestIcon },
       ],
     },
@@ -804,7 +806,7 @@ const overflowActive = computed(() => overflowItems.value.some(
 const sections = computed(() => {
   const groups = isAdminWorkspace.value
     ? [
-        { label: t('nav.workspaceSection'), paths: [...primaryPaths.value, '/admin/activities'] },
+        { label: t('nav.workspaceSection'), paths: [...primaryPaths.value, '/admin/direct-access', '/admin/activities'] },
         { label: t('nav.operationsSection'), paths: ['/admin/ops', '/admin/channels', '/admin/channels/monitor', '/admin/proxies', '/admin/usage', '/admin/call-errors', '/admin/security-audit', '/admin/audit-logs'] },
         { label: t('nav.businessSection'), paths: ['/admin/user-tags', '/admin/subscriptions', '/admin/orders', '/admin/redeem', '/admin/promo-codes', '/admin/affiliates'] }
       ]

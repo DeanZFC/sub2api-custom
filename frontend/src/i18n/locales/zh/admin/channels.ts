@@ -1,4 +1,27 @@
 export default {
+    cacheReport: {
+      title: '缓存控制报表',
+      description: '查看缓存封顶和补偿对用户扣费及订阅额度的影响',
+      channel: '渠道', model: '请求模型', date: '日期',
+      allChannels: '全部渠道', allUsers: '全部用户', unassigned: '未分配',
+      cap: '封顶增收', floor: '补偿让利', net: '计费净变化',
+      capTokens: '封顶 Token', floorTokens: '补偿 Token',
+      capRequests: '封顶次数', floorRequests: '补偿次数',
+      requests: '{count} 次请求', tokens: '{count} Token',
+      calculation: '统计口径',
+      rules: '仅统计保留了上游缓存读取量且实际发生调整的请求。封顶把缓存读取转为普通输入，补偿则把普通输入转为缓存读取。计费净变化等于封顶增收减去补偿让利。金额按请求当时的用户倍率和减免计算，包含订阅额度消耗，不代表现金利润。',
+      history: '优先使用请求调整前后的计费差额。未记录差额时，根据当时普通输入和缓存读取的平均单价估算。缺少单价的记录只计次数和 Token，无法计算的金额显示为 —。更早未记录上游缓存读取量的请求无法统计。',
+      exactOnly: '金额仅计精确记录',
+      estimated: '可估算', skipped: '缺少单价',
+      coverage: '{exact} 笔精确 · {estimated} 笔可估算 · {skipped} 笔缺少单价',
+      includesEstimates: '金额含估算', partial: '部分金额未计入', noAmounts: '当前仅可统计次数和 Token',
+      trend: '每日趋势', amounts: '金额', detail: '调整明细',
+      days: '按日', channels: '按渠道', groups: '按分组', models: '按模型',
+      failed: '缓存控制报表加载失败', userFailed: '用户搜索失败，请重试',
+      empty: '当前筛选条件下没有缓存封顶或补偿记录',
+      invalidRange: '请选择有效的起止日期',
+      range: '统计区间', scope: '筛选条件'
+    },
     availableChannels: {
       title: '可用渠道',
       description: '按渠道聚合查看关联分组与支持模型（已展开通配符）',

@@ -9,6 +9,13 @@ import (
 )
 
 const forwardedIPSettingsKey = "sub2api.forwarded_ip_settings"
+const verifiedClientIPKey = "sub2api.verified_client_ip"
+
+// SetVerifiedClientIP pins the address from an explicitly authenticated ingress
+// for logging and IP ACLs, regardless of legacy custom forwarding headers.
+func SetVerifiedClientIP(c *gin.Context, address string) {
+	c.Set(verifiedClientIPKey, address)
+}
 
 type forwardedIPSettings struct {
 	trustForwarded bool
@@ -57,6 +64,9 @@ func requestUsesLegacyForwardedIPTrust(c *gin.Context) bool {
 func GetClientIP(c *gin.Context) string {
 	if c == nil {
 		return ""
+	}
+	if addr := c.GetString(verifiedClientIPKey); addr != "" {
+		return addr
 	}
 	if !requestUsesLegacyForwardedIPTrust(c) {
 		return GetTrustedClientIP(c)
@@ -153,6 +163,9 @@ func resolveLegacyForwardedHeaderIP(c *gin.Context) (string, string) {
 func GetTrustedClientIP(c *gin.Context) string {
 	if c == nil {
 		return ""
+	}
+	if addr := c.GetString(verifiedClientIPKey); addr != "" {
+		return addr
 	}
 	return normalizeIP(c.ClientIP())
 }

@@ -492,6 +492,9 @@ func ValidateAPIKeyAccess(c *gin.Context, apiKey *service.APIKey, cfg *config.Co
 		MarkIngressRejected(c, IngressRejectUserInactive)
 		return &APIKeyAccessError{401, "USER_INACTIVE", "User account is not active"}
 	}
+	if denied := checkDirectAccessOwner(c, apiKey); denied != nil {
+		return denied
+	}
 	if code, message, ok := validateAPIKeyGroupAvailable(apiKey); !ok {
 		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonAPIKeyGroupUnavailable)
 		if code == "GROUP_DELETED" {

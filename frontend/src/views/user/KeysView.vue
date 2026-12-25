@@ -23,14 +23,21 @@
               @update:model-value="onStatusFilterChange"
             />
           </div>
-          <EndpointPopover
-            v-if="
-              publicSettings?.api_base_url ||
-              (publicSettings?.custom_endpoints?.length ?? 0) > 0
-            "
-            :api-base-url="publicSettings?.api_base_url || ''"
-            :custom-endpoints="publicSettings?.custom_endpoints || []"
-          />
+          <div class="flex flex-wrap items-center gap-2 empty:hidden">
+            <EndpointPopover
+              v-if="
+                publicSettings?.api_base_url ||
+                (publicSettings?.custom_endpoints?.length ?? 0) > 0
+              "
+              :api-base-url="publicSettings?.api_base_url || ''"
+              :custom-endpoints="publicSettings?.custom_endpoints || []"
+            />
+            <DirectAccessControl
+              v-if="authStore.user"
+              :key="authStore.user.id"
+              ref="directAccess"
+            />
+          </div>
           <div
             v-if="selectedIds.length"
             class="flex flex-wrap items-center gap-3 text-sm"
@@ -58,7 +65,7 @@
       <template #actions>
         <div class="flex justify-end gap-3">
           <button
-            @click="loadApiKeys"
+            @click="refreshPage"
             :disabled="loading"
             class="btn btn-secondary"
             :title="t('common.refresh')"
@@ -1736,6 +1743,7 @@ import SearchInput from "@/components/common/SearchInput.vue";
 import Icon from "@/components/icons/Icon.vue";
 import UseKeyModal from "@/components/keys/UseKeyModal.vue";
 import EndpointPopover from "@/components/keys/EndpointPopover.vue";
+import DirectAccessControl from "@/components/keys/DirectAccessControl.vue";
 import GroupBadge from "@/components/common/GroupBadge.vue";
 import GroupOptionItem from "@/components/common/GroupOptionItem.vue";
 import GroupChannelStatus from "@/components/keys/GroupChannelStatus.vue";
@@ -2330,6 +2338,12 @@ const isAbortError = (error: unknown) => {
   if (!error || typeof error !== "object") return false;
   const { name, code } = error as { name?: string; code?: string };
   return name === "AbortError" || code === "ERR_CANCELED";
+};
+
+const directAccess = ref<InstanceType<typeof DirectAccessControl> | null>(null);
+const refreshPage = () => {
+  void directAccess.value?.refresh();
+  void loadApiKeys();
 };
 
 const loadApiKeys = async () => {

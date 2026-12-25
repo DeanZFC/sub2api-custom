@@ -586,6 +586,7 @@ function mountView() {
     global: {
       stubs: {
         AppLayout: AppLayoutStub,
+        RouterLink: { template: "<a><slot /></a>" },
         AdminAccessKeysSettings: true,
         Select: SelectStub,
         Toggle: ToggleStub,
@@ -780,6 +781,13 @@ describe("admin SettingsView payment visible method controls", () => {
   });
 
 
+
+  it("links to the private direct endpoint settings separately from public endpoints", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    expect(wrapper.get('[to="/admin/direct-access?configure=1"]').text()).toContain("admin.directAccess.configure");
+    wrapper.unmount();
+  });
 
   it("uses the general settings tab for an unknown URL tab", async () => {
     useRoute().query.tab = "invalid-tab";
@@ -1555,6 +1563,7 @@ describe("admin SettingsView payment visible method controls", () => {
       global: {
         stubs: {
           AppLayout: AppLayoutStub,
+          RouterLink: { template: "<a><slot /></a>" },
           Select: SelectStub,
           Toggle: ToggleStub,
           Icon: true,
@@ -1973,6 +1982,7 @@ describe("admin SettingsView payment visible method controls", () => {
       global: {
         stubs: {
           AppLayout: AppLayoutStub,
+          RouterLink: { template: "<a><slot /></a>" },
           Select: SelectStub,
           Toggle: ToggleStub,
           Icon: true,

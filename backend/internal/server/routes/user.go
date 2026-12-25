@@ -43,6 +43,11 @@ func RegisterUserRoutes(
 		user := authenticated.Group("/user")
 		{
 			user.GET("/profile", h.User.GetProfile)
+			if direct := h.DirectAccess; direct != nil {
+				user.GET("/direct-access", direct.State)
+				user.POST("/direct-access", panelRateLimiter.Heavy(), direct.Submit)
+				user.POST("/direct-access/:id/withdraw", panelRateLimiter.Heavy(), direct.Withdraw)
+			}
 			if h.MCPOAuth != nil {
 				user.GET("/mcp/config", h.MCPOAuth.ConnectionConfig)
 				user.GET("/mcp/grants", h.MCPOAuth.ListGrants)

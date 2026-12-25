@@ -160,6 +160,7 @@ describe('Desktop sidebar', () => {
     expect(links()).not.toContain('/keys')
     expect(group().attributes('aria-expanded')).toBe('true')
     expect(nav.get('.current').attributes('href')).toBe('/admin/channels/pricing')
+    expect(links()).toContain('/admin/channels/cache-control')
     await group().trigger('click')
     expect(group().classes()).toContain('current')
     expect(links()).not.toContain('/admin/channels/pricing')
@@ -189,6 +190,15 @@ describe('Desktop sidebar', () => {
     await toggle.trigger('click')
     expect(nav.get('.current').attributes('href')).toBe('/admin/tests')
     expect(toggle.attributes('aria-expanded')).toBe('true')
+  })
+
+  it('shows direct API approvals only in the admin workspace', async () => {
+    auth.isAdmin = true
+    const { nav, links, router } = await mountSidebar('/admin/direct-access', true)
+    expect(nav.get('.current').attributes('href')).toBe('/admin/direct-access')
+    expect(links().filter(link => link === '/admin/direct-access')).toHaveLength(1)
+    await router.push('/keys')
+    expect(links()).not.toContain('/admin/direct-access')
   })
 
   it('restores the desktop scroll independently of the phone menu', async () => {
@@ -365,6 +375,7 @@ describe('Mobile console navigation', () => {
 
     await more().trigger('click')
     expect(links()).toContain('/admin/channels/pricing')
+    expect(links()).toContain('/admin/channels/cache-control')
     await group().trigger('click')
     expect(links()).not.toContain('/admin/channels/pricing')
   })

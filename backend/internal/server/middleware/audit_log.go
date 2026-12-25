@@ -112,6 +112,8 @@ func truncateAuditExtraString(value string, limit int) string {
 
 // auditSensitiveReads 需要审计的敏感 GET 读取（method+FullPath → 动作名）。
 var auditSensitiveReads = map[string]string{
+	"GET /api/v1/admin/direct-access":                     "admin.direct_access.list",
+	"GET /api/v1/admin/direct-access/config":              "admin.direct_access.config.read",
 	"GET /api/v1/admin/activities/records/:kind":          "admin.activities.records.read",
 	"GET /api/v1/admin/activities/lottery/draws":          "admin.activities.lottery.draws.read",
 	"GET /api/v1/admin/activities/lottery/users/:user_id": "admin.activities.lottery.chances.read",
@@ -138,6 +140,12 @@ var auditSensitiveReads = map[string]string{
 
 // auditActionOverrides 变更类请求的动作名精确映射（未命中时自动推导）。
 var auditActionOverrides = map[string]string{
+	"POST /api/v1/user/direct-access":                         "user.direct_access.submit",
+	"POST /api/v1/user/direct-access/:id/withdraw":            "user.direct_access.withdraw",
+	"PUT /api/v1/admin/direct-access/config":                  "admin.direct_access.config.update",
+	"POST /api/v1/admin/direct-access/:id/approve":            "admin.direct_access.approve",
+	"POST /api/v1/admin/direct-access/:id/reject":             "admin.direct_access.reject",
+	"POST /api/v1/admin/direct-access/:id/revoke":             "admin.direct_access.revoke",
 	"DELETE /api/v1/admin/qqbot/bindings/:user_id":            "admin.qqbot.bindings.unbind",
 	"POST /api/v1/auth/login":                                 service.AuditActionLogin,
 	"POST /api/v1/auth/login/2fa":                             service.AuditActionLogin2FA,
@@ -164,6 +172,12 @@ var auditActionOverrides = map[string]string{
 // auditBodyOmittedRoutes 请求体几乎整体由凭证构成的路由（如整块粘贴 auth JSON 的导入接口）。
 // 这类 body 的凭证内嵌在普通字符串值里，键级脱敏无法覆盖，整体不入库。
 var auditBodyOmittedRoutes = map[string]struct{}{
+	"POST /api/v1/user/direct-access":                           {},
+	"POST /api/v1/user/direct-access/:id/withdraw":              {},
+	"PUT /api/v1/admin/direct-access/config":                    {},
+	"POST /api/v1/admin/direct-access/:id/approve":              {},
+	"POST /api/v1/admin/direct-access/:id/reject":               {},
+	"POST /api/v1/admin/direct-access/:id/revoke":               {},
 	"PUT /api/v1/admin/qqbot/config":                            {},
 	"POST /api/v1/user/qqbot/binding-code":                      {},
 	"POST /api/v1/qqbot/email-binding/preview":                  {},
@@ -310,8 +324,11 @@ func NewAuditLogMiddleware(auditService *service.AuditLogService) AuditLogMiddle
 			}
 			extra["params"] = params
 		}
-		if q := service.RedactAuditQuery(c.Request.URL.RawQuery); q != "" {
-			extra["query"] = q
+		// Direct access searches can contain personal addresses or IPs.
+		if !strings.HasPrefix(c.FullPath(), "/api/v1/admin/direct-access") && !strings.HasPrefix(c.FullPath(), "/api/v1/user/direct-access") {
+			if q := service.RedactAuditQuery(c.Request.URL.RawQuery); q != "" {
+				extra["query"] = q
+			}
 		}
 		if len(extra) > 0 {
 			entry.Extra = extra

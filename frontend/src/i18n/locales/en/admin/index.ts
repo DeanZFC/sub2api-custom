@@ -9,8 +9,10 @@ import settings from './settings'
 import audit from './audit'
 import promptAudit from './promptAudit'
 import plugins from './plugins'
+import directAccess from './directAccess'
 
 export default {
+  directAccess,
   userTags: {
     groupRateUsers: "User rates",
     groupRateTags: "Tag rates",

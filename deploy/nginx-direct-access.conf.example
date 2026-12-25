@@ -1,0 +1,73 @@
+# Load once inside http {}. Replace direct.example.com, certificate paths and
+# the local upstream port to match this environment. See DIRECT_ACCESS.md.
+# The API gateway checks grants in PostgreSQL. No generated IP map or reload.
+limit_req_zone $binary_remote_addr zone=sub2api_direct_rate:10m rate=30r/s;
+limit_conn_zone $binary_remote_addr zone=sub2api_direct_conn:10m;
+log_format sub2api_direct '$time_iso8601 $remote_addr $request_method $uri $status $request_time';
+
+map "$request_method:$http_upgrade" $sub2api_direct_upgrade {
+    default "";
+    "GET:websocket" websocket;
+}
+map $sub2api_direct_upgrade $sub2api_direct_connection {
+    default "";
+    websocket upgrade;
+}
+map "$request_method:$uri" $sub2api_direct_api {
+    default 0;
+    ~^GET:/v1/(models(/[^/]+)?|responses)$ 1;
+    ~^POST:/v1/(responses(/compact)?|chat/completions|messages(/count_tokens)?|images/(generations|edits)|embeddings)$ 1;
+    ~^GET:/v1beta/models(/[^/]+)?$ 1;
+    ~^POST:/v1beta/models/[^/:]+:(generateContent|streamGenerateContent|countTokens|embedContent)$ 1;
+}
+
+server {
+    listen 80;
+    server_name direct.example.com;
+    return 404;
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name direct.example.com;
+    ssl_certificate     /etc/nginx/ssl/direct.example.com/fullchain.pem;
+    ssl_certificate_key /etc/nginx/ssl/direct.example.com/private.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    access_log /var/log/nginx/sub2api-direct.log sub2api_direct;
+    if ($ssl_server_name != direct.example.com) { return 421; }
+    if ($host != direct.example.com) { return 421; }
+    if ($sub2api_direct_api = 0) { return 404; }
+    client_max_body_size 256m;
+
+    location / {
+        limit_req zone=sub2api_direct_rate burst=60 nodelay;
+        limit_req_status 429;
+        limit_conn sub2api_direct_conn 100;
+        limit_conn_status 429;
+
+        proxy_pass http://127.0.0.1:18080;
+        proxy_http_version 1.1;
+        # Keep these three markers together. Use the actual connection address.
+        proxy_set_header Host sub2api-direct.invalid;
+        proxy_set_header X-Sub2api-Direct-Host $host;
+        proxy_set_header X-Sub2api-Direct-IP $realip_remote_addr;
+        proxy_set_header X-Real-IP $realip_remote_addr;
+        proxy_set_header X-Forwarded-For $realip_remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_set_header Forwarded "";
+        proxy_set_header CF-Connecting-IP "";
+        proxy_set_header True-Client-IP "";
+        proxy_set_header Upgrade $sub2api_direct_upgrade;
+        proxy_set_header Connection $sub2api_direct_connection;
+        proxy_set_header Accept-Encoding "";
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_cache off;
+        gzip off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}

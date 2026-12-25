@@ -177,6 +177,9 @@ type UsageLog struct {
 	// Only populated when cache control changed the customer split. Ordinary
 	// input plus cache reads is conserved, so this also recovers raw input.
 	UpstreamCacheReadTokens *int `json:"-"`
+	// Settled customer amount minus the same request priced without cache control.
+	// Written for the admin report only. An explicit zero is a known result.
+	CacheControlCostDelta *float64 `json:"-"`
 
 	CacheCreation5mTokens  int `gorm:"column:cache_creation_5m_tokens"`
 	CacheCreation1hTokens  int `gorm:"column:cache_creation_1h_tokens"`

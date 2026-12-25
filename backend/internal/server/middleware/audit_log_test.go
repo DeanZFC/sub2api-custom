@@ -224,3 +224,26 @@ func TestAuditRecordsEveryMCPOAuthReadWithGrant(t *testing.T) {
 	require.Equal(t, "grant-1", logs[0].Extra["mcp_grant_id"])
 	require.Equal(t, "admin_list_users", logs[0].Extra["mcp_tool"])
 }
+
+func TestDirectAccessAuditDoesNotCopyPrivateData(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	repo := &auditCaptureRepository{}
+	audit := service.NewAuditLogService(repo, nil)
+	audit.Start()
+	r := gin.New()
+	r.Use(gin.HandlerFunc(NewAuditLogMiddleware(audit)))
+	handler := func(c *gin.Context) { c.Status(200) }
+	r.GET("/api/v1/admin/direct-access", handler)
+	r.POST("/api/v1/user/direct-access", handler)
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/v1/admin/direct-access?search=1.1.1.1", nil))
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/v1/user/direct-access", bytes.NewBufferString(`{"ips":["1.1.1.1"],"reason":"private"}`)))
+	audit.Stop()
+	repo.mu.Lock()
+	defer repo.mu.Unlock()
+	require.Len(t, repo.logs, 2)
+	for _, entry := range repo.logs {
+		require.NotContains(t, entry.Extra, "query")
+		require.NotContains(t, entry.RequestBody, "private")
+		require.NotContains(t, entry.RequestBody, "1.1.1.1")
+	}
+}

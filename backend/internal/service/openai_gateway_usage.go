@@ -499,9 +499,10 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	// Both prices start from the resolved tiers. Only group waivers affect
 	// customer deductions and the user-visible waiver breakdown.
 	var waiver *ServiceTierWaiver
-	customerTurns, customerTier, waivedTier := openAIWaiveServiceTiers(result.TurnUsages, serviceTier, func(tier string) bool {
+	waiveCustomerTier := func(tier string) bool {
 		return groupBillsOpenAIFastAtStandard(apiKey, billingAccount, tier)
-	})
+	}
+	customerTurns, customerTier, waivedTier := openAIWaiveServiceTiers(result.TurnUsages, serviceTier, waiveCustomerTier)
 	if waivedTier != "" {
 		standard := *result
 		standard.TurnUsages = customerTurns
@@ -680,6 +681,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	// Account quota uses the list price before account-specific waivers or
 	// stats pricing. Neither should ever use the customer's cache adjustment.
 	var quotaBase *float64
+	var cacheBaseline *float64
 	accountTotal, accountModels := cost.TotalCost, customerModels
 	if cacheAdjusted {
 		usageLog.UpstreamCacheReadTokens = new(upstream.Usage.CacheReadInputTokens)
@@ -689,6 +691,21 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		}
 		accountTotal, accountModels = rawCost.TotalCost, rawModels
 		quotaBase = new(accountTotal)
+
+		// Keep the customer's original quote before account waivers and custom
+		// account pricing. An unapplied charge has zero impact on the report.
+		usageLog.CacheControlCostDelta = new(0.0)
+		cacheBaseline = &rawCost.ActualCost
+		if waivedTier != "" {
+			standard := *upstream
+			standard.TurnUsages, _, _ = openAIWaiveServiceTiers(upstream.TurnUsages, serviceTier, waiveCustomerTier)
+			if baseline, err := quote(&standard, rawModels, customerTier); err == nil && baseline != nil {
+				cacheBaseline = &baseline.ActualCost
+			} else if err != nil && !isUsagePricingUnavailableError(err) {
+				// A reporting-only quote must never prevent settlement.
+				cacheBaseline = nil
+			}
+		}
 	}
 	accountTurns, accountTier, waivedAccountTier := openAIWaiveServiceTiers(upstream.TurnUsages, serviceTier, billingAccount.waivesOpenAIServiceTierCost)
 	if waivedAccountTier != "" {
@@ -751,6 +768,12 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		usageLog.ActualCost = 0
 		writeUsageLogBestEffort(ctx, s.usageLogRepo, usageLog, "service.openai_gateway")
 		return billingErr
+	}
+	if applied && !simpleModeKeyRateLimitOnly && cacheAdjusted {
+		usageLog.CacheControlCostDelta = nil
+		if cacheBaseline != nil {
+			usageLog.CacheControlCostDelta = new(QuantizeUsageBillingAmount(usageLog.ActualCost - QuantizeUsageBillingAmount(*cacheBaseline)))
+		}
 	}
 	if applied && !simpleModeKeyRateLimitOnly && waiver != nil {
 		usageLog.ServiceTierSurchargeWaived = true

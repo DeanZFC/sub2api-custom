@@ -6505,6 +6505,14 @@
                 <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
                   {{ t("admin.settings.site.apiBaseUrlHint") }}
                 </p>
+                <div class="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-gray-50 p-3 dark:bg-dark-800">
+                  <p class="text-xs text-gray-600 dark:text-gray-300">
+                    {{ t("admin.directAccess.separateConfig") }}
+                  </p>
+                  <router-link to="/admin/direct-access?configure=1" class="btn btn-secondary btn-sm">
+                    {{ t("admin.directAccess.configure") }}
+                  </router-link>
+                </div>
               </div>
 
               <!-- Global Table Preferences -->

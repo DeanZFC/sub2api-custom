@@ -33,6 +33,15 @@ func RegisterAdminRoutes(
 	// 受限密钥的账户操作走独立资源校验，普通管理员保持原处理器。
 	admin.Use(h.Admin.Account.ScopedAdminKeyAccounts)
 	{
+		if direct := h.DirectAccess; direct != nil {
+			access := admin.Group("/direct-access")
+			access.GET("", direct.List)
+			access.GET("/config", direct.Config)
+			access.PUT("/config", gin.HandlerFunc(stepUpAuth), direct.SaveConfig)
+			access.POST("/:id/approve", gin.HandlerFunc(stepUpAuth), direct.Review("approve"))
+			access.POST("/:id/reject", gin.HandlerFunc(stepUpAuth), direct.Review("reject"))
+			access.POST("/:id/revoke", gin.HandlerFunc(stepUpAuth), direct.Review("revoke"))
+		}
 		if h.QQBot != nil {
 			activities := admin.Group("/activities")
 			activities.GET("/overview", h.QQBot.ActivityOverview)
@@ -838,6 +847,7 @@ func registerUsageRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 		usage.GET("", h.Admin.Usage.List)
 		usage.GET("/:id/cache-diagnostics", h.Admin.Usage.CacheDiagnostics)
 		usage.GET("/stats", h.Admin.Usage.Stats)
+		usage.GET("/cache-control", h.Admin.Usage.CacheControlReport)
 		usage.GET("/channel-tags", h.Admin.Usage.ChannelTagDistribution)
 		usage.GET("/channel-tag-quality", h.Admin.Usage.ChannelTagQuality)
 		usage.GET("/channel-tag-backfills", h.Admin.Usage.ListChannelTagBackfills)

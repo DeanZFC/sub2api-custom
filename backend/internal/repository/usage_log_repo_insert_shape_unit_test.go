@@ -194,7 +194,7 @@ func TestPrepareUsageLogInsert_ServiceTierWaiver(t *testing.T) {
 	for _, query := range []string{batch, bestEffort} {
 		// The CTE, INSERT and SELECT lists must keep both JSON snapshots in order.
 		columns := strings.Join(strings.Fields(query), " ")
-		require.Equal(t, 3, strings.Count(columns, "channel_tag_id, service_tier_waiver, upstream_cache_read_tokens, cache_diagnostics"))
+		require.Equal(t, 3, strings.Count(columns, "channel_tag_id, service_tier_waiver, upstream_cache_read_tokens, cache_control_cost_delta, cache_diagnostics"))
 	}
 }
 
